@@ -15,7 +15,7 @@ import Testing
         let launch = LibraryLaunch(arguments: ["Tsuzuri", "-TsuzuriUITesting"], environment: [:],
                                    temporaryDirectory: temporary, newName: { "fresh" })
 
-        #expect(launch == .uiTesting(root: temporary.appending(path: "fresh", directoryHint: .isDirectory)))
+        #expect(launch == .uiTesting(root: temporary.appending(path: "fresh", directoryHint: .isDirectory), seeded: false))
     }
 
     @Test func eachUITestingLaunchWithoutADirectoryGetsADifferentOne() {
@@ -30,13 +30,34 @@ import Testing
                                    environment: [LibraryLaunch.libraryDirectoryKey: "run-1"],
                                    temporaryDirectory: temporary)
 
-        #expect(launch == .uiTesting(root: temporary.appending(path: "run-1", directoryHint: .isDirectory)))
+        #expect(launch == .uiTesting(root: temporary.appending(path: "run-1", directoryHint: .isDirectory), seeded: false))
     }
 
     @Test func anEmptyDirectoryIsIgnored() {
         let launch = LibraryLaunch(arguments: ["-TsuzuriUITesting"], environment: [LibraryLaunch.libraryDirectoryKey: ""],
                                    temporaryDirectory: temporary, newName: { "fresh" })
 
-        #expect(launch == .uiTesting(root: temporary.appending(path: "fresh", directoryHint: .isDirectory)))
+        #expect(launch == .uiTesting(root: temporary.appending(path: "fresh", directoryHint: .isDirectory), seeded: false))
+    }
+
+    @Test func uiTestingIsSeededOnlyWhenTheEnvironmentSaysOne() {
+        func seeded(_ value: String?) -> Bool {
+            var environment = [LibraryLaunch.libraryDirectoryKey: "run-1"]
+            environment[LibraryLaunch.seedKey] = value
+            let launch = LibraryLaunch(arguments: ["-TsuzuriUITesting"], environment: environment, temporaryDirectory: temporary)
+            guard case .uiTesting(_, let seeded) = launch else { return false }
+            return seeded
+        }
+
+        #expect(seeded("1"))
+        #expect(!seeded(nil))
+        #expect(!seeded("0"))
+        #expect(!seeded(""))
+    }
+
+    @Test func theSeedSwitchAloneDoesNotLeaveTheLiveLibrary() {
+        let launch = LibraryLaunch(arguments: ["Tsuzuri"], environment: [LibraryLaunch.seedKey: "1"], temporaryDirectory: temporary)
+
+        #expect(launch == .live)
     }
 }

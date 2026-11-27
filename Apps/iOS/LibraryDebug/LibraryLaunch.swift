@@ -4,14 +4,17 @@ import Foundation
 enum LibraryLaunch: Equatable, Sendable {
     /// The user's Library in Application Support, synced through their iCloud.
     case live
-    /// A UI test run: the Library at `root`, which never touches iCloud and so always reports `.offline`.
-    case uiTesting(root: URL)
+    /// A UI test run: the Library at `root`, which never touches iCloud and so always reports `.offline`. When
+    /// `seeded`, an empty Library starts with `LibrarySeed`'s Works.
+    case uiTesting(root: URL, seeded: Bool)
 
     /// The launch argument a UI test passes to get `.uiTesting`.
     static let uiTestingArgument = "-TsuzuriUITesting"
     /// The launch environment key naming the UI test Library's directory under the app's temporary directory, so
     /// a relaunch can reopen the same one. A name, not a path: the test runner can't see the app's container.
     static let libraryDirectoryKey = "TSUZURI_UI_TEST_LIBRARY"
+    /// The launch environment key that, set to `1`, seeds the UI test Library.
+    static let seedKey = "TSUZURI_UI_TEST_SEED"
 
     /// `.live` unless `arguments` holds `uiTestingArgument`. The UI test Library is the directory under
     /// `temporaryDirectory` named by `libraryDirectoryKey` in `environment` when that is set and not empty,
@@ -24,6 +27,7 @@ enum LibraryLaunch: Equatable, Sendable {
             return
         }
         let name = environment[Self.libraryDirectoryKey].flatMap { $0.isEmpty ? nil : $0 } ?? newName()
-        self = .uiTesting(root: temporaryDirectory.appending(path: name, directoryHint: .isDirectory))
+        self = .uiTesting(root: temporaryDirectory.appending(path: name, directoryHint: .isDirectory),
+                          seeded: environment[Self.seedKey] == "1")
     }
 }
