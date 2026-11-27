@@ -7,7 +7,7 @@ Each upload gets:
 - **Build number** = the workflow run number (`CURRENT_PROJECT_VERSION`).
 - **Commit** = the full commit SHA, in `Info.plist` as `TsuzuriCommit` (from the `TSUZURI_COMMIT` build setting). The workflow fails before uploading if the archived app's `Info.plist` lacks it ([`scripts/verify-archive.sh`](../../scripts/verify-archive.sh)).
 
-The debug Library screen shows both at the bottom, e.g. `Build 42 · 0123abc`. Local and unsigned CI builds show `Build 1 · dev`.
+The Library's **About Tsuzuri** sheet (the ⓘ button) shows both, e.g. `Build 42 · 0123abc`. Local and unsigned CI builds show `Build 1 · dev`.
 
 The steps below are one-time and only the Lead can do them. Do them in order.
 
@@ -60,12 +60,12 @@ The schema the app needs:
 
 No indexes are needed: the app reads the zone's change feed, never queries, so `recordName` does not need to be queryable. Page files are in iCloud Drive, not CloudKit, and need no schema.
 
-- [ ] Run a **Debug** build from Xcode, signed with your team, on a device or simulator signed in to your iCloud. Add a sample Work, rename it, then **delete** one (the delete creates `deletedAt`). The debug screen should show `iCloud: Synced`.
+- [ ] Run a **Debug** build from Xcode, signed with your team, on a device or simulator signed in to your iCloud. Add a sample Work (**+** → **Add Sample Work**), rename it, then **delete** one (the delete creates `deletedAt`). The sync indicator at the bottom of the Library should read `Synced`.
 - [ ] [CloudKit Console](https://icloud.developer.apple.com/) → `iCloud.net.stlim.tsuzuri` → Development → Schema: check record type `Work` has the four fields above.
 - [ ] Schema → **Deploy Schema Changes…** to production.
 - [ ] Repeat whenever the record schema changes, before shipping the build that needs it. (A `ComicSchema` version change alone doesn't: the JSON is inside `payload`.)
 
-If a TestFlight build shows `iCloud: Error: …` mentioning an unknown record type or field, the production schema is missing something: deploy it as above.
+If a TestFlight build's sync indicator reads `Sync error` and tapping it shows a message about an unknown record type or field, the production schema is missing something: deploy it as above.
 
 ## 8. GitHub secrets
 
@@ -104,22 +104,24 @@ The secrets exist only in GitHub. During the job they are written to the runner'
 - [ ] Wait for App Store Connect to finish processing the build (email, usually 5–30 minutes).
 - [ ] App Store Connect → Tsuzuri → TestFlight → Internal Testing → **+** create a group (e.g. `Lead`), add yourself as an internal tester, and add the build. Internal builds need no Beta App Review.
 - [ ] Install **TestFlight** on your iPhone, accept the invite, install Tsuzuri.
-- [ ] Open it and check the debug screen shows `Build <run number> · <first 7 characters of the commit>`.
+- [ ] Open it, tap ⓘ and check About Tsuzuri shows `Build <run number> · <first 7 characters of the commit>`.
 
 ## Two-device sync test (TestFlight acceptance)
 
 Install the same TestFlight build on an iPhone and an iPad signed in to the **same** Apple Account, with iCloud Drive on. There is no push yet: a device picks up changes from the other when it comes back to the foreground or on pull to refresh, not while it stays open.
 
-- [ ] Both devices: the debug screen shows `iCloud: Synced` and no banner.
-- [ ] iPhone: add a sample Work. Wait for `iCloud: Synced`.
-- [ ] iPad: switch away and back (or pull to refresh). The Work appears with `Pages: 1` and `Downloaded: 0`.
-- [ ] iPad: tap the Work. Its Page downloads from iCloud Drive and shows; after **Done** the row reads `Downloaded: 1`.
-- [ ] iPhone: rename the Work. iPad: refresh; the new name shows.
-- [ ] iPhone: delete the Work. iPad: refresh; it is gone.
-- [ ] iPhone: turn on airplane mode, then pull to refresh. The banner says iCloud is unavailable and the status reads `iCloud: Offline`. Add, rename and delete Works: nothing is blocked.
-- [ ] Turn airplane mode off and pull to refresh (or switch away and back). The banner goes, the status goes to `Syncing` then `Synced`, and the iPad shows the changes after its own refresh. Nothing made offline is lost.
+**Add Sample Work** is in Debug builds only. Until EPUB import lands, a Release (TestFlight) build has no way to add a Work, so add the Work below from a Debug build signed with your team on the same Apple Account (it syncs through the Development environment, not Production).
 
-Report anything else the status line shows (`Error: …`) with its full text.
+- [ ] Both devices: the sync indicator at the bottom of the Library reads `Synced`.
+- [ ] iPhone: add a sample Work. Wait for `Synced`.
+- [ ] iPad: switch away and back (or pull to refresh). The Work appears as `Sample Work`, `1 Page`, with a plain placeholder: its Page is not downloaded yet.
+- [ ] iPad: tap the Work. Its Page downloads from iCloud Drive and shows; after **Done** the placeholder becomes the Page.
+- [ ] iPhone: rename the Work (**⋯** → **Rename**). iPad: refresh; the new name shows.
+- [ ] iPhone: delete the Work (**⋯** → **Delete**). iPad: refresh; it is gone.
+- [ ] iPhone: turn on airplane mode, then pull to refresh. The sync indicator reads `Offline`, and tapping it says iCloud is unavailable. Add, rename and delete Works: nothing is blocked.
+- [ ] Turn airplane mode off and pull to refresh (or switch away and back). The indicator goes to `Syncing` then `Synced`, and the iPad shows the changes after its own refresh. Nothing made offline is lost.
+
+Report anything else the sync indicator shows (`Sync error`) with the full message it shows when tapped.
 
 ## Local builds
 
