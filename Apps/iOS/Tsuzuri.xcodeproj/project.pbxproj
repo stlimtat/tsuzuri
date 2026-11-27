@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000018 /* p01-vertical-grid.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* p01-vertical-grid.png */; };
+		A10000000000000000000019 /* THIRD_PARTY_LICENSES in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000D /* THIRD_PARTY_LICENSES */; };
 		A10000000000000000000024 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* ComicStructure */; };
 		A10000000000000000000025 /* Persistence in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* Persistence */; };
 		A10000000000000000000026 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000022 /* ComicStructure */; };
@@ -29,6 +30,7 @@
 		A1000000000000000000000C /* ExportOptions.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ExportOptions.plist; sourceTree = "<group>"; };
 		A10000000000000000000006 /* Tsuzuri.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tsuzuri.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000007 /* p01-vertical-grid.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "p01-vertical-grid.png"; path = "../../Fixtures/golden/pages/p01-vertical-grid.png"; sourceTree = SOURCE_ROOT; };
+		A1000000000000000000000D /* THIRD_PARTY_LICENSES */ = {isa = PBXFileReference; lastKnownFileType = text; name = THIRD_PARTY_LICENSES; path = ../../THIRD_PARTY_LICENSES; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000009 /* Tsuzuri.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tsuzuri.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000000A /* TsuzuriTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000051 /* TsuzuriUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -81,6 +83,7 @@
 				A1000000000000000000000B /* Tsuzuri-Info.plist */,
 				A1000000000000000000000C /* ExportOptions.plist */,
 				A10000000000000000000007 /* p01-vertical-grid.png */,
+				A1000000000000000000000D /* THIRD_PARTY_LICENSES */,
 				A10000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -213,6 +216,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000018 /* p01-vertical-grid.png in Resources */,
+				A10000000000000000000019 /* THIRD_PARTY_LICENSES in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
