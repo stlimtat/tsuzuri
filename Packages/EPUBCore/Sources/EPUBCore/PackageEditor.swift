@@ -14,7 +14,7 @@ extension PackageDocument {
     func revision(for metadata: BookMetadata) throws(EPUBError) -> PackageRevision {
         guard metadata != self.metadata else { return PackageRevision(package: bytes) }
         var editor = PackageEditor(self)
-        editor.write(metadata, over: self.metadata)
+        try editor.write(metadata, over: self.metadata)
         return PackageRevision(package: editor.revisedBytes)
     }
 }
@@ -44,7 +44,7 @@ struct PackageEditor {
 
     var version: EPUBVersion { package.version }
 
-    mutating func write(_ new: BookMetadata, over old: BookMetadata) {
+    mutating func write(_ new: BookMetadata, over old: BookMetadata) throws(EPUBError) {
         writeTitle(new, old)
         if new.publisher != old.publisher {
             let publishers = elements.texts("publisher").map(\.element)
@@ -61,6 +61,8 @@ struct PackageEditor {
         if new.subjects != old.subjects { writeTexts(new.subjects, "subject") }
         if new.authors != old.authors { writeAuthors(new.authors) }
         if new.contributors != old.contributors { writeContributors(new.contributors) }
+        if new.identifiers != old.identifiers { try writeIdentifiers(new.identifiers) }
+        if new.series != old.series { writeSeries(new.series) }
     }
 
     // MARK: Fields
@@ -249,10 +251,104 @@ struct PackageEditor {
     }
 
     private mutating func writeSequence(_ position: Int, of element: XML.Element) {
-        let refinements = elements.refinements(of: element, "display-seq")
-        guard refinements.isEmpty else { return refinements.forEach { setText($0, "\(position)") } }
+        writeRefinement("\(position)", "display-seq", of: element)
+    }
+
+    /// The element's refinements stating `property`: updated, removed for nil, or added if it has none.
+    private mutating func writeRefinement(_ value: String?, _ property: String, of element: XML.Element,
+                                          unchanged: (String?) -> Bool = { _ in false }) {
+        let refinements = elements.refinements(of: element, property)
+        guard let value else { return refinements.forEach { remove($0) } }
+        guard refinements.isEmpty else {
+            return refinements.filter { !unchanged($0.trimmedText) }.forEach { setText($0, value) }
+        }
         let id = id(of: element)
-        insert([refinement(id, "display-seq", "\(position)", in: container(of: element))], .after(element))
+        insert([refinement(id, property, value, in: container(of: element))], .after(element))
+    }
+
+    /// Identifiers, in place where they can be. EPUB 3 types one with an `identifier-type` refinement, as an ONIX code
+    /// for an ISBN, and EPUB 2 with `opf:scheme`. Leaving out the package's unique identifier is refused.
+    private mutating func writeIdentifiers(_ identifiers: [BookMetadata.Identifier]) throws(EPUBError) {
+        let slots = elements.identifiers
+        let steps = align(slots, identifiers) { $0.value == $1 }
+        let unique = package.root.attribute("unique-identifier")
+        for case let .remove(slot) in steps where unique != nil && slots[slot].element.attribute("id") == unique {
+            throw .uniqueIdentifierRemoved
+        }
+        let placements = placements(steps, { slots[$0].element }, tail: tail(dc: "identifier"))
+        for step in steps {
+            switch step {
+            case let .remove(slot):
+                remove(slots[slot].element)
+            case let .pair(slot, value):
+                let (element, old, new) = (slots[slot].element, slots[slot].value, identifiers[value])
+                setText(element, new.value)
+                guard old.scheme != new.scheme else { continue }
+                elements.refinements(of: element, "identifier-type").forEach { remove($0) }
+                element.opfAttributes("scheme").forEach { removeAttribute($0) }
+                guard let scheme = new.scheme else { continue }
+                if version == .epub3 {
+                    let id = id(of: element)
+                    insert([identifierType(id, scheme, of: new.value, in: container(of: element))], .after(element))
+                } else {
+                    addOPFAttribute("scheme", scheme, to: element)
+                }
+            case let .insert(value):
+                let placement = placements[value]!
+                let container = container(placement)
+                let identifier = identifiers[value]
+                switch (version, identifier.scheme) {
+                case let (.epub3, scheme?):
+                    let id = newID("identifier")
+                    insert([element("identifier", XML.dc, [("id", id)], text: identifier.value, in: container),
+                            identifierType(id, scheme, of: identifier.value, in: container)], placement)
+                case let (.epub2, scheme?):
+                    insert([element("identifier", XML.dc, [("opf:scheme", scheme)], text: identifier.value, in: container)],
+                           placement)
+                case (_, nil):
+                    insert([element("identifier", XML.dc, text: identifier.value, in: container)], placement)
+                }
+            }
+        }
+    }
+
+    /// ONIX code list 5 types an ISBN-13 as 15 and an ISBN-10 as 02.
+    private func identifierType(_ id: String, _ scheme: String, of value: String, in container: XML.Element) -> String {
+        guard scheme.caseInsensitiveCompare("ISBN") == .orderedSame else {
+            return refinement(id, "identifier-type", scheme, in: container)
+        }
+        let digits = value.replacing(/^urn:isbn:/.ignoresCase(), with: "").filter { $0.isNumber || $0 == "X" || $0 == "x" }
+        return refinement(id, "identifier-type", digits.count == 13 ? "15" : "02", scheme: "onix:codelist5", in: container)
+    }
+
+    /// The series: in EPUB 3 a `belongs-to-collection` typed `series` with its `group-position`, and in both versions
+    /// calibre's series and series-index metas. A number is rewritten only where it differs, so "1.0" stays for 1.
+    private mutating func writeSeries(_ series: BookMetadata.Series?) {
+        let collections = elements.seriesCollections
+        let names = elements.legacyMetas("calibre:series")
+        let indexes = elements.legacyMetas("calibre:series_index")
+        guard let series else { return (collections + names + indexes).forEach { remove($0) } }
+        let number = series.number.map { "\($0)" }
+        let sameNumber = { (text: String?) in BookMetadata.seriesNumber(text) == series.number }
+
+        if let collection = collections.first {
+            setText(collection, series.name)
+            writeRefinement(number, "group-position", of: collection, unchanged: sameNumber)
+        } else if version == .epub3 {
+            let placement = metaTail
+            let container = container(placement)
+            let id = newID("series")
+            insert([element("meta", XML.opf, [("property", "belongs-to-collection"), ("id", id)], text: series.name,
+                            in: container),
+                    refinement(id, "collection-type", "series", in: container)]
+                   + (number.map { [refinement(id, "group-position", $0, in: container)] } ?? []), placement)
+        }
+
+        if names.isEmpty { insertMeta([("name", "calibre:series"), ("content", series.name)]) }
+        names.forEach { set("content", series.name, on: $0) }
+        guard let number else { return indexes.forEach { remove($0) } }
+        if indexes.isEmpty { insertMeta([("name", "calibre:series_index"), ("content", number)]) }
+        indexes.filter { !sameNumber($0.attribute("content")) }.forEach { set("content", number, on: $0) }
     }
 
     // MARK: Lists

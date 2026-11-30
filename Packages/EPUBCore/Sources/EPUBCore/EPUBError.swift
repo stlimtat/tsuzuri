@@ -19,4 +19,6 @@ public enum EPUBError: Error, Equatable, Sendable {
     case unsupportedVersion(String)
     /// Saving would replace the file the document was opened from.
     case destinationIsSource
+    /// New metadata leaves out the identifier the package names as its unique identifier, which every EPUB needs.
+    case uniqueIdentifierRemoved
 }

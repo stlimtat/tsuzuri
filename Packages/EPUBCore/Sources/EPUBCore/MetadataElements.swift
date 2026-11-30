@@ -160,8 +160,8 @@ extension BookMetadata {
         }
     }
 
-    private static func seriesNumber(_ text: String?) -> Decimal? {
-        guard let text, text.wholeMatch(of: /[+\-]?(\d+(\.\d*)?|\.\d+)/) != nil else { return nil }
+    static func seriesNumber(_ text: String?) -> Decimal? {
+        guard let text = text.flatMap(trimmed), text.wholeMatch(of: /[+\-]?(\d+(\.\d*)?|\.\d+)/) != nil else { return nil }
         return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
     }
 
