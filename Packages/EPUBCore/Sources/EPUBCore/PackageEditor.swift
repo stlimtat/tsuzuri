@@ -30,6 +30,8 @@ struct PackageEditor {
     private var removed: Set<Int> = []
     private var usedIDs: Set<String>
     private var addedIDs: [Int: String] = [:]
+    /// Elements given an `xmlns:opf` declaration, by start.
+    private var declaredOPF: Set<Int> = []
     /// New elements for containers that have no element to place them after, by container start.
     private var appended: [Int: (container: XML.Element, markup: [String])] = [:]
 
@@ -57,6 +59,8 @@ struct PackageEditor {
         }
         if new.languages != old.languages { writeTexts(new.languages, "language") }
         if new.subjects != old.subjects { writeTexts(new.subjects, "subject") }
+        if new.authors != old.authors { writeAuthors(new.authors) }
+        if new.contributors != old.contributors { writeContributors(new.contributors) }
     }
 
     // MARK: Fields
@@ -141,6 +145,114 @@ struct PackageEditor {
                 insert([element(name, XML.dc, text: values[value], in: container(placement))], placement)
             }
         }
+    }
+
+    private mutating func writeAuthors(_ authors: [BookMetadata.Author]) {
+        let slots = elements.authors
+        let values = authors.map { BookMetadata.Contributor(name: $0.name, fileAs: $0.fileAs, role: .author) }
+        let steps = align(slots, values) { $0.value.name == $1.name && $0.value.fileAs == $1.fileAs }
+        writePeople(slots, values, steps, "creator", writesRole: false, tail: tail(dc: "creator"))
+    }
+
+    /// Credited creators keep their places while they lead the list with a role other than author. From the first
+    /// contributor that can't, everyone is a `dc:contributor`, which reads after them, so the order given survives.
+    private mutating func writeContributors(_ contributors: [BookMetadata.Contributor]) {
+        let credited = elements.creditedCreators
+        let slots = credited + elements.people("contributor")
+        var steps = align(slots, contributors, { $0.value == $1 })
+        let firstContributor = steps.firstIndex {
+            switch $0 {
+            case let .pair(slot, value):
+                slot >= credited.count || contributors[value].role == nil || contributors[value].role == .author
+            case .insert: true
+            case .remove: false
+            }
+        } ?? steps.endIndex
+        steps = steps[..<firstContributor] + steps[firstContributor...].flatMap { step -> [Step] in
+            guard case let .pair(slot, value) = step, slot < credited.count else { return [step] }
+            return [.remove(slot: slot), .insert(value: value)]
+        }
+        let tail = elements.dc("contributor").last.map { .after($0) } ?? tail(dc: "creator")
+        writePeople(slots, contributors, steps, "contributor", writesRole: true, tail: tail) { $0 >= credited.count }
+    }
+
+    /// People named by `dc:` `name` elements, in the order `values` gives. `inList` names the slots whose elements
+    /// order the inserted people; their order rests on `display-seq` refinements where any has one, and those are
+    /// then numbered afresh when someone joins.
+    private mutating func writePeople(_ slots: [MetadataElements.Person], _ values: [BookMetadata.Contributor],
+                                      _ steps: [Step], _ name: String, writesRole: Bool, tail: Placement,
+                                      inList: (Int) -> Bool = { _ in true }) {
+        let placements = placements(steps, { inList($0) ? slots[$0].element : nil }, tail: tail)
+        let joins = steps.contains { if case .insert = $0 { true } else { false } }
+        let sequenced = joins && steps.contains {
+            if case let .pair(slot, _) = $0 { inList(slot) && slots[slot].sequence != nil } else { false }
+        }
+        var position = 0
+        for step in steps {
+            switch step {
+            case let .remove(slot):
+                remove(slots[slot].element)
+            case let .pair(slot, value):
+                let (element, old, new) = (slots[slot].element, slots[slot].value, values[value])
+                setText(element, new.name)
+                if old.fileAs != new.fileAs {
+                    writeProperty(new.fileAs, "file-as", of: element, refinements: elements.refinements(of: element, "file-as"))
+                }
+                if writesRole && old.role != new.role {
+                    writeProperty(new.role?.rawValue, "role", of: element, refinements: elements.roleRefinements(of: element),
+                                  scheme: "marc:relators")
+                }
+                guard inList(slot) else { continue }
+                position += 1
+                if sequenced { writeSequence(position, of: element) }
+            case let .insert(value):
+                position += 1
+                let placement = placements[value]!
+                let person = values[value]
+                let container = container(placement)
+                var attributes: [(String, String)] = []
+                var refined: [(property: String, value: String, scheme: String?)] = []
+                if version == .epub2 {
+                    attributes += person.role.map { [("opf:role", $0.rawValue)] } ?? []
+                    attributes += person.fileAs.map { [("opf:file-as", $0)] } ?? []
+                } else {
+                    refined += person.role.map { [("role", $0.rawValue, "marc:relators")] } ?? []
+                    refined += person.fileAs.map { [("file-as", $0, nil)] } ?? []
+                }
+                if sequenced { refined.append(("display-seq", "\(position)", nil)) }
+                let id = refined.isEmpty ? nil : newID(name)
+                if let id { attributes.insert(("id", id), at: 0) }
+                let refinements = refined.map { refinement(id!, $0.property, $0.value, scheme: $0.scheme, in: container) }
+                insert([element(name, XML.dc, attributes, text: person.name, in: container)] + refinements, placement)
+            }
+        }
+    }
+
+    /// A person's `file-as` or `role`: every refinement and OPF attribute that states it is updated, or removed for
+    /// nil, and the form the EPUB version calls for is added if the package lacks it.
+    private mutating func writeProperty(_ value: String?, _ property: String, of element: XML.Element,
+                                        refinements: [XML.Element], scheme: String? = nil) {
+        let attributes = element.opfAttributes(property)
+        guard let value else {
+            refinements.forEach { remove($0) }
+            attributes.forEach { removeAttribute($0) }
+            return
+        }
+        refinements.forEach { setText($0, value) }
+        attributes.forEach { setAttribute($0, value) }
+        if version == .epub3 && refinements.isEmpty {
+            let id = id(of: element)
+            insert([refinement(id, property, value, scheme: scheme, in: container(of: element))], .after(element))
+        } else if version == .epub2 && attributes.isEmpty {
+            addOPFAttribute(property, value, to: element)
+        }
+    }
+
+    private mutating func writeSequence(_ position: Int, of element: XML.Element) {
+        let refinements = elements.refinements(of: element, "display-seq")
+        guard refinements.isEmpty else { return refinements.forEach { setText($0, "\(position)") } }
+        let id = id(of: element)
+        insert([refinement(id, "display-seq", "\(position)", in: container(of: element))], .after(element))
     }
 
     // MARK: Lists
@@ -351,6 +463,13 @@ struct PackageEditor {
         while usedIDs.contains("\(base)-\(number)") { number += 1 }
         usedIDs.insert("\(base)-\(number)")
         return "\(base)-\(number)"
+    }
+
+    /// Adds the OPF attribute `local` under a prefix in scope for the OPF namespace, declaring `opf` if none is.
+    private mutating func addOPFAttribute(_ local: String, _ value: String, to element: XML.Element) {
+        if let prefix = prefix(for: XML.opf, in: scope(element)) { return addAttribute("\(prefix):\(local)", value, to: element) }
+        if declaredOPF.insert(element.range.lowerBound).inserted { addAttribute("xmlns:opf", XML.opf, to: element) }
+        addAttribute("opf:\(local)", value, to: element)
     }
 
     /// The element's id, given one if it has none.

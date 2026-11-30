@@ -26,6 +26,27 @@ import Testing
         #expect(try saved == ArchiveReader(contentsOf: Fixtures.url("epub3-reflowable")).data(for: document.packagePath))
     }
 
+    @Test func valuesAreStoredAsTheSavedBookReadsThem() throws {
+        let edit = try Edit("epub3-minimal") {
+            $0.title = "  Rashōmon\r\n"
+            $0.sortTitle = " "
+            $0.authors = [Author(name: " Ryūnosuke Akutagawa ", fileAs: ""), Author(name: "  ")]
+            $0.description = "Line one\r\nLine two\rLine\u{1} three"
+            $0.subjects = ["Short stories", "", "\tFiction "]
+            $0.series = BookMetadata.Series(name: " ", number: 1)
+            $0.contributors = [Contributor(name: "Glenn Shaw", role: MARCRelator(rawValue: " TRL "))]
+        }
+        #expect(edit.document.metadata == BookMetadata(
+            title: "Rashōmon",
+            authors: [Author(name: "Ryūnosuke Akutagawa")],
+            identifiers: edit.original.metadata.identifiers,
+            languages: ["ja"],
+            description: "Line one\nLine two\nLine three",
+            subjects: ["Short stories", "Fiction"],
+            contributors: [Contributor(name: "Glenn Shaw", role: MARCRelator(rawValue: "trl"))]))
+        #expect(try edit.reopened().metadata == edit.document.metadata)
+    }
+
     @Test func markupQuotesAndLineBreaksInValuesAreWrittenAsText() throws {
         let title = #"Holmes & Watson <"Two"> 'Cases'"#
         let sortTitle = "Holmes & Watson, \"Two\"\t'Cases'\nand <more>"
@@ -102,11 +123,52 @@ import Testing
                  [("<dc:language>en</dc:language>", "<dc:language>en</dc:language>\r\n\t\t<dc:language>gd</dc:language>")]),
         ByteEdit("a language added before the first", "epub3-minimal", { $0.languages.insert("en", at: 0) },
                  [("<dc:language>ja</dc:language>", "<dc:language>en</dc:language>\n    <dc:language>ja</dc:language>")]),
+        ByteEdit("an author renamed, keeping its id and alternate script", "epub3-unknown-metadata", {
+            $0.authors[0].name = "R. L. Stevenson"
+        }, [(">Robert Louis Stevenson</dc:creator>", ">R. L. Stevenson</dc:creator>")]),
+        ByteEdit("EPUB 3 author file-as", "epub3-reflowable", { $0.authors[0].fileAs = "Conan Doyle, Arthur" },
+                 [(#"property="file-as">Doyle, Arthur Conan<"#, #"property="file-as">Conan Doyle, Arthur<"#)]),
+        ByteEdit("EPUB 2 author file-as, keeping its role", "epub2-reflowable", {
+            $0.authors[0].fileAs = "Conan Doyle, Arthur"
+        }, [(#"opf:file-as="Doyle, Arthur Conan""#, #"opf:file-as="Conan Doyle, Arthur""#)]),
+        ByteEdit("EPUB 3 contributor role", "epub3-reflowable", { $0.contributors[0].role = MARCRelator(rawValue: "art") },
+                 [(#"scheme="marc:relators">ill<"#, #"scheme="marc:relators">art<"#)]),
+        ByteEdit("EPUB 2 contributor role", "epub2-reflowable", { $0.contributors[0].role = .editor },
+                 [(#"opf:role="ill""#, #"opf:role="edt""#)]),
     ])
     func anEditRewritesOnlyItsOwnBytes(_ edit: ByteEdit) throws {
         let saved = try Edit(edit.name, edit.change)
         #expect(try saved.packageText == #require(saved.originalPackageText.replacing(edit.replacements)))
         #expect(try saved.reopened().metadata == saved.document.metadata)
+    }
+
+    @Test func whatBookMetadataDoesNotModelSurvivesAnEditOfEveryField() throws {
+        let edit = try Edit("epub3-unknown-metadata") {
+            $0.title = "Kidnapped: Being Memoirs"
+            $0.sortTitle = "Kidnapped"
+            $0.authors = [Author(name: "R. L. Stevenson", fileAs: "Stevenson, R. L."), Author(name: "N. C. Wyeth")]
+            $0.publisher = "Cassell"
+            $0.date = "1886"
+            $0.languages = ["en", "gd"]
+            $0.description = "Memoirs of the adventures of David Balfour in the year 1751."
+            $0.subjects = ["Scotland -- Fiction"]
+        }
+        let package = try edit.packageText
+        for unknown in [
+            "<dc:title id='title' xml:lang='en' dir='ltr'>",
+            "<meta refines='#title' property='alternate-script' xml:lang='ja'>誘拐されて</meta>",
+            #"<dc:creator id="author" xml:lang="en">"#,
+            ##"<meta refines="#author" property="alternate-script" xml:lang="ja">ロバート・ルイス・スティーヴンソン</meta>"##,
+            "<dc:rights>Public domain in the United States.</dc:rights>",
+            "<dc:source>Cassell and Company, 1886</dc:source>",
+            #"<meta property="schema:accessMode">textual</meta>"#,
+            #"<meta property="schema:accessibilityFeature">structuralNavigation</meta>"#,
+            #"<meta property="dcterms:modified">2026-11-27T00:00:00Z</meta>"#,
+        ] {
+            #expect(package.contains(unknown), "\(unknown)")
+        }
+        #expect(!package.replacingOccurrences(of: "\r\n", with: "").contains("\n"), "every line ends in CRLF")
+        #expect(try edit.reopened().metadata == edit.document.metadata)
     }
 
     @Test func clearingTheTitleKeepsTheSortTitle() throws {
