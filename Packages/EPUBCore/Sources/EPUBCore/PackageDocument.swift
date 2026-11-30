@@ -102,7 +102,7 @@ struct PackageDocument: Sendable {
                                   guide: XML.Element?, directory: String) -> ManifestItem? {
         let isImage = { (item: ManifestItem) in item.mediaType.hasPrefix("image/") }
         if let item = manifest.first(where: { $0.properties.contains("cover-image") && isImage($0) }) { return item }
-        if let named = metadata.legacy["cover"],
+        if let named = metadata.legacy("cover"),
            let item = byID[named] ?? manifest.first(where: { $0.href == named }), isImage(item) {
             return item
         }
