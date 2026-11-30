@@ -1,0 +1,16 @@
+import Archive
+
+public enum EPUBError: Error, Equatable, Sendable {
+    /// The file is not a safe, readable ZIP archive: damaged, an unsafe entry path, a zip bomb, too many entries.
+    case archive(ArchiveError)
+    case missingContainer
+    /// `META-INF/container.xml` names no package document, or names one the archive lacks.
+    case missingPackage
+    /// An XML file the EPUB needs (container, package document) could not be read safely: it is not
+    /// well-formed, is too large, is not UTF-8 or another ASCII-compatible encoding, or declares a DTD subset.
+    case malformedXML(path: String)
+    /// The package document is well-formed but is not an OPF package. The message is for logs, not for branching.
+    case invalidPackage(String)
+    /// The package declares a version other than 2.x or 3.x.
+    case unsupportedVersion(String)
+}
