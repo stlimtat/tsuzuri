@@ -101,6 +101,9 @@ struct PackageDocument: Sendable {
         self.coverItem = coverItem
     }
 
+    /// The guide reference types that may point to the cover image.
+    static let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
+
     /// The EPUB 3 `cover-image` item, else the item EPUB 2's `<meta name="cover">` names, else an image that the
     /// guide's cover reference points to. Only an image counts as a cover.
     private static func coverItem(manifest: [ManifestItem], byID: [String: ManifestItem], metadata: MetadataElements,
@@ -111,7 +114,6 @@ struct PackageDocument: Sendable {
            let item = byID[named] ?? manifest.first(where: { $0.href == named }), isImage(item) {
             return item
         }
-        let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
         let references = guide?.children.filter { $0.isOPF("reference") && coverTypes.contains($0.attribute("type") ?? "") }
         for reference in references ?? [] {
             guard let path = reference.attribute("href").flatMap({ resolve($0, from: directory) }) else { continue }

@@ -11,11 +11,12 @@ struct PackageRevision: Sendable {
 extension PackageDocument {
     /// The package rewritten to state `metadata`, a normalized value: each changed field in every form the package
     /// already uses and in the forms its EPUB version calls for, every other byte as it was.
-    func revision(for metadata: BookMetadata) throws(EPUBError) -> PackageRevision {
+    /// `paths` are the archive's entries, which a new cover image must not collide with.
+    func revision(for metadata: BookMetadata, paths: Set<String>) throws(EPUBError) -> PackageRevision {
         guard metadata != self.metadata else { return PackageRevision(package: bytes) }
-        var editor = PackageEditor(self)
+        var editor = PackageEditor(self, paths: paths)
         try editor.write(metadata, over: self.metadata)
-        return PackageRevision(package: editor.revisedBytes)
+        return PackageRevision(package: editor.revisedBytes, cover: editor.coverEntry)
     }
 }
 
@@ -25,6 +26,9 @@ extension PackageDocument {
 struct PackageEditor {
     let package: PackageDocument
     let elements: MetadataElements
+    let paths: Set<String>
+    /// New cover image data, for the cover item's entry.
+    private(set) var coverEntry: ArchiveItem?
     private let bytes: [UInt8]
     private var splices: [(range: Range<Int>, text: String)] = []
     private var removed: Set<Int> = []
@@ -35,8 +39,9 @@ struct PackageEditor {
     /// New elements for containers that have no element to place them after, by container start.
     private var appended: [Int: (container: XML.Element, markup: [String])] = [:]
 
-    init(_ package: PackageDocument) {
+    init(_ package: PackageDocument, paths: Set<String>) {
         self.package = package
+        self.paths = paths
         elements = package.elements
         bytes = [UInt8](package.bytes)
         usedIDs = Set(([package.root] + package.root.descendants).compactMap { $0.attribute("id") })
@@ -44,8 +49,13 @@ struct PackageEditor {
 
     var version: EPUBVersion { package.version }
 
+    /// Fields go in the order OPF packages usually list them, which is the order they take when several are added at
+    /// the same place.
     mutating func write(_ new: BookMetadata, over old: BookMetadata) throws(EPUBError) {
+        if new.identifiers != old.identifiers { try writeIdentifiers(new.identifiers) }
         writeTitle(new, old)
+        if new.authors != old.authors { writeAuthors(new.authors) }
+        if new.contributors != old.contributors { writeContributors(new.contributors) }
         if new.publisher != old.publisher {
             let publishers = elements.texts("publisher").map(\.element)
             writeSingle(new.publisher, slot: publishers.first, all: publishers, "publisher")
@@ -53,16 +63,14 @@ struct PackageEditor {
         if new.date != old.date {
             writeSingle(new.date, slot: elements.dates.first, all: elements.dates.filter { $0.trimmedText != nil }, "date")
         }
+        if new.languages != old.languages { writeTexts(new.languages, "language") }
         if new.description != old.description {
             let descriptions = elements.texts("description").map(\.element)
             writeSingle(new.description, slot: descriptions.first, all: descriptions, "description")
         }
-        if new.languages != old.languages { writeTexts(new.languages, "language") }
         if new.subjects != old.subjects { writeTexts(new.subjects, "subject") }
-        if new.authors != old.authors { writeAuthors(new.authors) }
-        if new.contributors != old.contributors { writeContributors(new.contributors) }
-        if new.identifiers != old.identifiers { try writeIdentifiers(new.identifiers) }
         if new.series != old.series { writeSeries(new.series) }
+        if new.cover != old.cover { try writeCover(new.cover) }
     }
 
     // MARK: Fields
@@ -349,6 +357,94 @@ struct PackageEditor {
         guard let number else { return indexes.forEach { remove($0) } }
         if indexes.isEmpty { insertMeta([("name", "calibre:series_index"), ("content", number)]) }
         indexes.filter { !sameNumber($0.attribute("content")) }.forEach { set("content", number, on: $0) }
+    }
+
+    /// The media types EPUB allows for images, with the extension and compression a new cover file takes.
+    static let imageTypes: [String: (extension: String, method: CompressionMethod)] = [
+        "image/jpeg": ("jpg", .stored), "image/png": ("png", .stored), "image/gif": ("gif", .stored),
+        "image/webp": ("webp", .stored), "image/svg+xml": ("svg", .deflated),
+    ]
+
+    /// The cover: the image item that EPUB 3 marks `cover-image` and `<meta name="cover">` names in both versions, and
+    /// that guide references to the old cover image now point to. New image data replaces the cover item's bytes, so a
+    /// cover page that shows it shows the new one, or becomes a new item when the book has no cover item.
+    private mutating func writeCover(_ cover: BookMetadata.CoverImage?) throws(EPUBError) {
+        let manifest = package.root.child("manifest")!
+        let items = manifest.children.filter { $0.isOPF("item") }
+        func element(of item: ManifestItem) -> XML.Element? { items.first { $0.attribute("id") == item.id } }
+
+        var target: (id: String, path: String, href: String, element: XML.Element?)?
+        switch cover {
+        case nil:
+            break
+        case let .manifestItem(id)?:
+            guard let item = package.manifest.first(where: { $0.id == id }), item.mediaType.hasPrefix("image/"),
+                  let path = item.path, paths.contains(path), let element = element(of: item)
+            else { throw .invalidCover }
+            target = (id, path, item.href, element)
+        case let .image(data, mediaType)?:
+            guard let type = Self.imageTypes[mediaType], !data.isEmpty else { throw .invalidCover }
+            if let item = package.coverItem, let path = item.path, let element = element(of: item) {
+                if item.mediaType != mediaType { set("media-type", mediaType, on: element) }
+                coverEntry = ArchiveItem(path: path, contents: data, method: type.method)
+                target = (item.id, path, item.href, element)
+            } else {
+                let directory = package.path.split(separator: "/").dropLast().joined(separator: "/")
+                let taken = Set(paths.map { $0.lowercased() })
+                let href = (1...).lazy.map { $0 == 1 ? "cover.\(type.extension)" : "cover-\($0).\(type.extension)" }
+                    .first { !taken.contains((directory.isEmpty ? $0 : "\(directory)/\($0)").lowercased()) }!
+                let path = directory.isEmpty ? href : "\(directory)/\(href)"
+                let id = usedIDs.contains("cover-image") ? newID("cover-image") : "cover-image"
+                usedIDs.insert(id)
+                let placement: Placement = items.last.map { .after($0) } ?? .end(manifest)
+                let properties = version == .epub3 ? [("properties", "cover-image")] : []
+                insert([self.element("item", XML.opf, [("id", id), ("href", href), ("media-type", mediaType)] + properties,
+                                     in: manifest)], placement)
+                coverEntry = ArchiveItem(path: path, contents: data, method: type.method)
+                target = (id, path, href, nil)
+            }
+        }
+
+        for item in items {
+            let isTarget = target?.element.map { $0.range == item.range } ?? false
+            let properties = words(item.attribute("properties"))
+            guard let attribute = item.attributes.first(where: { $0.name == "properties" && $0.namespace == nil }) else {
+                if isTarget && version == .epub3 { addAttribute("properties", "cover-image", to: item) }
+                continue
+            }
+            if properties.contains("cover-image") && !isTarget {
+                let others = properties.filter { $0 != "cover-image" }
+                if others.isEmpty { removeAttribute(attribute) } else { setAttribute(attribute, others.joined(separator: " ")) }
+            } else if isTarget && version == .epub3 && !properties.contains("cover-image") {
+                setAttribute(attribute, (properties + ["cover-image"]).joined(separator: " "))
+            }
+        }
+
+        let metas = elements.legacyMetas("cover")
+        if let target {
+            if metas.isEmpty { insertMeta([("name", "cover"), ("content", target.id)]) }
+            metas.forEach { set("content", target.id, on: $0) }
+        } else {
+            metas.forEach { remove($0) }
+        }
+
+        guard let guide = package.root.child("guide") else { return }
+        let directory = package.path.split(separator: "/").dropLast().joined(separator: "/")
+        let references = guide.children.filter { $0.isOPF("reference") }
+        let images = references.filter { reference in
+            guard PackageDocument.coverTypes.contains(reference.attribute("type") ?? ""),
+                  let path = reference.attribute("href").flatMap({ resolve($0, from: directory) }) else { return false }
+            return package.manifest.contains { $0.path == path && $0.mediaType.hasPrefix("image/") }
+        }
+        if let target {
+            for reference in images where reference.attribute("href").flatMap({ resolve($0, from: directory) }) != target.path {
+                set("href", target.href, on: reference)
+            }
+        } else if !images.isEmpty && images.count == references.count {
+            remove(guide)
+        } else {
+            images.forEach { remove($0) }
+        }
     }
 
     // MARK: Lists
