@@ -3,7 +3,7 @@ import Foundation
 /// The children of a package's `<metadata>` (and of the EPUB 2 `dc-metadata` and `x-metadata` groups inside it), and
 /// the elements each `BookMetadata` field is read from. Reading and writing both find a field's elements here, so a
 /// write updates exactly what the next read will look at.
-struct MetadataElements {
+struct MetadataElements: Sendable {
     let metadata: XML.Element
     /// In document order, each group's children in place of the group.
     let entries: [XML.Element]
@@ -68,7 +68,7 @@ struct MetadataElements {
         titles.first { refinement(of: $0, "title-type") == "main" } ?? titles.first
     }
 
-    struct Person {
+    struct Person: Sendable {
         let element: XML.Element
         let value: BookMetadata.Contributor
         /// An EPUB 3 `display-seq` refinement's number.
@@ -163,5 +163,44 @@ extension BookMetadata {
     private static func seriesNumber(_ text: String?) -> Decimal? {
         guard let text, text.wholeMatch(of: /[+\-]?(\d+(\.\d*)?|\.\d+)/) != nil else { return nil }
         return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// The value as a package that states it reads back: text with LF line breaks, without the characters XML 1.0
+    /// cannot hold and without surrounding whitespace, and entries left empty dropped.
+    func normalized() -> BookMetadata {
+        func text(_ value: String?) -> String? {
+            guard let value else { return nil }
+            let lines = value.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            let scalars = lines.unicodeScalars.filter {
+                $0 == "\t" || $0 == "\n" || $0.value >= 0x20 && $0.value != 0xFFFE && $0.value != 0xFFFF
+            }
+            return trimmed(String(String.UnicodeScalarView(scalars)))
+        }
+        func person(_ person: Contributor) -> Contributor? {
+            text(person.name).map {
+                Contributor(name: $0, fileAs: text(person.fileAs),
+                            role: text(person.role?.rawValue).map(MARCRelator.init(rawValue:)))
+            }
+        }
+        return BookMetadata(
+            title: text(title),
+            sortTitle: text(sortTitle),
+            authors: authors.compactMap { author in text(author.name).map { Author(name: $0, fileAs: text(author.fileAs)) } },
+            series: series.flatMap { series in
+                text(series.name).map { Series(name: $0, number: series.number.flatMap { $0.isNaN ? nil : $0 }) }
+            },
+            cover: cover.map {
+                guard case let .image(data, mediaType) = $0 else { return $0 }
+                return .image(data, mediaType: text(mediaType)?.lowercased() ?? "")
+            },
+            identifiers: identifiers.compactMap { identifier in
+                text(identifier.value).map { Identifier(value: $0, scheme: text(identifier.scheme)) }
+            },
+            publisher: text(publisher),
+            date: text(date),
+            languages: languages.compactMap(text),
+            description: text(description),
+            subjects: subjects.compactMap(text),
+            contributors: contributors.compactMap(person))
     }
 }

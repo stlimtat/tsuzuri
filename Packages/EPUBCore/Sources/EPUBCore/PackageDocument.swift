@@ -40,7 +40,9 @@ public enum PageProgressionDirection: Sendable, Hashable {
 struct PackageDocument: Sendable {
     let path: String
     let bytes: Data
+    let isUTF8: Bool
     let root: XML.Element
+    let elements: MetadataElements
     let version: EPUBVersion
     let metadata: BookMetadata
     let manifest: [ManifestItem]
@@ -48,7 +50,8 @@ struct PackageDocument: Sendable {
     let coverItem: ManifestItem?
 
     init(path: String, bytes: Data) throws(EPUBError) {
-        let root = try XML.parse(bytes, path: path).root
+        let document = try XML.parse(bytes, path: path)
+        let root = document.root
         guard root.isOPF("package") else { throw .invalidPackage("the root element is <\(root.name)>, not <package>") }
         guard let metadataElement = root.child("metadata") else { throw .invalidPackage("no <metadata>") }
         guard let manifestElement = root.child("manifest") else { throw .invalidPackage("no <manifest>") }
@@ -89,7 +92,9 @@ struct PackageDocument: Sendable {
 
         self.path = path
         self.bytes = bytes
+        self.isUTF8 = document.isUTF8
         self.root = root
+        self.elements = metadata
         self.metadata = BookMetadata(metadata, cover: coverItem)
         self.manifest = manifest
         self.spine = Spine(items: spineItems, pageProgressionDirection: direction)

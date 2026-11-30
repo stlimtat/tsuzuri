@@ -4,7 +4,8 @@ import Foundation
 /// An EPUB 2 or 3 file, opened read-only from untrusted input.
 public struct EPUBDocument: Sendable {
     public let version: EPUBVersion
-    public let metadata: BookMetadata
+    /// As opened, or as last replaced by `replaceMetadata(with:)`.
+    public private(set) var metadata: BookMetadata
     /// In package order.
     public let manifest: [ManifestItem]
     public let spine: Spine
@@ -15,6 +16,7 @@ public struct EPUBDocument: Sendable {
     private let source: URL
     private let archive: ArchiveReader
     private let package: PackageDocument
+    private var revision: PackageRevision
 
     /// Opens the EPUB at `url`, refusing DRM-protected books. Every archive entry is read once under `limits` first,
     /// so a hostile archive fails here rather than on a later read.
@@ -45,6 +47,18 @@ public struct EPUBDocument: Sendable {
         self.source = url
         self.archive = archive
         self.package = package
+        self.revision = PackageRevision(package: package.bytes)
+    }
+
+    /// Replaces the metadata that saving writes, returning the previous value for undo. The value is kept as the saved
+    /// book will read it back: text trimmed, with LF line breaks and without characters XML cannot hold, and empty
+    /// values dropped.
+    @discardableResult
+    public mutating func replaceMetadata(with metadata: BookMetadata) throws(EPUBError) -> BookMetadata {
+        let metadata = metadata.normalized()
+        revision = try package.revision(for: metadata)
+        defer { self.metadata = metadata }
+        return self.metadata
     }
 
     public func data(for item: ManifestItem) throws(EPUBError) -> Data {
@@ -53,8 +67,9 @@ public struct EPUBDocument: Sendable {
     }
 
     /// Writes the EPUB to a new file at `url`: `mimetype` first and stored (added if the source had none), then every
-    /// other entry with its bytes, relative order and compression method, the package document byte for byte.
-    /// Directory entries are dropped. Fails with `destinationIsSource` rather than replace the opened file.
+    /// other entry with its bytes, relative order and compression method. The package document is byte for byte the
+    /// opened one but for the metadata that changed. Directory entries are dropped. Fails with `destinationIsSource`
+    /// rather than replace the opened file.
     public func save(to url: URL) throws(EPUBError) {
         if let destination = Self.fileIdentifier(url), destination.isEqual(Self.fileIdentifier(source)) {
             throw .destinationIsSource
@@ -64,7 +79,7 @@ public struct EPUBDocument: Sendable {
             let mimetype = entries.first { $0.path == "mimetype" }?.contents ?? Data("application/epub+zip".utf8)
             var items = [ArchiveItem(path: "mimetype", contents: mimetype, method: .stored)]
             for var item in entries where item.path != "mimetype" {
-                if item.path == package.path { item.contents = package.bytes }
+                if item.path == package.path { item.contents = revision.package }
                 items.append(item)
             }
             try ArchiveWriter.write(items, to: url)
