@@ -13,7 +13,8 @@ public enum EPUBError: Error, Equatable, Sendable {
     /// An XML file the EPUB needs (container, package document, encryption) could not be read safely: it is not
     /// well-formed, is too large, is not UTF-8 or another ASCII-compatible encoding, or declares a DTD subset.
     case malformedXML(path: String)
-    /// The package document is well-formed but is not an OPF package. The message is for logs, not for branching.
+    /// The package document is well-formed but is not an OPF package, or is too broken to edit, such as elements that
+    /// share an id. The message is for logs, not for branching.
     case invalidPackage(String)
     /// The package declares a version other than 2.x or 3.x.
     case unsupportedVersion(String)

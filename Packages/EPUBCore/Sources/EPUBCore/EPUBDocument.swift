@@ -1,14 +1,15 @@
 import Archive
 import Foundation
 
-/// An EPUB 2 or 3 file, opened read-only from untrusted input.
+/// An EPUB 2 or 3 file, opened read-only from untrusted input. Its metadata can be replaced and saved to a new file.
 public struct EPUBDocument: Sendable {
     public let version: EPUBVersion
     /// As opened, or as last replaced by `replaceMetadata(with:)`.
     public private(set) var metadata: BookMetadata
-    /// In package order.
+    /// In package order, as opened: a metadata edit shows in the saved file.
     public let manifest: [ManifestItem]
     public let spine: Spine
+    /// As opened, like `manifest`.
     public let coverItem: ManifestItem?
     /// The package document's path in the archive.
     public var packagePath: String { package.path }

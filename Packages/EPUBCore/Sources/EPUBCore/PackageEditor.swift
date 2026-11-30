@@ -16,7 +16,7 @@ extension PackageDocument {
         guard metadata != self.metadata else { return PackageRevision(package: bytes) }
         var editor = PackageEditor(self, paths: paths)
         try editor.write(metadata, over: self.metadata)
-        return PackageRevision(package: editor.revisedBytes, cover: editor.coverEntry)
+        return PackageRevision(package: try editor.revisedBytes(), cover: editor.coverEntry)
     }
 }
 
@@ -727,8 +727,9 @@ struct PackageEditor {
         for refinement in elements.refinements(of: element) { remove(refinement) }
     }
 
-    /// The original bytes with every splice applied, text written in the package's encoding.
-    var revisedBytes: Data {
+    /// The original bytes with every splice applied, text written in the package's encoding. Splices that overlap, as
+    /// elements sharing an id can make them, fail with `invalidPackage`.
+    func revisedBytes() throws(EPUBError) -> Data {
         var all = splices
         for (container, markup) in appended.values {
             let separator = separator(before: container)
@@ -747,7 +748,7 @@ struct PackageEditor {
         var result = Data(capacity: bytes.count)
         var cursor = 0
         for (range, text) in ordered {
-            precondition(range.lowerBound >= cursor, "overlapping package edits")
+            guard range.lowerBound >= cursor else { throw .invalidPackage("an edit overlaps another; do elements share an id?") }
             result.append(contentsOf: bytes[cursor..<range.lowerBound])
             result.append(contentsOf: encoded(text))
             cursor = range.upperBound

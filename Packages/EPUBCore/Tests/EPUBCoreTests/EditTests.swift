@@ -171,6 +171,27 @@ import Testing
         #expect(try edit.reopened().metadata == edit.document.metadata)
     }
 
+    /// Two elements sharing an id make one element's refinements look like the other's, so clearing the title would
+    /// also remove the author's file-as that the edit rewrites.
+    @Test func aPackageWhoseEditsWouldCollideIsRefusedNotCrashedOn() throws {
+        let url = try temporaryURL()
+        let package = RefusalTests.minimalPackage.replacingOccurrences(
+            of: "<dc:title>Minimal</dc:title>",
+            with: ##"<dc:title id="x">Minimal</dc:title><dc:creator id="x">Ann</dc:creator><meta refines="#x" property="file-as">A</meta>"##)
+        try ArchiveWriter.write(RefusalTests.minimalBook.dropLast()
+                                + [ArchiveItem(path: "content.opf", contents: Data(package.utf8), method: .deflated)], to: url)
+        var document = try EPUBDocument(contentsOf: url)
+        let original = document.metadata
+        var metadata = original
+        metadata.title = nil
+        metadata.authors = [BookMetadata.Author(name: "Ann", fileAs: "B")]
+        #expect { try document.replaceMetadata(with: metadata) } throws: { error in
+            guard case .invalidPackage = error as? EPUBError else { return false }
+            return true
+        }
+        #expect(document.metadata == original)
+    }
+
     @Test func clearingTheTitleKeepsTheSortTitle() throws {
         let edit = try Edit("epub3-reflowable") { $0.title = nil }
         #expect(try edit.reopened().metadata == edit.document.metadata)
