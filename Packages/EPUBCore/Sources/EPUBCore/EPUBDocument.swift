@@ -15,12 +15,13 @@ public struct EPUBDocument: Sendable {
     private let archive: ArchiveReader
     private let package: PackageDocument
 
-    /// Opens the EPUB at `url`. Every archive entry is read once under `limits` first, so a hostile archive fails
-    /// here rather than on a later read.
+    /// Opens the EPUB at `url`, refusing DRM-protected books. Every archive entry is read once under `limits` first,
+    /// so a hostile archive fails here rather than on a later read.
     public init(contentsOf url: URL, limits: ArchiveLimits = ArchiveLimits()) throws(EPUBError) {
         let archive: ArchiveReader
         do { archive = try ArchiveReader(contentsOf: url, limits: limits) } catch { throw .archive(error) }
         let paths = Set(archive.entries.map(\.path))
+        if paths.contains(DRM.rightsPath) { throw .drmProtected }
 
         guard paths.contains(Self.containerPath) else { throw .missingContainer }
         let container = try XML.parse(archive.read(Self.containerPath), path: Self.containerPath)
@@ -30,6 +31,10 @@ public struct EPUBDocument: Sendable {
         guard let packagePath = rootfile?.attribute("full-path").flatMap({ resolve($0, from: "") }),
               paths.contains(packagePath) else { throw .missingPackage }
         let package = try PackageDocument(path: packagePath, bytes: archive.read(packagePath))
+
+        if paths.contains(DRM.encryptionPath) {
+            try DRM.check(encryption: archive.read(DRM.encryptionPath), manifest: package.manifest)
+        }
 
         self.version = package.version
         self.metadata = package.metadata

@@ -3,8 +3,18 @@ import EPUBCore
 import Foundation
 import Testing
 
-/// Hostile and broken EPUBs fail to open with a typed error, never a crash.
+/// DRM-protected, hostile and broken EPUBs fail to open with a typed error, never a crash.
 @Suite struct RefusalTests {
+    @Test(arguments: ["drm-rights", "drm-encrypted-content", "drm-obfuscated-content", "drm-fairplay"])
+    func drmProtectedBooksAreRefused(_ name: String) {
+        #expect(throws: EPUBError.drmProtected) { try Fixtures.open(name) }
+    }
+
+    @Test(arguments: ["epub3-font-obfuscation", "epub2-adobe-font-obfuscation"])
+    func fontObfuscationAloneOpens(_ name: String) throws {
+        #expect(try Fixtures.open(name).manifest.contains { $0.mediaType.contains("font") })
+    }
+
     @Test(arguments: [
         ("bad-path-traversal", EPUBError.archive(.unsafePath("../../evil.xhtml"))),
         ("bad-zip-bomb", .archive(.compressionRatioExceeded(path: "OEBPS/bomb.xhtml", limit: 100))),
