@@ -28,6 +28,26 @@ import Testing
         }
     }
 
+    @Test func readingEveryItemGivesBackWhatWasWritten() throws {
+        #expect(try ArchiveReader(contentsOf: written(items)).items() == items)
+    }
+
+    @Test func readingEveryItemStillEnforcesTheLimits() throws {
+        let url = try written(items)
+        let reader = try ArchiveReader(contentsOf: url)
+        try ArchiveWriter.write(items + [ArchiveItem(path: "OEBPS/bomb.xhtml", contents: Data(count: 4 << 20), method: .deflated)],
+                                to: url)
+        #expect(throws: ArchiveError.compressionRatioExceeded(path: "OEBPS/bomb.xhtml", limit: 100)) { try reader.items() }
+    }
+
+    @Test func readingEveryItemOfAnArchiveReplacedSinceOpeningFails() throws {
+        let url = try written(items)
+        let reader = try ArchiveReader(contentsOf: url)
+        try ArchiveWriter.write(Array(items.reversed()), to: url)
+        let error = #expect(throws: ArchiveError.self) { try reader.items() }
+        guard case .corrupt = error else { Issue.record("Expected a corrupt archive, got \(String(describing: error))"); return }
+    }
+
     @Test func listedSizesAreWhatTheEntriesHoldAndTakeUp() throws {
         let entries = try ArchiveReader(contentsOf: written(items)).entries
         #expect(entries.map(\.uncompressedSize) == items.map { Int64($0.contents.count) })
