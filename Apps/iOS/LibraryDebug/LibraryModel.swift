@@ -18,6 +18,13 @@ final class LibraryModel {
     /// Bytes the Library takes up on this device, once measured.
     private(set) var storageUsed: Int64?
     var syncIndicator: SyncIndicator { SyncIndicator(status: syncStatus, storageUsed: storageUsed) }
+    /// The files of the imports since the user last cleared the import status, in the order chosen.
+    private(set) var imports: [FileImport] = []
+    var importSummary: ImportSummary {
+        let imported = imports.count { if case .imported = $0.state { true } else { false } }
+        let refused = imports.count { if case .refused = $0.state { true } else { false } }
+        return ImportSummary(total: imports.count, imported: imported, refused: refused)
+    }
 
     private let store: any LibraryStore
     private let root: URL
@@ -75,6 +82,35 @@ final class LibraryModel {
         lastOpenedStore.forget(id)
         lastOpened[id] = nil
         try await reload()
+    }
+
+    /// Imports each EPUB in turn as a new book Work, listed as soon as it is saved, with each file's progress in
+    /// `imports`. A refused file adds nothing and the rest carry on. Starting while an import runs adds to its status;
+    /// starting after it finished clears the old status first.
+    func importEPUBs(_ files: [URL], at now: @autoclosure () -> Date = Date()) async {
+        if importSummary.isFinished { imports.removeAll() }
+        let added = files.map { FileImport(fileName: $0.lastPathComponent) }
+        imports += added
+        for (file, item) in zip(files, added) {
+            setState(of: item.id, to: .importing)
+            do {
+                let work = try await BookImporter.importEPUB(from: file, into: store, at: now())
+                setState(of: item.id, to: .imported(name: work.title))
+                try? await reload()
+            } catch {
+                setState(of: item.id, to: .refused(error))
+            }
+        }
+    }
+
+    /// Empties the import status once the user has seen it. Files still importing stay.
+    func clearFinishedImports() {
+        imports.removeAll(where: \.isFinished)
+    }
+
+    private func setState(of id: FileImport.ID, to state: FileImport.State) {
+        guard let index = imports.firstIndex(where: { $0.id == id }) else { return }
+        imports[index].state = state
     }
 
     /// Records that this device opened the Work now, for `LibrarySort.recentlyOpened`.
