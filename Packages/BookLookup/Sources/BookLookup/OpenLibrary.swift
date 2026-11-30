@@ -2,8 +2,15 @@ import EPUBCore
 import Foundation
 
 /// Open Library's search API (https://openlibrary.org/dev/docs/api/search). An ISBN lookup and a title and author
-/// search are the same query, so both read one response shape: works, each with its edition that best matches.
+/// search are the same query, so both read one response shape: works, each with its edition that best matches. The
+/// search API gives no description, so an ISBN lookup reads it from the work record.
 enum OpenLibrary {
+    /// A candidate and the work record its description can be read from.
+    struct Edition {
+        let candidate: MetadataCandidate
+        let work: URL?
+    }
+
     static let fields = [
         "key", "title", "author_name", "subject", "editions", "editions.key", "editions.title", "editions.isbn",
         "editions.publisher", "editions.publish_date", "editions.language", "editions.cover_i",
@@ -31,12 +38,12 @@ enum OpenLibrary {
     /// One candidate per work's best edition, in Open Library's order, keeping the first of any that share an
     /// ISBN-13. A candidate's ISBN is `preferring` when its edition lists it, as in an ISBN lookup, else the
     /// edition's first.
-    static func candidates(_ data: Data, preferring wanted: ISBN?) throws(LookupError) -> [MetadataCandidate] {
+    static func editions(_ data: Data, preferring wanted: ISBN?) throws(LookupError) -> [Edition] {
         guard let docs = JSONObject(try JSONObject.parse(data, from: .openLibrary))?.fields["docs"] as? [Any] else {
             throw .malformedResponse(.openLibrary)
         }
         var seen = Set<ISBN>()
-        let candidates = docs.compactMap(JSONObject.init).compactMap { work -> MetadataCandidate? in
+        let editions = docs.compactMap(JSONObject.init).compactMap { work -> Edition? in
             let edition = work["editions"]?.objects("docs").first
             guard let title = Untrusted.title(edition?.string("title")) ?? Untrusted.title(work.string("title")) else {
                 return nil
@@ -45,7 +52,7 @@ enum OpenLibrary {
             let isbn = wanted.flatMap { isbns.contains($0) ? $0 : nil } ?? isbns.first
             if let isbn, !seen.insert(isbn).inserted { return nil }
             let year = Untrusted.year(edition?.strings("publish_date").first)
-            return MetadataCandidate(
+            let candidate = MetadataCandidate(
                 metadata: BookMetadata(
                     title: title,
                     authors: Untrusted.list(work.strings("author_name")) {
@@ -61,8 +68,24 @@ enum OpenLibrary {
                     $0 > 0 ? URL(string: "https://covers.openlibrary.org/b/id/\($0)-L.jpg?default=false") : nil
                 },
                 year: year)
+            return Edition(candidate: candidate, work: work.string("key").flatMap(workURL))
         }
-        guard !candidates.isEmpty else { throw .noMatch }
-        return candidates
+        guard !editions.isEmpty else { throw .noMatch }
+        return editions
+    }
+
+    /// The work record a search result's key names, such as "/works/OL66554W". The key comes from a response, so a key
+    /// of any other shape names no record.
+    private static func workURL(_ key: String) -> URL? {
+        guard let id = key.wholeMatch(of: /\/works\/(OL[0-9]+W)/)?.output.1 else { return nil }
+        return URL(string: "https://openlibrary.org/works/\(id).json")
+    }
+
+    /// A work record's description, which Open Library gives as a string or as a `/type/text` object.
+    static func description(_ data: Data) throws(LookupError) -> String? {
+        guard let work = JSONObject(try JSONObject.parse(data, from: .openLibrary)) else {
+            throw .malformedResponse(.openLibrary)
+        }
+        return Untrusted.description(work.string("description") ?? work["description"]?.string("value"))
     }
 }

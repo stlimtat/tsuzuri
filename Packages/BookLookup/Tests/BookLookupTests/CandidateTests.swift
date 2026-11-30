@@ -51,11 +51,16 @@ import Testing
         #expect(candidates[0].year == 1989)
     }
 
-    @Test func openLibraryFillsTheBookFromTheMatchingEdition() async throws {
-        let candidates = try await BookLookup([Self.openLibrary: .fixture("openlibrary-isbn-hit")])
-            .lookup(isbn: ISBN("9780141439518")!).candidates
+    @Test func openLibraryFillsTheBookFromTheMatchingEditionAndItsWork() async throws {
+        let candidates = try await BookLookup([
+            Self.openLibrary: .fixture("openlibrary-isbn-hit"),
+            FakeTransport.openLibraryWorks: .fixture("openlibrary-work"),
+        ]).lookup(isbn: ISBN("9780141439518")!).candidates
         try #require(candidates.count == 1)
-        #expect(candidates[0].metadata == BookMetadata(
+        var metadata = candidates[0].metadata
+        #expect(metadata.description?.hasPrefix("Pride and Prejudice is an 1813 novel of manners") == true)
+        metadata.description = nil
+        #expect(metadata == BookMetadata(
             title: "Pride and Prejudice",
             authors: [Author(name: "Jane Austen")],
             identifiers: [Identifier(value: "9780141439518", scheme: "ISBN")],

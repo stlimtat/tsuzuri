@@ -12,7 +12,8 @@ public struct BookLookup: Sendable {
 
     /// The book with this ISBN. A Japanese ISBN goes to openBD first and falls back to Open Library only when openBD
     /// has no match or fails, and after a failure the result's warning names openBD. Other ISBNs go to Open Library
-    /// alone.
+    /// alone. An Open Library answer takes its description from a second request, for the work record; when that
+    /// request fails the candidate comes back without one.
     public func lookup(isbn: ISBN) async throws -> LookupResult {
         guard isbn.isJapanese else { return LookupResult(candidates: try await openLibrary(isbn)) }
         let failure: LookupError?
@@ -39,7 +40,7 @@ public struct BookLookup: Sendable {
     /// and one per ISBN-13. Either may be empty; when both are, no catalog is asked.
     public func search(title: String, author: String) async throws -> [MetadataCandidate] {
         guard let url = OpenLibrary.url(title: title, author: author) else { throw LookupError.noMatch }
-        return try OpenLibrary.candidates(await get(url, from: .openLibrary), preferring: nil)
+        return try OpenLibrary.editions(await get(url, from: .openLibrary), preferring: nil).map(\.candidate)
     }
 
     /// The candidate's cover, decoded and re-encoded as JPEG through ImageIO so that nothing of the catalog's file but
@@ -58,8 +59,22 @@ public struct BookLookup: Sendable {
         .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
     ]
 
+    /// Open Library's candidates for an ISBN, the first with its work's description. An ISBN lookup gives one
+    /// candidate in practice, since every edition it finds shares the ISBN.
     private func openLibrary(_ isbn: ISBN) async throws -> [MetadataCandidate] {
-        try OpenLibrary.candidates(await get(OpenLibrary.url(isbn: isbn), from: .openLibrary), preferring: isbn)
+        let data = try await get(OpenLibrary.url(isbn: isbn), from: .openLibrary)
+        let editions = try OpenLibrary.editions(data, preferring: isbn)
+        var candidates = editions.map(\.candidate)
+        guard let work = editions.first?.work else { return candidates }
+        do {
+            var metadata = candidates[0].metadata
+            metadata.description = try OpenLibrary.description(await get(work, from: .openLibrary))
+            candidates[0] = MetadataCandidate(
+                metadata: metadata, catalog: .openLibrary, coverURL: candidates[0].coverURL, year: candidates[0].year)
+        } catch is LookupError {
+            // The description is extra. Losing it must not lose the match.
+        }
+        return candidates
     }
 
     private func get(_ url: URL, from catalog: Catalog, maxBytes: Int = maxJSONBytes) async throws -> Data {

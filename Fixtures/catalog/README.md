@@ -17,6 +17,7 @@ chosen to be public-domain works where the catalog's record allows it.
 | File | Exercises | Source |
 |---|---|---|
 | `openlibrary-isbn-hit.json` | ISBN lookup hit: a work with 95 subjects, its matching edition with cover, publisher, date and language | Recorded: ISBN 9780141439518, Austen, Pride and Prejudice (Penguin, 2003) |
+| `openlibrary-work.json` | The work record an ISBN hit's description comes from, with the description as a `/type/text` object holding two paragraphs | Recorded: work OL66554W, the work of `openlibrary-isbn-hit.json` |
 | `openlibrary-isbn-japanese-hit.json` | A Japanese ISBN Open Library knows, for the fallback from openBD; no cover | Recorded: ISBN 9784101010137, 夏目漱石『こころ』(新潮文庫) |
 | `openlibrary-isbn-no-match.json` | ISBN lookup with no match: `docs` empty | Recorded: ISBN 9780999999998 |
 | `openlibrary-search-hit.json` | Title and author search: 20 works, editions with and without ISBNs, covers, odd dates ("xxxx", "1893?") | Recorded: title "Pride and Prejudice", author "Austen" |

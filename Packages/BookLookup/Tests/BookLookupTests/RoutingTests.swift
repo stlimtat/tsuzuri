@@ -31,7 +31,8 @@ import Testing
         let result = try await BookLookup(transport: transport).lookup(isbn: kokoro)
         #expect(result.candidates.map(\.catalog) == [.openLibrary])
         #expect(result.warning == nil)
-        #expect(transport.hosts == [Self.openBD, Self.openLibrary])
+        // The second Open Library request reads the work's description.
+        #expect(transport.hosts == [Self.openBD, Self.openLibrary, Self.openLibrary])
     }
 
     @Test(arguments: [
@@ -81,7 +82,7 @@ import Testing
     func otherISBNsGoToOpenLibraryAlone(_ isbn: String) async throws {
         let transport = FakeTransport([Self.openLibrary: .fixture("openlibrary-isbn-hit")])
         _ = try? await BookLookup(transport: transport).lookup(isbn: ISBN(isbn)!)
-        #expect(transport.hosts == [Self.openLibrary])
+        #expect(Set(transport.hosts) == [Self.openLibrary])
     }
 
     @Test func searchesGoToOpenLibraryAloneEvenForJapaneseTitles() async throws {

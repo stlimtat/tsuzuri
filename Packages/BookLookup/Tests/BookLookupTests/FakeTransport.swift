@@ -11,8 +11,9 @@ enum CatalogFixtures {
     static func data(_ name: String) throws -> Data { try Data(contentsOf: directory.appending(path: "\(name).json")) }
 }
 
-/// Answers each request from a canned reply chosen by the request's host, and keeps every request it was sent so a
-/// test can see which catalogs were asked and what left the device.
+/// Answers each request from a canned reply, and keeps every request it was sent so a test can see which catalogs were
+/// asked and what left the device. A reply's key is a host, or a host and the start of a path; the longest key that
+/// starts the request's host and path chooses the reply.
 final class FakeTransport: HTTPTransport {
     enum Reply: Sendable {
         case fixture(String)
@@ -25,6 +26,8 @@ final class FakeTransport: HTTPTransport {
     static let openBD = "api.openbd.jp"
     static let openLibraryCovers = "covers.openlibrary.org"
     static let openBDCovers = "cover.openbd.jp"
+    /// Open Library's work records, where an ISBN lookup reads the description.
+    static let openLibraryWorks = "openlibrary.org/works/"
 
     private let replies: [String: Reply]
     private let sent = Mutex<[HTTPRequest]>([])
@@ -36,7 +39,9 @@ final class FakeTransport: HTTPTransport {
 
     func get(_ request: HTTPRequest) async throws -> HTTPResponse {
         sent.withLock { $0.append(request) }
-        guard let host = request.url.host(), let reply = replies[host] else {
+        let target = (request.url.host() ?? "") + request.url.path()
+        guard let key = replies.keys.filter({ target.hasPrefix($0) }).max(by: { $0.count < $1.count }),
+              let reply = replies[key] else {
             Issue.record("Unexpected request to \(request.url)")
             throw URLError(.cannotFindHost)
         }

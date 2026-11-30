@@ -18,6 +18,7 @@ record() { # record <file> <url>
 record openlibrary-isbn-hit.json "$openlibrary&isbn=9780141439518"
 record openlibrary-isbn-japanese-hit.json "$openlibrary&isbn=9784101010137"
 record openlibrary-isbn-no-match.json "$openlibrary&isbn=9780999999998"
+record openlibrary-work.json "https://openlibrary.org/works/OL66554W.json"
 record openlibrary-search-hit.json "$openlibrary&title=Pride%20and%20Prejudice&author=Austen"
 record openlibrary-search-no-match.json "$openlibrary&title=Zzyzx%20Qwvx%20Plmko&author=Nobody%20Atall"
 record openbd-hit.json "$openbd?isbn=9784334751364"
