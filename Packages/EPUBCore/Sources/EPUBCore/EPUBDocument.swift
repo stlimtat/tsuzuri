@@ -25,7 +25,7 @@ public struct EPUBDocument: Sendable {
         if paths.contains(DRM.rightsPath) { throw .drmProtected }
 
         guard paths.contains(Self.containerPath) else { throw .missingContainer }
-        let container = try XML.parse(archive.read(Self.containerPath), path: Self.containerPath)
+        let container = try XML.parse(archive.read(Self.containerPath), path: Self.containerPath).root
         let rootfile = container.descendants.first {
             $0.name == "rootfile" && ($0.attribute("media-type") ?? Self.packageMediaType) == Self.packageMediaType
         }

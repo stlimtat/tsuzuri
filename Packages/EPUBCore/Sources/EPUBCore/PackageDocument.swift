@@ -48,7 +48,7 @@ struct PackageDocument: Sendable {
     let coverItem: ManifestItem?
 
     init(path: String, bytes: Data) throws(EPUBError) {
-        let root = try XML.parse(bytes, path: path)
+        let root = try XML.parse(bytes, path: path).root
         guard root.isOPF("package") else { throw .invalidPackage("the root element is <\(root.name)>, not <package>") }
         guard let metadataElement = root.child("metadata") else { throw .invalidPackage("no <metadata>") }
         guard let manifestElement = root.child("manifest") else { throw .invalidPackage("no <manifest>") }
