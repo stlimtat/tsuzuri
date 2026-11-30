@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [ComicStructure, Persistence, Archive, App, Scripts]
+        package: [ComicStructure, Persistence, Archive, EPUBCore, App, Scripts]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/test.sh ${{ matrix.package }}
@@ -32,6 +32,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: xcodebuild build -quiet -scheme Archive -destination 'generic/platform=iOS Simulator'
         working-directory: Packages/Archive
+
+  epubcore-ios:
+    name: Build EPUBCore (iOS Simulator)
+    runs-on: macos-26
+    # The app does not link EPUBCore yet, so this is what shows it compiles against the iOS SDK's libxml2 module.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: xcodebuild build -quiet -scheme EPUBCore -destination 'generic/platform=iOS Simulator'
+        working-directory: Packages/EPUBCore
 
   app:
     name: Build iOS app (Simulator, unsigned)
