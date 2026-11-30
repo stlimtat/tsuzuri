@@ -2,6 +2,7 @@ import Archive
 
 public enum EPUBError: Error, Equatable, Sendable {
     /// The file is not a safe, readable ZIP archive: damaged, an unsafe entry path, a zip bomb, too many entries.
+    /// Saving reports a failed write here too.
     case archive(ArchiveError)
     /// `META-INF/rights.xml` exists, or `META-INF/encryption.xml` encrypts more than fonts obfuscated with the IDPF
     /// or Adobe algorithm.
@@ -16,4 +17,6 @@ public enum EPUBError: Error, Equatable, Sendable {
     case invalidPackage(String)
     /// The package declares a version other than 2.x or 3.x.
     case unsupportedVersion(String)
+    /// Saving would replace the file the document was opened from.
+    case destinationIsSource
 }

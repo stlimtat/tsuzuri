@@ -12,6 +12,7 @@ public struct EPUBDocument: Sendable {
     /// The package document's path in the archive.
     public var packagePath: String { package.path }
 
+    private let source: URL
     private let archive: ArchiveReader
     private let package: PackageDocument
 
@@ -41,6 +42,7 @@ public struct EPUBDocument: Sendable {
         self.manifest = package.manifest
         self.spine = package.spine
         self.coverItem = package.coverItem
+        self.source = url
         self.archive = archive
         self.package = package
     }
@@ -50,8 +52,33 @@ public struct EPUBDocument: Sendable {
         return try archive.read(path)
     }
 
+    /// Writes the EPUB to a new file at `url`: `mimetype` first and stored (added if the source had none), then every
+    /// other entry with its bytes, relative order and compression method, the package document byte for byte.
+    /// Directory entries are dropped. Fails with `destinationIsSource` rather than replace the opened file.
+    public func save(to url: URL) throws(EPUBError) {
+        if let destination = Self.fileIdentifier(url), destination.isEqual(Self.fileIdentifier(source)) {
+            throw .destinationIsSource
+        }
+        do {
+            let entries = try archive.items()
+            let mimetype = entries.first { $0.path == "mimetype" }?.contents ?? Data("application/epub+zip".utf8)
+            var items = [ArchiveItem(path: "mimetype", contents: mimetype, method: .stored)]
+            for var item in entries where item.path != "mimetype" {
+                if item.path == package.path { item.contents = package.bytes }
+                items.append(item)
+            }
+            try ArchiveWriter.write(items, to: url)
+        } catch {
+            throw .archive(error)
+        }
+    }
+
     private static let containerPath = "META-INF/container.xml"
     private static let packageMediaType = "application/oebps-package+xml"
+
+    private static func fileIdentifier(_ url: URL) -> (any NSObjectProtocol)? {
+        (try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier
+    }
 }
 
 extension ArchiveReader {
