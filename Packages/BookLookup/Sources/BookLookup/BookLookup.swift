@@ -42,7 +42,17 @@ public struct BookLookup: Sendable {
         return try OpenLibrary.candidates(await get(url, from: .openLibrary), preferring: nil)
     }
 
+    /// The candidate's cover, decoded and re-encoded as JPEG through ImageIO so that nothing of the catalog's file but
+    /// its pixels survives. A file over 10 MB, or one that is not an image, is a malformed response.
+    public func fetchCover(_ candidate: MetadataCandidate) async throws -> BookMetadata.CoverImage {
+        guard let url = candidate.coverURL else { throw LookupError.noMatch }
+        let data = try await get(url, from: candidate.catalog, maxBytes: Self.maxCoverBytes)
+        guard let jpeg = Cover.jpeg(from: data) else { throw LookupError.malformedResponse(candidate.catalog) }
+        return .image(jpeg, mediaType: "image/jpeg")
+    }
+
     static let maxJSONBytes = 2 << 20
+    static let maxCoverBytes = 10 << 20
     /// The URL errors that mean the device has no usable connection, as opposed to a catalog not answering.
     private static let offline: Set<URLError.Code> = [
         .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
@@ -80,7 +90,7 @@ public enum Catalog: Sendable, Hashable {
 public struct MetadataCandidate: Sendable, Equatable {
     public let metadata: BookMetadata
     public let catalog: Catalog
-    /// An https URL on the catalog's own cover host.
+    /// An https URL on the catalog's own cover host. `BookLookup.fetchCover(_:)` fetches it.
     public let coverURL: URL?
     public let year: Int?
 }
