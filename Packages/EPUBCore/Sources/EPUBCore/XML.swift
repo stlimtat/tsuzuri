@@ -7,22 +7,39 @@ enum XML {
     static let opf = "http://www.idpf.org/2007/opf"
     static let dc = "http://purl.org/dc/elements/1.1/"
 
+    struct Document: Sendable {
+        let root: Element
+        /// The encoding the file declares is UTF-8, or it declares none.
+        let isUTF8: Bool
+    }
+
     struct Attribute: Sendable {
         let namespace: String?
+        /// The local name. An attribute whose prefix is undeclared has no namespace and keeps its prefix here.
         let name: String
         let value: String
+        /// From the first byte of its name to its closing quote, in the file's bytes.
+        let range: Range<Int>
+        /// Between its quotes.
+        let valueRange: Range<Int>
     }
 
     struct Element: Sendable {
         let namespace: String?
         /// The local name. An element whose prefix is undeclared has no namespace and keeps its prefix here.
         let name: String
+        /// The name as written, with its prefix.
+        let qualifiedName: String
         let attributes: [Attribute]
+        /// The namespaces this element declares, by prefix: "" for the default namespace.
+        let declarations: [String: String]
         let children: [Element]
         /// The element's own text and CDATA, without its descendants'.
         let text: String
         /// From the `<` of its start tag to the `>` that closes it, in the file's bytes.
         let range: Range<Int>
+        /// Between the start tag's `>` and the end tag's `<`; nil for an empty-element tag such as `<meta/>`.
+        let contentRange: Range<Int>?
 
         func attribute(_ name: String, namespace: String? = nil) -> String? {
             attributes.first { $0.name == name && $0.namespace == namespace }?.value
@@ -35,7 +52,14 @@ enum XML {
 
         /// An OPF attribute such as `opf:file-as`, also accepted with its prefix undeclared or left out.
         func opfAttribute(_ name: String) -> String? {
-            attribute(name, namespace: XML.opf) ?? attribute("opf:\(name)") ?? attribute(name)
+            opfAttributes(name).first?.value
+        }
+
+        /// Every spelling of the OPF attribute present, in the order `opfAttribute` prefers them.
+        func opfAttributes(_ name: String) -> [Attribute] {
+            [(name, XML.opf), ("opf:\(name)", nil), (name, nil)].compactMap { name, namespace in
+                attributes.first { $0.name == name && $0.namespace == namespace }
+            }
         }
 
         func child(_ name: String) -> Element? { children.first { $0.isOPF(name) } }
@@ -54,11 +78,11 @@ enum XML {
 
     private static let parserInitialized: Void = xmlInitParser()
 
-    /// The root element of `data`, the file at `path` in the EPUB. A file that is not well-formed, is larger than
-    /// `maxFileSize`, is not in an ASCII-compatible encoding such as UTF-8, or has an internal DTD subset (where
-    /// entities are declared) fails with `malformedXML`. The subset is refused before libxml2 sees the file, so no
-    /// entity is ever declared, let alone expanded.
-    static func parse(_ data: Data, path: String) throws(EPUBError) -> Element {
+    /// The file at `path` in the EPUB. A file that is not well-formed, is larger than `maxFileSize`, is not in an
+    /// ASCII-compatible encoding such as UTF-8, or has an internal DTD subset (where entities are declared) fails with
+    /// `malformedXML`. The subset is refused before libxml2 sees the file, so no entity is ever declared, let alone
+    /// expanded.
+    static func parse(_ data: Data, path: String) throws(EPUBError) -> Document {
         let bytes = [UInt8](data)
         guard bytes.count <= maxFileSize, isASCIICompatible(bytes), let spans = elementSpans(bytes) else {
             throw .malformedXML(path: path)
@@ -75,7 +99,8 @@ enum XML {
               let element = element(root, spans: &remaining),
               remaining.next() == nil
         else { throw .malformedXML(path: path) }
-        return element
+        let encoding = document.pointee.encoding.map { String(cString: $0).uppercased() }
+        return Document(root: element, isUTF8: encoding == nil || encoding == "UTF-8" || encoding == "UTF8")
     }
 
     /// UTF-16 and UTF-32 files start with a byte-order mark or a zero byte.
@@ -85,7 +110,7 @@ enum XML {
     }
 
     /// Builds the element and its descendants, taking each one's byte range from `spans` in document order and
-    /// failing if a span's name disagrees with what libxml2 read.
+    /// failing if a span's name or attributes disagree with what libxml2 read.
     private static func element(_ node: xmlNodePtr, spans: inout IndexingIterator<[Span]>) -> Element? {
         let name = String(cString: node.pointee.name)
         let namespace = node.pointee.ns
@@ -108,19 +133,37 @@ enum XML {
             child = current.pointee.next
         }
 
+        // libxml2 lists attributes in the order written and namespace declarations apart from them.
         var attributes: [Attribute] = []
+        var written = span.attributes.filter { !$0.name.elementsEqual("xmlns".utf8) && !$0.name.starts(with: "xmlns:".utf8) }
+            .makeIterator()
         var property = node.pointee.properties
         while let current = property {
+            let name = String(cString: current.pointee.name)
+            let prefix = current.pointee.ns?.pointee.prefix.map { String(cString: $0) }
+            guard let writtenAttribute = written.next(),
+                  writtenAttribute.name.elementsEqual((prefix.map { "\($0):\(name)" } ?? name).utf8)
+            else { return nil }
             attributes.append(Attribute(
-                namespace: current.pointee.ns?.pointee.href.map { String(cString: $0) },
-                name: String(cString: current.pointee.name),
-                value: textContent(of: current.pointee.children)))
+                namespace: current.pointee.ns?.pointee.href.map { String(cString: $0) }, name: name,
+                value: textContent(of: current.pointee.children), range: writtenAttribute.range,
+                valueRange: writtenAttribute.valueRange))
             property = current.pointee.next
+        }
+        guard written.next() == nil else { return nil }
+
+        var declarations: [String: String] = [:]
+        var declaration = node.pointee.nsDef
+        while let current = declaration {
+            declarations[current.pointee.prefix.map { String(cString: $0) } ?? ""] =
+                current.pointee.href.map { String(cString: $0) } ?? ""
+            declaration = current.pointee.next
         }
 
         return Element(
-            namespace: namespace?.pointee.href.map { String(cString: $0) }, name: name, attributes: attributes,
-            children: children, text: text, range: span.range)
+            namespace: namespace?.pointee.href.map { String(cString: $0) }, name: name, qualifiedName: qualifiedName,
+            attributes: attributes, declarations: declarations, children: children, text: text, range: span.range,
+            contentRange: span.contentRange)
     }
 
     private static func textContent(of first: xmlNodePtr?) -> String {
@@ -138,10 +181,44 @@ enum XML {
     private struct Span {
         let name: ArraySlice<UInt8>
         var range: Range<Int>
+        var contentRange: Range<Int>?
+        let attributes: [AttributeSpan]
     }
 
-    /// Every element's name and byte range, in document order, from a scan of the markup that runs before libxml2.
-    /// Nil if the markup is cut off or holds an internal DTD subset. libxml2 then rejects whatever else is malformed.
+    private struct AttributeSpan {
+        let name: ArraySlice<UInt8>
+        let range: Range<Int>
+        let valueRange: Range<Int>
+    }
+
+    /// The attributes written in `range`, the part of a start tag after its name; nil if they don't scan as
+    /// `name="value"` or `name='value'` pairs.
+    private static func attributeSpans(_ bytes: [UInt8], in range: Range<Int>) -> [AttributeSpan]? {
+        let space: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        var spans: [AttributeSpan] = []
+        var at = range.lowerBound
+        func skipSpace() { while at < range.upperBound, space.contains(bytes[at]) { at += 1 } }
+        while true {
+            skipSpace()
+            guard at < range.upperBound else { return spans }
+            let nameStart = at
+            while at < range.upperBound, !space.contains(bytes[at]), bytes[at] != UInt8(ascii: "=") { at += 1 }
+            let name = bytes[nameStart..<at]
+            skipSpace()
+            guard !name.isEmpty, at < range.upperBound, bytes[at] == UInt8(ascii: "=") else { return nil }
+            at += 1
+            skipSpace()
+            guard at < range.upperBound, bytes[at] == UInt8(ascii: "\"") || bytes[at] == UInt8(ascii: "'"),
+                  let close = bytes[(at + 1)..<range.upperBound].firstIndex(of: bytes[at])
+            else { return nil }
+            spans.append(AttributeSpan(name: name, range: nameStart..<(close + 1), valueRange: (at + 1)..<close))
+            at = close + 1
+        }
+    }
+
+    /// Every element's name, attributes and byte ranges, in document order, from a scan of the markup that runs
+    /// before libxml2. Nil if the markup is cut off or holds an internal DTD subset. libxml2 then rejects whatever
+    /// else is malformed.
     private static func elementSpans(_ bytes: [UInt8]) -> [Span]? {
         var spans: [Span] = []
         var open: [Int] = []
@@ -195,14 +272,17 @@ enum XML {
                 next = tagEnd(from: index + 2, refusingSubset: true)
             } else if starts("</") {
                 guard let element = open.popLast(), let end = tagEnd(from: index + 2, refusingSubset: false) else { return nil }
+                spans[element].contentRange = spans[element].range.upperBound..<index
                 spans[element].range = spans[element].range.lowerBound..<end
                 next = end
             } else {
                 var nameEnd = index + 1
                 while nameEnd < bytes.count, !" \t\r\n/>".utf8.contains(bytes[nameEnd]) { nameEnd += 1 }
                 guard let end = tagEnd(from: nameEnd, refusingSubset: false) else { return nil }
-                spans.append(Span(name: bytes[(index + 1)..<nameEnd], range: index..<end))
-                if bytes[end - 2] != UInt8(ascii: "/") { open.append(spans.count - 1) }
+                let isEmpty = bytes[end - 2] == UInt8(ascii: "/")
+                guard let attributes = attributeSpans(bytes, in: nameEnd..<(end - (isEmpty ? 2 : 1))) else { return nil }
+                spans.append(Span(name: bytes[(index + 1)..<nameEnd], range: index..<end, attributes: attributes))
+                if !isEmpty { open.append(spans.count - 1) }
                 next = end
             }
             guard let next else { return nil }

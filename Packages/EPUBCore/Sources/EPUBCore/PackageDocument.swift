@@ -40,7 +40,9 @@ public enum PageProgressionDirection: Sendable, Hashable {
 struct PackageDocument: Sendable {
     let path: String
     let bytes: Data
+    let isUTF8: Bool
     let root: XML.Element
+    let elements: MetadataElements
     let version: EPUBVersion
     let metadata: BookMetadata
     let manifest: [ManifestItem]
@@ -48,7 +50,8 @@ struct PackageDocument: Sendable {
     let coverItem: ManifestItem?
 
     init(path: String, bytes: Data) throws(EPUBError) {
-        let root = try XML.parse(bytes, path: path)
+        let document = try XML.parse(bytes, path: path)
+        let root = document.root
         guard root.isOPF("package") else { throw .invalidPackage("the root element is <\(root.name)>, not <package>") }
         guard let metadataElement = root.child("metadata") else { throw .invalidPackage("no <metadata>") }
         guard let manifestElement = root.child("manifest") else { throw .invalidPackage("no <manifest>") }
@@ -89,12 +92,17 @@ struct PackageDocument: Sendable {
 
         self.path = path
         self.bytes = bytes
+        self.isUTF8 = document.isUTF8
         self.root = root
+        self.elements = metadata
         self.metadata = BookMetadata(metadata, cover: coverItem)
         self.manifest = manifest
         self.spine = Spine(items: spineItems, pageProgressionDirection: direction)
         self.coverItem = coverItem
     }
+
+    /// The guide reference types that may point to the cover image.
+    static let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
 
     /// The EPUB 3 `cover-image` item, else the item EPUB 2's `<meta name="cover">` names, else an image that the
     /// guide's cover reference points to. Only an image counts as a cover.
@@ -102,11 +110,10 @@ struct PackageDocument: Sendable {
                                   guide: XML.Element?, directory: String) -> ManifestItem? {
         let isImage = { (item: ManifestItem) in item.mediaType.hasPrefix("image/") }
         if let item = manifest.first(where: { $0.properties.contains("cover-image") && isImage($0) }) { return item }
-        if let named = metadata.legacy["cover"],
+        if let named = metadata.legacy("cover"),
            let item = byID[named] ?? manifest.first(where: { $0.href == named }), isImage(item) {
             return item
         }
-        let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
         let references = guide?.children.filter { $0.isOPF("reference") && coverTypes.contains($0.attribute("type") ?? "") }
         for reference in references ?? [] {
             guard let path = reference.attribute("href").flatMap({ resolve($0, from: directory) }) else { continue }

@@ -571,7 +571,7 @@ fixtures.append(Fixture(
         metaInf: [encryption([(adobeObfuscation, "OEBPS/fonts/serif.ttf")])])))
 
 fixtures.append(Fixture(
-    name: "epub2-guide-cover", exercises: "Cover found only through the guide: a cover-page reference (not an image) and an ms-coverimage reference",
+    name: "epub2-guide-cover", exercises: "Cover found only through the guide: a cover-page reference (not an image) and an ms-coverimage reference; a second image to move the cover to",
     source: excerpt("Arthur Conan Doyle, A Study in Scarlet (1887)"),
     entries: book(package2("""
         <dc:title>A Study in Scarlet</dc:title>
@@ -580,6 +580,7 @@ fixtures.append(Fixture(
     """, manifest: """
         <item id="titlepage" href="titlepage.xhtml" media-type="application/xhtml+xml"/>
         <item id="picture" href="images/front.png" media-type="image/png"/>
+        <item id="back" href="images/back.png" media-type="image/png"/>
     """, guide: """
       <guide>
         <reference type="cover" title="Cover" href="titlepage.xhtml"/>
@@ -588,7 +589,44 @@ fixtures.append(Fixture(
     """), files: files2("A Study in Scarlet", studyInScarlet, extra: [
         Entry(path: "OEBPS/titlepage.xhtml", contents: xhtml("Cover", #"<img src="images/front.png" alt="Cover"/>"#)),
         Entry(path: "OEBPS/images/front.png", contents: cover(red: 0.5, green: 0.5, blue: 0.1), deflated: false),
+        Entry(path: "OEBPS/images/back.png", contents: cover(red: 0.1, green: 0.4, blue: 0.4), deflated: false),
     ]))))
+
+let kidnapped = "<p>I will begin the story of my adventures with a certain morning early in the month of June, the year of grace 1751, when I took the key for the last time out of the door of my father's house.</p>"
+/// Tab-indented lines joined with CRLF, as some Windows tools write.
+func crlf(_ lines: [(depth: Int, text: String)]) -> Data {
+    utf8(lines.map { String(repeating: "\t", count: $0.depth) + $0.text }.joined(separator: "\r\n") + "\r\n")
+}
+fixtures.append(Fixture(
+    name: "epub3-unknown-metadata", exercises: "Metadata BookMetadata does not model: unknown attributes on known elements, single-quoted attributes, alternate-script refinements, unknown Dublin Core and meta elements; tab indentation and CRLF line endings",
+    source: excerpt("Robert Louis Stevenson, Kidnapped (1886)"),
+    entries: book(crlf([
+        (0, #"<?xml version="1.0" encoding="UTF-8"?>"#),
+        (0, #"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" prefix="schema: http://schema.org/">"#),
+        (1, #"<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">"#),
+        (2, #"<dc:identifier id="uid">urn:uuid:5c0e4a0e-1d1a-4f57-8f1c-000000000024</dc:identifier>"#),
+        (2, #"<dc:title id='title' xml:lang='en' dir='ltr'>Kidnapped</dc:title>"#),
+        (2, #"<meta refines='#title' property='alternate-script' xml:lang='ja'>誘拐されて</meta>"#),
+        (2, #"<dc:creator id="author" xml:lang="en">Robert Louis Stevenson</dc:creator>"#),
+        (2, ##"<meta refines="#author" property="alternate-script" xml:lang="ja">ロバート・ルイス・スティーヴンソン</meta>"##),
+        (2, ##"<meta refines="#author" property="role" scheme="marc:relators">aut</meta>"##),
+        (2, #"<dc:language>en</dc:language>"#),
+        (2, #"<dc:rights>Public domain in the United States.</dc:rights>"#),
+        (2, #"<dc:source>Cassell and Company, 1886</dc:source>"#),
+        (2, #"<meta property="schema:accessMode">textual</meta>"#),
+        (2, #"<meta property="schema:accessibilityFeature">structuralNavigation</meta>"#),
+        (2, modified),
+        (1, "</metadata>"),
+        (1, "<manifest>"),
+        (2, #"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#),
+        (2, #"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#),
+        (2, #"<item id="style" href="style.css" media-type="text/css"/>"#),
+        (1, "</manifest>"),
+        (1, "<spine>"),
+        (2, #"<itemref idref="chapter"/>"#),
+        (1, "</spine>"),
+        (0, "</package>"),
+    ]), files: files3("Kidnapped", kidnapped))))
 
 fixtures.append(Fixture(
     name: "epub2-oeb-legacy", exercises: "OEB-era package: external DOCTYPE (never fetched), no OPF namespace, dc-metadata and x-metadata groups",

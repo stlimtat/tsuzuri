@@ -10,7 +10,7 @@ enum DRM {
     static let fontObfuscation: Set = ["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"]
 
     static func check(encryption: Data, manifest: [ManifestItem]) throws(EPUBError) {
-        let root = try XML.parse(encryption, path: encryptionPath)
+        let root = try XML.parse(encryption, path: encryptionPath).root
         let encryptedData = root.descendants.filter { $0.name == "EncryptedData" }
         for entry in encryptedData {
             let algorithm = entry.descendants.first { $0.name == "EncryptionMethod" }?.attribute("Algorithm")
