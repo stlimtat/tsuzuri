@@ -37,6 +37,22 @@ public struct ArchiveReader: Sendable {
         }
         throw .entryNotFound(path)
     }
+
+    /// Every entry with its bytes and compression method, in archive order, read in one pass: what
+    /// `ArchiveWriter.write(_:to:)` takes to write the archive again. Reading each entry with `data(for:)` instead
+    /// re-opens the archive and walks the entries before it every time.
+    public func items() throws(ArchiveError) -> [ArchiveItem] {
+        let handle = try ReadHandle(url: url, limits: limits)
+        var items: [ArchiveItem] = []
+        var total: Int64 = 0
+        while let file = try handle.nextFile() {
+            let read = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize - total, keepingBytes: true)
+            total += read.uncompressedSize
+            items.append(ArchiveItem(path: file.path, contents: read.bytes, method: file.method))
+        }
+        guard items.map(\.path) == entries.map(\.path) else { throw .corrupt("the archive changed after it was opened") }
+        return items
+    }
 }
 
 /// An open libarchive reader that walks a ZIP's entries in archive order, enforcing the limits as it goes.
