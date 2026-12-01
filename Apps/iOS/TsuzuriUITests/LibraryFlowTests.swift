@@ -527,12 +527,12 @@ final class LibraryFlowTests: XCTestCase {
     /// Large Content Viewer on a long press instead.
     private func audit() throws {
         try app.performAccessibilityAudit { [app] issue in
-            guard let element = issue.element else { return false }
+            guard let element = issue.element, let app else { return false }
             switch issue.auditType {
             case .textClipped: return element.elementType == .searchField
             case .dynamicType:
                 return element.elementType == .button
-                    && app!.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
+                    && app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
             default: return false
             }
         }

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Each chosen file's import status and the overall count. At its medium height the Library stays usable behind it,
 /// and hiding it leaves the import running, with `ImportStatusBar` in its place. At the accessibility text sizes the
-/// summary alone fills the medium height, so it is a plain full-height sheet there.
+/// summary alone fills the medium height (or an iPad's form sheet), so there it takes the page instead.
 struct ImportSheet: View {
     let model: LibraryModel
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +12,7 @@ struct ImportSheet: View {
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            content
+            content.presentationSizing(.page)
         } else {
             content
                 .presentationDetents([.medium, .large])
