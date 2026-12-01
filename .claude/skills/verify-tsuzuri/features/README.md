@@ -1,6 +1,6 @@
 # Tsuzuri verification map
 
-This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the debug Library screen. The App Shell, the Player and the EPUB reader (M2 to M4) replace or join it later. Add a file here for each one as it ships.
+This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the Library screen. EPUB import, the book screens, the Player and the EPUB reader join it later. Add a file here for each one as it ships.
 
 ## Baseline preconditions
 
@@ -12,15 +12,15 @@ This directory is the maintained source for verifying Tsuzuri's user-facing beha
 
 ## Driving conventions
 
-- Start every recipe from the baseline. The Library starts empty, and there is no seed data.
+- Start every recipe from the baseline. The Library starts empty unless you launch with `VERIFY_SEED=1`, which starts it with three books and the sample comic.
 - User path: the iOS Simulator tool (`screenshot`, `tap`, `text`, `swipe`), with coordinates read off a fresh screenshot. Do not reuse coordinates across layouts.
 - Stable-handle path: `$V ui-test <method>` runs the matching `LibraryFlowTests` method. Afterward `doctor` reports `STALE`: run `$V reinstall` before driving by hand again.
 - Mutations take a second or two to show on this Intel Mac. Take the after screenshot only once the screen has changed. The tool's tap result says whether it did.
-- The UI uses the domain words from `CONTEXT.md`: Library, Work, Page.
+- The UI uses the domain words from `CONTEXT.md`: Library, Work, Page. A Work is called by its name in the UI, never its title, which is a glossary _Avoid_ word.
 
 ## Proof and skip reporting
 
-- UI proof is a before and an after screenshot (`$V screenshot NN-step`), with the `Build <n> · <commit>` footer visible.
+- UI proof is a before and an after screenshot (`$V screenshot NN-step`), with the sync indicator visible. The build and commit are in About Tsuzuri (ⓘ).
 - Mutation proof adds `$V library NN-step`: the Work record in `works/`, the Page file in `files/`, and the `outbox.json` / `deletions.json` entry.
 - Persistence proof is `$V relaunch`, then a screenshot and a Library dump.
 - Record the feature ID and the entry point with every artifact.
@@ -32,11 +32,12 @@ Each feature file starts with an H1 and one paragraph on the user-visible behavi
 
 ## Features
 
-- [Library launch and status](./library-launch.md) covers the empty state, the build footer and the offline iCloud banner and status.
-- [Add a sample Work](./add-sample-work.md) covers the toolbar add, the new row, the record on disk and persistence across relaunch.
-- [View a Work's Page](./view-page.md) covers tapping a row, the Page sheet and closing it with Done.
-- [Rename a Work](./rename-work.md) covers the context menu and swipe entry points, blank-name refusal, trimming, cancel and persistence.
-- [Delete a Work](./delete-work.md) covers the context menu and swipe entry points, the confirmation, cancel and the tombstone.
+- [Library launch and status](./library-launch.md) covers the empty state, the sync indicator, About Tsuzuri and the acknowledgements.
+- [Browse the Library](./browse-library.md) covers books with and without covers, grid and list, sort, search and the kind filter.
+- [Add a sample Work](./add-sample-work.md) covers the toolbar add menu, the new Work, the record on disk and persistence across relaunch.
+- [View a comic's Page](./view-page.md) covers tapping a comic, the Page sheet, closing it with Done and recently opened.
+- [Rename a Work](./rename-work.md) covers the **⋯**, context menu and swipe entry points, blank-name refusal, trimming, cancel and persistence.
+- [Delete a Work](./delete-work.md) covers the **⋯**, context menu and swipe entry points, the confirmation, cancel and the tombstone.
 
 ## Not drivable here
 

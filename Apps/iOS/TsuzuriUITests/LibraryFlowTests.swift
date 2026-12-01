@@ -1,15 +1,19 @@
 import XCTest
 
-/// End-to-end flows through the debug Library screen, driving the real app in the iOS Simulator.
+/// End-to-end flows through the Library screen, driving the real app in the iOS Simulator.
 ///
 /// XCTest, not Swift Testing: XCUITest only runs from `XCTestCase`. Every test launches the app with
 /// `-TsuzuriUITesting`, so it opens its own empty Library (named by `TSUZURI_UI_TEST_LIBRARY`) with iCloud
-/// unavailable, and never touches the simulator's real Library or iCloud.
+/// unavailable, and never touches the simulator's real Library or iCloud. A seeded launch (`TSUZURI_UI_TEST_SEED=1`)
+/// starts instead with three books and the sample comic: by name Kokoro, Night on the Galactic Railroad, Rashōmon
+/// and Sample Work; by recently added the reverse of Rashōmon, Sample Work, Kokoro, Night on the Galactic Railroad.
 @MainActor
 final class LibraryFlowTests: XCTestCase {
     /// A fresh simulator's first launch can take well over a minute on an Intel Mac.
     private static let launchTimeout: TimeInterval = 180
     private static let timeout: TimeInterval = 20
+    private static let seedByName = ["Kokoro", "Night on the Galactic Railroad", "Rashōmon", "Sample Work"]
+    private static let seedByRecentlyAdded = ["Night on the Galactic Railroad", "Kokoro", "Sample Work", "Rashōmon"]
 
     private var app: XCUIApplication!
     /// This test's Library directory name; a relaunch with the same name reopens the same Library.
@@ -18,30 +22,65 @@ final class LibraryFlowTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         libraryName = "UITest-\(UUID().uuidString)"
-        app = launchApp()
     }
 
     override func tearDown() async throws {
         app?.terminate()
     }
 
-    func testEmptyLibraryShowsNoWorksAndTheBuildInfo() {
-        XCTAssertTrue(app.staticTexts["No Works"].exists)
-        XCTAssertTrue(app.staticTexts["buildInfo"].waitForExistence(timeout: Self.timeout))
-        XCTAssertTrue(app.staticTexts["buildInfo"].label.hasPrefix("Build "))
+    // MARK: - Empty Library, About and sync
+
+    func testAnEmptyLibraryOffersImportAndAboutShowsTheBuildAndAcknowledgements() {
+        app = launchApp()
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(app.staticTexts["Your Library Is Empty"].exists)
         XCTAssertFalse(workRow.exists)
+
+        app.buttons["emptyLibraryImport"].tap()
+        let soon = app.alerts["Importing EPUBs"]
+        XCTAssertTrue(soon.waitForExistence(timeout: Self.timeout))
+        soon.buttons["OK"].tap()
+
+        app.buttons["about"].tap()
+        let build = app.staticTexts["buildInfo"]
+        XCTAssertTrue(build.waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(build.label.hasPrefix("Build "), build.label)
+        app.buttons["acknowledgements"].tap()
+        let notices = app.staticTexts["acknowledgementsText"]
+        XCTAssertTrue(notices.waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(notices.label.hasPrefix("Third-party software in Tsuzuri"), notices.label)
     }
 
-    func testAddingASampleWorkListsItWithOnePage() {
+    func testTheOneSyncIndicatorShowsOfflineWithStorageAndExplainsIt() {
+        app = launchApp()
+        let indicator = app.buttons["syncStatus"]
+        XCTAssertTrue(eventually { indicator.exists && indicator.label.contains("on this device") }, indicator.label)
+        XCTAssertTrue(indicator.label.contains("Offline"), indicator.label)
+
+        indicator.tap()
+        XCTAssertTrue(app.staticTexts["iCloud is unavailable. Your changes are kept on this device and sync when iCloud is back."]
+            .waitForExistence(timeout: Self.timeout))
+        app.buttons["Done"].tap()
+
+        addSampleWork()
+        XCTAssertEqual(workRows.count, 1)
+        XCTAssertTrue(indicator.label.contains("Offline"), indicator.label)
+    }
+
+    // MARK: - Adding, opening, renaming, deleting
+
+    func testAddingASampleWorkShowsItWithOnePage() {
+        app = launchApp()
         addSampleWork()
 
         XCTAssertEqual(workRows.count, 1)
         XCTAssertTrue(workRow.label.contains("Sample Work"), workRow.label)
-        XCTAssertTrue(workRow.label.contains("Pages: 1"), workRow.label)
+        XCTAssertTrue(workRow.label.contains("1 Page"), workRow.label)
         XCTAssertFalse(emptyLibrary.exists)
     }
 
-    func testTappingAWorkShowsItsPageUntilDone() {
+    func testTappingAComicShowsItsPageUntilDone() {
+        app = launchApp()
         addSampleWork()
 
         workRow.tap()
@@ -54,10 +93,11 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(workRow.exists)
     }
 
-    func testRenamingAWorkRefusesABlankNameAndSavesTheTrimmedOne() {
+    func testRenamingFromTheVisibleActionsRefusesABlankNameAndSavesTheTrimmedOne() {
+        app = launchApp()
         addSampleWork()
 
-        let alert = openRenameAlert()
+        let alert = openRenameAlert(from: openActionsMenu())
         let field = alert.textFields.firstMatch
         let save = alert.buttons["Save"]
         clear(field)
@@ -73,23 +113,10 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertFalse(workRow.label.contains("Sample Work"), workRow.label)
     }
 
-    func testDeletingAWorkAsksFirstAndCancelKeepsIt() {
-        addSampleWork()
-
-        openContextMenu().buttons["Delete"].tap()
-        answerDeleteConfirmation(delete: false)
-        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
-        XCTAssertEqual(workRows.count, 1)
-
-        openContextMenu().buttons["Delete"].tap()
-        answerDeleteConfirmation(delete: true)
-        XCTAssertTrue(workRow.waitForNonExistence(timeout: Self.timeout))
-        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
-    }
-
     func testARenamedWorkSurvivesARelaunch() {
+        app = launchApp()
         addSampleWork()
-        let alert = openRenameAlert()
+        let alert = openRenameAlert(from: openContextMenu())
         clear(alert.textFields.firstMatch)
         alert.textFields.firstMatch.typeText("Kept Across Launches")
         alert.buttons["Save"].tap()
@@ -102,15 +129,114 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(workRows.count, 1)
     }
 
-    func testTheOfflineBannerShowsWithoutBlockingAdding() {
-        let banner = app.descendants(matching: .any)["syncBanner"]
-        XCTAssertTrue(banner.waitForExistence(timeout: Self.timeout))
-        XCTAssertTrue(app.staticTexts["syncStatus"].label.contains("Offline"), app.staticTexts["syncStatus"].label)
-
+    func testDeletingAsksFirstSayingItLeavesEveryDeviceAndCancelKeepsTheWork() {
+        app = launchApp()
         addSampleWork()
 
-        XCTAssertTrue(banner.exists)
+        openActionsMenu().buttons["Delete"].tap()
+        XCTAssertTrue(app.staticTexts["This removes the Work and its files from this device, your other devices and iCloud."]
+            .waitForExistence(timeout: Self.timeout))
+        answerDeleteConfirmation(for: "Sample Work", delete: false)
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
         XCTAssertEqual(workRows.count, 1)
+
+        openContextMenu().buttons["Delete"].tap()
+        answerDeleteConfirmation(for: "Sample Work", delete: true)
+        XCTAssertTrue(workRow.waitForNonExistence(timeout: Self.timeout))
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+    }
+
+    // MARK: - Seeded Library: books, sort, search, filter, layout
+
+    func testBooksShowTheirAuthors() {
+        app = launchApp(seeded: true)
+
+        XCTAssertTrue(eventually { self.workLabels.count == 4 }, "\(workLabels)")
+        XCTAssertTrue(workLabels.contains { $0.contains("Kokoro") && $0.contains("Natsume Sōseki") }, "\(workLabels)")
+        XCTAssertTrue(workLabels.contains { $0.contains("Rashōmon") && $0.contains("Ryūnosuke Akutagawa") }, "\(workLabels)")
+    }
+
+    func testSortingByNameRecentlyAddedAndRecentlyOpened() {
+        app = launchApp(seeded: true)
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+
+        chooseViewOption("Recently Added")
+        XCTAssertTrue(eventually { self.workNames == Self.seedByRecentlyAdded }, "\(workNames)")
+
+        workRows.matching(NSPredicate(format: "label BEGINSWITH %@", "Sample Work")).firstMatch.tap()
+        XCTAssertTrue(app.images["pageImage"].waitForExistence(timeout: Self.timeout))
+        app.buttons["Done"].tap()
+        chooseViewOption("Recently Opened")
+        XCTAssertTrue(eventually { self.workNames.first == "Sample Work" }, "\(workNames)")
+
+        chooseViewOption("Name")
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+    }
+
+    func testSearchFindsWorksByNameOrAuthor() {
+        app = launchApp(seeded: true)
+        XCTAssertTrue(eventually { self.workLabels.count == 4 })
+
+        search(for: "soseki")
+        XCTAssertTrue(eventually { self.workNames == ["Kokoro"] }, "\(workNames)")
+
+        search(for: "railroad")
+        XCTAssertTrue(eventually { self.workNames == ["Night on the Galactic Railroad"] }, "\(workNames)")
+
+        search(for: "nothing like this")
+        XCTAssertTrue(app.descendants(matching: .any)["noResults"].waitForExistence(timeout: Self.timeout))
+        XCTAssertEqual(workRows.count, 0)
+    }
+
+    func testTheKindFilterShowsOnlyBooksOrOnlyComics() {
+        app = launchApp(seeded: true)
+        XCTAssertTrue(eventually { self.workLabels.count == 4 })
+
+        chooseViewOption("Books")
+        XCTAssertTrue(eventually { self.workNames == ["Kokoro", "Night on the Galactic Railroad", "Rashōmon"] }, "\(workNames)")
+
+        chooseViewOption("Comics")
+        XCTAssertTrue(eventually { self.workNames == ["Sample Work"] }, "\(workNames)")
+
+        chooseViewOption("All Works")
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+    }
+
+    func testTheListShowsTheSameWorksAndStaysAcrossARelaunch() {
+        app = launchApp(seeded: true)
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName })
+
+        chooseViewOption("List")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "workRow").firstMatch
+            .waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(app.tables.firstMatch.exists || app.collectionViews.firstMatch.exists, "The list is not showing")
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+
+        app.terminate()
+        app = launchApp(seeded: true)
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+        XCTAssertTrue(app.tables.firstMatch.exists || app.collectionViews.firstMatch.exists, "The list did not stay")
+
+        chooseViewOption("Grid")
+        XCTAssertTrue(eventually { self.workNames == Self.seedByName }, "\(workNames)")
+    }
+
+    // MARK: - Accessibility
+
+    func testTheLibraryPassesTheAccessibilityAudit() throws {
+        app = launchApp(seeded: true)
+        try auditGridAndList()
+    }
+
+    func testTheLibraryPassesTheAccessibilityAuditAtTheLargestTextSize() throws {
+        app = launchApp(seeded: true, arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        try auditGridAndList()
+    }
+
+    func testTheEmptyLibraryPassesTheAccessibilityAuditAtTheLargestTextSize() throws {
+        app = launchApp(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        try audit()
     }
 
     // MARK: - Helpers
@@ -118,22 +244,53 @@ final class LibraryFlowTests: XCTestCase {
     private var workRows: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "workRow") }
     private var workRow: XCUIElement { workRows.firstMatch }
     private var emptyLibrary: XCUIElement { app.descendants(matching: .any)["emptyLibrary"] }
+    /// Every shown Work's accessibility label, in screen order.
+    private var workLabels: [String] { workRows.allElementsBoundByIndex.map(\.label) }
+    /// Every shown Work's name: a Work's label starts with its name, then a comma and its details.
+    private var workNames: [String] {
+        workLabels.map { label in
+            Self.seedByName.first { label.hasPrefix($0) } ?? String(label.prefix { $0 != "," })
+        }
+    }
 
     /// Launches the app on this test's Library and waits for the Library screen.
-    private func launchApp() -> XCUIApplication {
+    private func launchApp(seeded: Bool = false, arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-TsuzuriUITesting"]
-        app.launchEnvironment = ["TSUZURI_UI_TEST_LIBRARY": libraryName]
+        app.launchArguments = ["-TsuzuriUITesting"] + arguments
+        app.launchEnvironment = ["TSUZURI_UI_TEST_LIBRARY": libraryName, "TSUZURI_UI_TEST_SEED": seeded ? "1" : "0"]
         app.launch()
-        XCTAssertTrue(app.buttons["addSampleWork"].waitForExistence(timeout: Self.launchTimeout),
+        XCTAssertTrue(app.buttons["addWork"].waitForExistence(timeout: Self.launchTimeout),
                       "The Library screen never appeared")
         return app
     }
 
     private func addSampleWork() {
         let before = workRows.count
-        app.buttons["addSampleWork"].tap()
+        app.buttons["addWork"].tap()
+        let sample = app.buttons["addSampleWork"]
+        XCTAssertTrue(sample.waitForExistence(timeout: Self.timeout), "No Add Sample Work in the add menu")
+        sample.tap()
         XCTAssertTrue(eventually { self.workRows.count == before + 1 }, "No Work was added")
+    }
+
+    /// Opens the View Options menu and picks the option named `name`.
+    private func chooseViewOption(_ name: String) {
+        app.buttons["viewOptions"].tap()
+        let option = app.buttons[name]
+        XCTAssertTrue(option.waitForExistence(timeout: Self.timeout), "No \(name) in View Options")
+        option.tap()
+        XCTAssertTrue(option.waitForNonExistence(timeout: Self.timeout))
+    }
+
+    private func search(for text: String) {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: Self.timeout))
+        field.tap()
+        let current = field.value as? String ?? ""
+        if current != field.placeholderValue {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count))
+        }
+        field.typeText(text)
     }
 
     private func waitForRow(named name: String) -> Bool {
@@ -150,16 +307,22 @@ final class LibraryFlowTests: XCTestCase {
         return condition()
     }
 
+    /// Taps the first Work's actions button and returns the app, once its menu is showing.
+    private func openActionsMenu() -> XCUIApplication {
+        app.buttons["workActions"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: Self.timeout), "No actions menu")
+        return app
+    }
+
     /// Long-presses the first Work and returns the app, once the context menu is showing.
-    @discardableResult
     private func openContextMenu() -> XCUIApplication {
         workRow.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: Self.timeout), "No context menu")
         return app
     }
 
-    private func openRenameAlert() -> XCUIElement {
-        openContextMenu().buttons["Rename"].tap()
+    private func openRenameAlert(from menu: XCUIApplication) -> XCUIElement {
+        menu.buttons["Rename"].tap()
         let alert = app.alerts["Rename Work"]
         XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
         return alert
@@ -167,8 +330,8 @@ final class LibraryFlowTests: XCTestCase {
 
     /// Answers the delete confirmation with its `Delete` button, or cancels it: with its `Cancel` button where the
     /// OS shows one, else by tapping outside it (iOS 26 shows it on iPhone as a popover without a Cancel button).
-    private func answerDeleteConfirmation(delete: Bool) {
-        let prompt = app.staticTexts["Delete “Sample Work”?"]
+    private func answerDeleteConfirmation(for name: String, delete: Bool) {
+        let prompt = app.staticTexts["Delete “\(name)”?"]
         XCTAssertTrue(prompt.waitForExistence(timeout: Self.timeout), "No delete confirmation")
         if delete {
             app.buttons.matching(identifier: "Delete").element(boundBy: 0).tap()
@@ -185,5 +348,23 @@ final class LibraryFlowTests: XCTestCase {
         field.tap()
         let text = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+    }
+
+    /// Audits the seeded Library as a grid, then as a list. At the largest text sizes only the first Work or two fit on
+    /// the screen, so it waits for one.
+    private func auditGridAndList() throws {
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
+        try audit()
+        chooseViewOption("List")
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
+        try audit()
+    }
+
+    /// Every audit issue fails the test except one in UIKit's search field: at the largest text sizes the audit reports
+    /// its prompt as clipped although the field grows to show it whole.
+    private func audit() throws {
+        try app.performAccessibilityAudit { issue in
+            issue.auditType == .textClipped && issue.element?.elementType == .searchField
+        }
     }
 }

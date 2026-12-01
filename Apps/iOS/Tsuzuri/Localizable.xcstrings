@@ -1,6 +1,47 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ on this device": {
+      "comment": "How much space the Library takes on this device, e.g. 24 kB on this device."
+    },
+    "%@ · %@": {
+      "comment": "Sync indicator: the sync status, then the storage used.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%lld Pages": {
+      "comment": "A comic Work's Page count in the Library.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Page"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld Pages"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "About Tsuzuri": {},
+    "Acknowledgements": {},
+    "Actions for “%@”": {},
+    "Add": {},
     "Add Sample Work": {
       "localizations": {
         "en": {
@@ -11,18 +52,10 @@
         }
       }
     },
-    "Add a sample Work to try the Library.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add a sample Work to try the Library."
-          }
-        }
-      }
-    },
+    "All Works": {},
+    "Books": {},
     "Build %@ · %@": {
-      "comment": "Debug screen footer: build number and short commit SHA.",
+      "comment": "About screen: build number and short commit SHA.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -42,6 +75,11 @@
         }
       }
     },
+    "Checking iCloud": {
+      "comment": "Sync status: the Library hasn't heard from iCloud yet."
+    },
+    "Checking whether your Library is up to date in iCloud.": {},
+    "Comics": {},
     "Delete": {
       "localizations": {
         "en": {
@@ -63,7 +101,7 @@
       }
     },
     "Done": {
-      "comment": "Closes the Page shown from the debug Library.",
+      "comment": "Closes a sheet: the Page, the sync status or About.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -73,37 +111,13 @@
         }
       }
     },
-    "Downloaded: %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloaded: %lld"
-          }
-        }
-      }
-    },
-    "Error: %@": {
-      "comment": "Sync status: sync failed, with the reason.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Error: %@"
-          }
-        }
-      }
-    },
-    "Library (Debug)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Library (Debug)"
-          }
-        }
-      }
-    },
+    "Grid": {},
+    "Import EPUBs": {},
+    "Import EPUBs from Files to add them to your Library.": {},
+    "Importing EPUBs": {},
+    "Importing EPUBs from Files is coming in the next update.": {},
+    "Library": {},
+    "List": {},
     "Name": {
       "localizations": {
         "en": {
@@ -114,16 +128,9 @@
         }
       }
     },
-    "No Works": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Works"
-          }
-        }
-      }
-    },
+    "Name or author": {},
+    "No Books": {},
+    "No Comics": {},
     "OK": {
       "localizations": {
         "en": {
@@ -145,16 +152,8 @@
         }
       }
     },
-    "Pages: %lld": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pages: %lld"
-          }
-        }
-      }
-    },
+    "Recently Added": {},
+    "Recently Opened": {},
     "Rename": {
       "localizations": {
         "en": {
@@ -195,6 +194,10 @@
         }
       }
     },
+    "Show": {},
+    "Show All Works": {},
+    "Show all Works to see the rest of your Library.": {},
+    "Shows what the sync status means.": {},
     "Something went wrong": {
       "localizations": {
         "en": {
@@ -204,6 +207,11 @@
           }
         }
       }
+    },
+    "Sort By": {},
+    "Storage": {},
+    "Sync error": {
+      "comment": "Sync status: sync failed; the explanation gives the reason."
     },
     "Synced": {
       "comment": "Sync status: everything is in iCloud.",
@@ -247,8 +255,16 @@
         }
       }
     },
+    "View As": {},
+    "View Options": {},
+    "Your Library Is Empty": {},
+    "Your Library couldn’t sync with iCloud: %@": {
+      "comment": "Sync status explanation; the message is the reason sync failed."
+    },
+    "Your Library is up to date in iCloud.": {},
+    "Your changes are on their way to iCloud.": {},
     "Your iCloud storage is full. Your changes are kept on this device and sync when there is space.": {
-      "comment": "Banner while the user's iCloud storage is full; nothing is blocked.",
+      "comment": "Sync status explanation while the user's iCloud storage is full; nothing is blocked.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -258,6 +274,7 @@
         }
       }
     },
+    "iCloud": {},
     "iCloud full": {
       "comment": "Sync status: the user's iCloud storage is full.",
       "localizations": {
@@ -270,7 +287,7 @@
       }
     },
     "iCloud is unavailable. Your changes are kept on this device and sync when iCloud is back.": {
-      "comment": "Banner while iCloud is unavailable; nothing is blocked.",
+      "comment": "Sync status explanation while iCloud is unavailable; nothing is blocked.",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -281,7 +298,7 @@
       }
     },
     "iCloud: %@": {
-      "comment": "Debug screen: the Library's sync status.",
+      "comment": "VoiceOver label of the Library's sync indicator: the sync status and the storage used.",
       "localizations": {
         "en": {
           "stringUnit": {

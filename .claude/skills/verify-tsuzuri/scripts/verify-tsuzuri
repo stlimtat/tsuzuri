@@ -13,6 +13,7 @@
 #   cleanup               Terminate the app, shut down this run's simulator (delete it in fresh mode). Keeps artifacts.
 #   env                   Print this run's state (UDID, Library name, artifacts dir) for other tools.
 #
+# VERIFY_SEED=1 on launch, relaunch or reinstall fills an empty Library with three books and the sample comic.
 # A run is named by VERIFY_RUN (default: "latest", which `launch` points at the run it creates). State and
 # evidence live in <repo>/.verify/<run>/ (gitignored); cleanup never removes that directory.
 # VERIFY_SIM_MODE=shared (default) reuses one simulator named "tsuzuri-verify", erased at every launch, so the Claude
@@ -66,8 +67,9 @@ app_running() {
 }
 
 launch_app() {
-  # SIMCTL_CHILD_* reaches the app's environment; the argument and key are LibraryLaunch's UI-test switch.
-  SIMCTL_CHILD_TSUZURI_UI_TEST_LIBRARY="$LIBRARY" \
+  # SIMCTL_CHILD_* reaches the app's environment; the argument and keys are LibraryLaunch's UI-test switch. The seed
+  # only fills an empty Library, so passing it again on a relaunch adds nothing.
+  SIMCTL_CHILD_TSUZURI_UI_TEST_LIBRARY="$LIBRARY" SIMCTL_CHILD_TSUZURI_UI_TEST_SEED="${VERIFY_SEED:-0}" \
     xcrun simctl launch --terminate-running-process "$UDID" "$bundle_id" -TsuzuriUITesting >/dev/null
   # Ready = the app process is up and has opened (created) its Library on disk.
   local root
@@ -262,5 +264,5 @@ case "$command" in
   ui-test) cmd_ui_test "$@" ;;
   cleanup) cmd_cleanup "$@" ;;
   env) cmd_env "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; [[ -z "$command" ]] || exit 2 ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; [[ -z "$command" ]] || exit 2 ;;
 esac

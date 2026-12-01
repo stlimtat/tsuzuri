@@ -5,7 +5,7 @@ description: Build, launch and drive the Tsuzuri iOS app in its own throwaway iO
 
 # Verify Tsuzuri
 
-Tsuzuri's user surface is an iPhone app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is one screen, the debug **Library** (`Apps/iOS/Tsuzuri/DebugLibraryView.swift`): a list of Works with add, view page, rename, delete and an iCloud status. iPad and macOS targets and the EPUB/book track (milestones M2 to M4) are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
+Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is one screen, the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, add, view a comic's Page, rename, delete, one sync indicator and an About sheet. EPUB import, the book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
 
 Everything goes through one helper. Run it from anywhere in the checkout:
 
@@ -22,7 +22,7 @@ Run state and evidence live in `<repo>/.verify/<run>/` (gitignored). `.verify/la
 2. `$V launch` **erases and boots the simulator `tsuzuri-verify`** (an iPhone 17 on the newest installed iOS runtime, created on first use), installs the build and launches it with `-TsuzuriUITesting` and `TSUZURI_UI_TEST_LIBRARY=Verify-<run>`. That debug-only switch (`Apps/iOS/LibraryDebug/LibraryLaunch.swift`) opens an **empty Library in the app's tmp directory with iCloud unavailable**, so the run never touches a real Library or iCloud account. Launch takes about 1.5 minutes on this Intel Mac. If `tsuzuri-verify` is already booted, `launch` refuses: another run owns it. Clean that run up, or set `VERIFY_SIM_MODE=fresh`, which creates a throwaway `tsuzuri-verify-<run>` simulator that cleanup deletes.
 3. Ready means the app process is running and has created `works/` in its Library. `launch` waits up to 120 s for that, then prints `run=… udid=… library=… artifacts=…` and saves `00-launched.png`. If it times out, run `$V doctor`. The app is often up and only slow.
 
-There is no seed data. Every journey starts from an empty Library and makes its own Works with **Add Sample Work** (one Page, `p01-vertical-grid.png` from the golden set).
+A journey starts from an empty Library and makes its own Works with **+** → **Add Sample Work** (a one-Page comic, `p01-vertical-grid.png` from the golden set). Until EPUB import exists, books come only from the seed: `VERIFY_SEED=1 $V launch` starts the Library with Rashōmon (a book without a cover), Sample Work, Kokoro and Night on the Galactic Railroad (books with covers), in that order of adding (`Apps/iOS/LibraryDebug/LibrarySeed.swift`).
 
 ## Doctor
 
@@ -39,18 +39,21 @@ There are two harnesses. Use both for a proof: the tool for the path a user take
 
 **2. XCUITest (`$V ui-test [testMethod...]`) uses stable handles.** It runs `Apps/iOS/TsuzuriUITests/LibraryFlowTests.swift` on this run's simulator, either all of it or only the named methods. The result bundle and a JSON summary go in the artifacts folder. Each test launches its own empty Library, so these tests do not see Works you added by hand. The run reinstalls the app from the test build, so `doctor` reports `STALE` afterward. To check new behavior, add a test method there and run it by name.
 
-Stable handles (accessibility identifiers and labels in `DebugLibraryView.swift`):
+Stable handles (accessibility identifiers and labels in `LibraryView.swift`):
 
 | Handle | What it is |
 | --- | --- |
-| `addSampleWork` | The toolbar `+` button (top right), "Add Sample Work" |
-| `workRow` | One Work row. Its label combines name, `Pages: N` and `Downloaded: N` |
-| `emptyLibrary` | The "No Works" empty state |
-| `pageImage` | The Page image in the sheet that opens when you tap a row. Close it with the `Done` button |
-| `Rename Work` alert, `renameField`, `Save`, `Cancel` | The rename flow, opened from the context menu or the swipe action |
+| `addWork` | The toolbar `+` (top right). In Debug builds a menu holding `importEPUBs` ("Import EPUBs") and `addSampleWork` ("Add Sample Work") |
+| `viewOptions` | The toolbar filter button: `Grid` / `List`, sort by `Name` / `Recently Added` / `Recently Opened`, show `All Works` / `Books` / `Comics` |
+| `about` | The toolbar ⓘ (top left), opening About Tsuzuri with `buildInfo` (`Build <number> · <short commit>`) and `acknowledgements`, which shows `acknowledgementsText` |
+| `workRow` | One Work, in the grid or the list. Its label is the name, then the authors (books) or `N Pages` (comics). Tapping a comic opens its Page; a book does nothing yet |
+| `workActions` | The **⋯** beside each Work, labelled `Actions for “<name>”`: `Rename`, `Delete`. The same actions are in the context menu and, in the list, the swipe actions |
+| `emptyLibrary`, `emptyLibraryImport` | The "Your Library Is Empty" state and its Import EPUBs button |
+| `noResults` | The state shown when a search or the kind filter matches nothing |
+| `pageImage` | The Page image in the sheet that opens when you tap a comic. Close it with the `Done` button |
+| `Rename Work` alert, `renameField`, `Save`, `Cancel` | The rename flow |
 | `Delete “<name>”?` dialog, `Delete`, `Cancel` | The delete confirmation |
-| `syncBanner`, `syncStatus` | The yellow iCloud banner (top) and the `iCloud: <status>` line (bottom) |
-| `buildInfo` | `Build <number> · <short commit>` (bottom) |
+| `syncStatus`, `syncDetails` | The one sync indicator at the bottom, labelled `iCloud: <status> · <size> on this device`, and the sheet it opens explaining the status |
 
 **Read the side effect.** `$V library <name>` dumps the run's Library to `<artifacts>/<name>.txt`: each Work's JSON record in `works/`, the Page files in `files/`, and `outbox.json` / `deletions.json`, which are what would sync to iCloud. Every mutation journey checks this dump, not only the screen.
 
@@ -68,7 +71,7 @@ Proof standards:
 
 - Drive the real user path: taps, menus and alerts. `-TsuzuriUITesting` is allowed because it only swaps the iCloud backends for an unavailable one. That is a production boundary: the same code path runs when a user is signed out of iCloud.
 - Capture the action and the resulting state, and show the Library dump alongside the screen.
-- `iCloud: Offline` and the banner are expected in every run. An unsigned simulator build cannot reach iCloud. Never report sync as verified from this skill.
+- The sync indicator reading `Offline` is expected in every run. An unsigned simulator build cannot reach iCloud. Never report sync as verified from this skill.
 - Report each journey as **verified**, **failed** (with the step and what you observed) or **not driven** (with why). Do not report a journey as verified through a different entry point than the one named.
 
 ## Cleanup

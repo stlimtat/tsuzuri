@@ -10,7 +10,8 @@ struct TsuzuriApp: App {
     var body: some Scene {
         WindowGroup {
             if let library {
-                DebugLibraryView(model: library.model)
+                LibraryView(model: library.model)
+                    .defaultAppStorage(library.defaults)
             } else {
                 ContentUnavailableView("The Library could not be opened.", systemImage: "exclamationmark.triangle")
             }
@@ -24,23 +25,34 @@ struct TsuzuriApp: App {
 /// The Library on this device, synced through the user's iCloud for the app's lifetime. With iCloud
 /// unavailable (signed out, or an unsigned build) it works locally and reports `.offline`.
 ///
-/// A UI test launch (`LibraryLaunch.uiTesting`, Debug builds only) opens its own Library with iCloud unavailable.
+/// A UI test launch (`LibraryLaunch.uiTesting`, Debug builds only) opens its own Library with iCloud unavailable,
+/// and its own app storage, so no test sees another's view settings or recently opened Works.
 ///
 /// No push: remote changes arrive when the app becomes active (and on pull to refresh), not while it is open.
 @MainActor
 final class SyncedLibrary {
-    let model: DebugLibraryModel
+    let model: LibraryModel
+    /// This device's app storage for the Library: view settings and when each Work was last opened.
+    let defaults: UserDefaults
     private let store: CloudLibraryStore
     private var tasks: [Task<Void, Never>] = []
 
     static func open() -> SyncedLibrary? {
         #if DEBUG
         let process = ProcessInfo.processInfo
-        if case .uiTesting(let root) = LibraryLaunch(arguments: process.arguments, environment: process.environment,
-                                                     temporaryDirectory: .temporaryDirectory) {
-            guard let store = try? CloudLibraryStore(root: root, records: UnavailableICloud(), files: UnavailableICloud())
+        if case .uiTesting(let root, let seeded) = LibraryLaunch(arguments: process.arguments, environment: process.environment,
+                                                                 temporaryDirectory: .temporaryDirectory) {
+            guard let store = try? CloudLibraryStore(root: root, records: UnavailableICloud(), files: UnavailableICloud()),
+                  let defaults = UserDefaults(suiteName: "TsuzuriUITesting.\(root.lastPathComponent)")
             else { return nil }
-            return SyncedLibrary(store: store)
+            let library = SyncedLibrary(store: store, root: root, defaults: defaults)
+            if seeded, let page = Bundle.main.url(forResource: "p01-vertical-grid", withExtension: "png") {
+                library.tasks.append(Task { [model = library.model] in
+                    try? await LibrarySeed.seedIfEmpty(store, samplePage: page)
+                    try? await model.reload()
+                })
+            }
+            return library
         }
         #endif
         let configuration = LiveICloudConfiguration.make(bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -50,12 +62,13 @@ final class SyncedLibrary {
             records: CloudKitRecordBackend(configuration: configuration),
             files: ICloudDriveFileContainer(containerIdentifier: configuration.containerIdentifier))
         else { return nil }
-        return SyncedLibrary(store: store)
+        return SyncedLibrary(store: store, root: root, defaults: .standard)
     }
 
-    private init(store: CloudLibraryStore) {
+    private init(store: CloudLibraryStore, root: URL, defaults: UserDefaults) {
         self.store = store
-        model = DebugLibraryModel(store: store, sync: { try await store.sync() })
+        self.defaults = defaults
+        model = LibraryModel(store: store, root: root, defaults: defaults, sync: { try await store.sync() })
         tasks = [
             Task { await store.keepSynced() },
             Task { [model] in await model.followSyncStatus() },
