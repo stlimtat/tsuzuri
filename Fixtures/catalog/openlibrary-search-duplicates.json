@@ -1,0 +1,39 @@
+{
+  "numFound": 4,
+  "start": 0,
+  "numFoundExact": true,
+  "docs": [
+    {
+      "key": "/works/OL66554W",
+      "title": "Pride and Prejudice",
+      "author_name": ["Jane Austen"],
+      "editions": {"numFound": 1, "start": 0, "numFoundExact": true, "docs": [
+        {"key": "/books/OL3700132M", "title": "Pride and Prejudice", "publisher": ["Penguin Books"], "publish_date": ["2003"], "isbn": ["0141439513"]}
+      ]}
+    },
+    {
+      "key": "/works/OL15165350W",
+      "title": "Pride and Prejudice",
+      "author_name": ["Jane Austen"],
+      "editions": {"numFound": 1, "start": 0, "numFoundExact": true, "docs": [
+        {"key": "/books/OL37076991M", "title": "Pride and Prejudice", "publisher": ["Penguin Classics"], "publish_date": ["2003"], "isbn": ["978-0-14-143951-8"]}
+      ]}
+    },
+    {
+      "key": "/works/OL27025377W",
+      "title": "Pride and Prejudice [1/2]",
+      "author_name": ["Jane Austen"],
+      "editions": {"numFound": 1, "start": 0, "numFoundExact": true, "docs": [
+        {"key": "/books/OL20520215M", "title": "Pride and Prejudice", "publisher": ["Roberts Brothers"], "publish_date": ["1893"]}
+      ]}
+    },
+    {
+      "key": "/works/OL44126659W",
+      "title": "Pride and Prejudice",
+      "author_name": ["Jane Austen"],
+      "editions": {"numFound": 1, "start": 0, "numFoundExact": true, "docs": [
+        {"key": "/books/OL50444320M", "title": "Pride and Prejudice", "publisher": ["T. Nelson & Sons"], "publish_date": ["xxxx"]}
+      ]}
+    }
+  ]
+}

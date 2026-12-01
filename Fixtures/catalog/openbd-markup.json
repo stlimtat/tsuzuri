@@ -1,0 +1,69 @@
+[
+  {
+    "onix": {
+      "RecordReference": "9784334751364",
+      "DescriptiveDetail": {
+        "TitleDetail": {
+          "TitleType": "01",
+          "TitleElement": {
+            "TitleElementLevel": "01",
+            "TitleText": {
+              "collationkey": "ヘンシン",
+              "content": "<b>変身</b> 掟の前で &amp; 他2編"
+            }
+          }
+        },
+        "Contributor": [
+          {
+            "SequenceNumber": "1",
+            "ContributorRole": [
+              "A01"
+            ],
+            "PersonName": {
+              "content": "Kafka,\u202e Franz\u0007"
+            }
+          },
+          {
+            "SequenceNumber": "2",
+            "ContributorRole": [
+              "B06"
+            ],
+            "PersonName": {
+              "content": "<a href=\"https://tracker.example/\">丘沢 静也</a>"
+            }
+          }
+        ],
+        "Language": [
+          {
+            "LanguageRole": "01",
+            "LanguageCode": "jpn",
+            "CountryCode": "JP"
+          },
+          {
+            "LanguageRole": "01",
+            "LanguageCode": "<i>xx</i>"
+          }
+        ]
+      },
+      "CollateralDetail": {
+        "TextContent": [
+          {
+            "TextType": "03",
+            "ContentAudience": "00",
+            "Text": "<p>家族の物語を<br/>虫の視点で描いた「変身」。</p><p>&lt;script&gt;alert(1)&lt;/script&gt;カフカの傑作4編。</p><script>steal()</script>"
+          }
+        ]
+      }
+    },
+    "summary": {
+      "isbn": "9784334751364",
+      "title": "<b>変身</b> 掟の前で &amp; 他2編",
+      "volume": "",
+      "series": "",
+      "publisher": "光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光光",
+      "pubdate": "2007-09",
+      "cover": "https://tracker.example/9784334751364.jpg",
+      "author": ""
+    }
+  }
+]
