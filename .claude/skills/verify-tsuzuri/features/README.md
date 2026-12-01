@@ -1,6 +1,6 @@
 # Tsuzuri verification map
 
-This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the Library screen. EPUB import, the book screens, the Player and the EPUB reader join it later. Add a file here for each one as it ships.
+This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the Library screen with EPUB import. The book screens, the Player and the EPUB reader join it later. Add a file here for each one as it ships.
 
 ## Baseline preconditions
 
@@ -34,6 +34,7 @@ Each feature file starts with an H1 and one paragraph on the user-visible behavi
 
 - [Library launch and status](./library-launch.md) covers the empty state, the sync indicator, About Tsuzuri and the acknowledgements.
 - [Browse the Library](./browse-library.md) covers books with and without covers, grid and list, sort, search and the kind filter.
+- [Import EPUBs](./import-epubs.md) covers the import entry points, each file's status and the overall count, DRM and damaged-file refusals, importing a file twice and hiding a running import.
 - [Add a sample Work](./add-sample-work.md) covers the toolbar add menu, the new Work, the record on disk and persistence across relaunch.
 - [View a comic's Page](./view-page.md) covers tapping a comic, the Page sheet, closing it with Done and recently opened.
 - [Rename a Work](./rename-work.md) covers the **⋯**, context menu and swipe entry points, blank-name refusal, trimming, cancel and persistence.
