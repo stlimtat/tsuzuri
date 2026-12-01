@@ -9,6 +9,10 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000018 /* p01-vertical-grid.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* p01-vertical-grid.png */; };
 		A10000000000000000000019 /* THIRD_PARTY_LICENSES in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000D /* THIRD_PARTY_LICENSES */; };
+		A10000000000000000000064 /* epub3-calibre.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* epub3-calibre.epub */; };
+		A10000000000000000000065 /* epub2-reflowable.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000061 /* epub2-reflowable.epub */; };
+		A10000000000000000000066 /* drm-rights.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000062 /* drm-rights.epub */; };
+		A10000000000000000000067 /* bad-corrupt-package.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000063 /* bad-corrupt-package.epub */; };
 		A10000000000000000000024 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* ComicStructure */; };
 		A10000000000000000000025 /* Persistence in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* Persistence */; };
 		A10000000000000000000026 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000022 /* ComicStructure */; };
@@ -33,6 +37,10 @@
 		A10000000000000000000006 /* Tsuzuri.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tsuzuri.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000007 /* p01-vertical-grid.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "p01-vertical-grid.png"; path = "../../Fixtures/golden/pages/p01-vertical-grid.png"; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000000D /* THIRD_PARTY_LICENSES */ = {isa = PBXFileReference; lastKnownFileType = text; name = THIRD_PARTY_LICENSES; path = ../../THIRD_PARTY_LICENSES; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000060 /* epub3-calibre.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = epub3-calibre.epub; path = ../../Fixtures/epub/epub3-calibre.epub; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000061 /* epub2-reflowable.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = epub2-reflowable.epub; path = ../../Fixtures/epub/epub2-reflowable.epub; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000062 /* drm-rights.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = drm-rights.epub; path = ../../Fixtures/epub/drm-rights.epub; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000063 /* bad-corrupt-package.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = bad-corrupt-package.epub; path = ../../Fixtures/epub/bad-corrupt-package.epub; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000009 /* Tsuzuri.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tsuzuri.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000000A /* TsuzuriTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000051 /* TsuzuriUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -88,6 +96,10 @@
 				A1000000000000000000000C /* ExportOptions.plist */,
 				A10000000000000000000007 /* p01-vertical-grid.png */,
 				A1000000000000000000000D /* THIRD_PARTY_LICENSES */,
+				A10000000000000000000060 /* epub3-calibre.epub */,
+				A10000000000000000000061 /* epub2-reflowable.epub */,
+				A10000000000000000000062 /* drm-rights.epub */,
+				A10000000000000000000063 /* bad-corrupt-package.epub */,
 				A10000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -224,6 +236,10 @@
 			files = (
 				A10000000000000000000018 /* p01-vertical-grid.png in Resources */,
 				A10000000000000000000019 /* THIRD_PARTY_LICENSES in Resources */,
+				A10000000000000000000064 /* epub3-calibre.epub in Resources */,
+				A10000000000000000000065 /* epub2-reflowable.epub in Resources */,
+				A10000000000000000000066 /* drm-rights.epub in Resources */,
+				A10000000000000000000067 /* bad-corrupt-package.epub in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -345,6 +361,7 @@
 				CODE_SIGN_ENTITLEMENTS = Tsuzuri.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				EXCLUDED_SOURCE_FILE_NAMES = "*.epub";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Tsuzuri-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Tsuzuri;

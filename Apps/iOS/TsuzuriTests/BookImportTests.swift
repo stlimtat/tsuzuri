@@ -219,7 +219,7 @@ let epubFixtureNames: [String] = {
 
         #expect(model.importSummary.isFinished)
         #expect(model.importSummary.headline == "Import Finished")
-        #expect(model.importSummary.counts == "2 imported")
+        #expect(model.importSummary.counts == ["2 imported"])
     }
 
     @Test func clearingFinishedImportsEmptiesTheStatus() async throws {
@@ -256,9 +256,9 @@ let epubFixtureNames: [String] = {
 /// What the import status says for each outcome.
 @Suite struct ImportSummaryTests {
     @Test func theCountsNameWhatWasRefusedOnlyWhenSomethingWas() {
-        #expect(ImportSummary(total: 3, imported: 3, refused: 0).counts == "3 imported")
-        #expect(ImportSummary(total: 3, imported: 2, refused: 1).counts == "2 imported · 1 couldn’t be imported")
-        #expect(ImportSummary(total: 1, imported: 0, refused: 1).counts == "0 imported · 1 couldn’t be imported")
+        #expect(ImportSummary(total: 3, imported: 3, refused: 0).counts == ["3 imported"])
+        #expect(ImportSummary(total: 3, imported: 2, refused: 1).counts == ["2 imported", "1 couldn’t be imported"])
+        #expect(ImportSummary(total: 1, imported: 0, refused: 1).counts == ["0 imported", "1 couldn’t be imported"])
     }
 
     @Test func everyRefusalExplainsItself() {

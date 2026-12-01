@@ -30,7 +30,7 @@ enum ImportRefusal: Error, Equatable, Sendable {
     var explanation: String {
         switch self {
         case .drmProtected:
-            String(localized: "This book is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells books without DRM.")
+            String(localized: "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells EPUBs without DRM.")
         case .damaged:
             String(localized: "This file is damaged or isn’t an EPUB, so Tsuzuri can’t open it. Try downloading it again.")
         case .unsupportedVersion:
@@ -38,7 +38,7 @@ enum ImportRefusal: Error, Equatable, Sendable {
         case .unreadable:
             String(localized: "Tsuzuri couldn’t read this file. Try importing it again.")
         case .notSaved:
-            String(localized: "Tsuzuri couldn’t add this book to your Library. Make sure this device has enough free storage, then try again.")
+            String(localized: "Tsuzuri couldn’t add this EPUB to your Library. Make sure this device has enough free storage, then try again.")
         }
     }
 }
@@ -91,11 +91,11 @@ struct ImportSummary: Equatable, Sendable {
                             comment: "Import progress: the file being imported now, of all the files chosen.")
     }
 
-    /// "3 imported", or "2 imported · 1 couldn’t be imported".
-    var counts: String {
-        refused == 0 ? String(localized: "\(imported) imported", comment: "How many of the chosen files were imported.")
-                     : String(localized: "\(imported) imported · \(refused) couldn’t be imported",
-                              comment: "How many of the chosen files were imported, then how many were refused.")
+    /// One line each: "2 imported", then "1 couldn’t be imported" when any file was refused.
+    var counts: [String] {
+        [String(localized: "\(imported) imported", comment: "How many of the chosen files were imported.")]
+            + (refused == 0 ? [] : [String(localized: "\(refused) couldn’t be imported",
+                                           comment: "How many of the chosen files were refused.")])
     }
 }
 
@@ -143,7 +143,7 @@ enum BookImporter {
     /// means the file opened is the file stored, whatever happens to the original meanwhile.
     private static func copy(_ source: URL) throws(ImportRefusal) -> URL {
         let directory = URL.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let copy = directory.appending(path: "book.epub")
+        let copy = directory.appending(path: "copy.epub")
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         var coordinationError: NSError?

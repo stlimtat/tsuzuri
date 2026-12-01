@@ -38,6 +38,12 @@
         }
       }
     },
+    "%lld couldn’t be imported": {
+      "comment": "How many of the chosen files were refused."
+    },
+    "%lld imported": {
+      "comment": "How many of the chosen files were imported."
+    },
     "About Tsuzuri": {},
     "Acknowledgements": {},
     "Actions for “%@”": {},
@@ -51,6 +57,9 @@
           }
         }
       }
+    },
+    "Added to your Library as “%@”": {
+      "comment": "Import status: the file became the Work named here."
     },
     "All Works": {},
     "Books": {},
@@ -112,10 +121,24 @@
       }
     },
     "Grid": {},
+    "Hide": {},
     "Import EPUBs": {},
     "Import EPUBs from Files to add them to your Library.": {},
-    "Importing EPUBs": {},
-    "Importing EPUBs from Files is coming in the next update.": {},
+    "Import Finished": {},
+    "Importing %lld of %lld": {
+      "comment": "Import progress: the file being imported now, of all the files chosen.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Importing %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Importing…": {
+      "comment": "Import status: the file is being imported now."
+    },
     "Library": {},
     "List": {},
     "Name": {
@@ -197,6 +220,7 @@
     "Show": {},
     "Show All Works": {},
     "Show all Works to see the rest of your Library.": {},
+    "Shows each file’s import status.": {},
     "Shows what the sync status means.": {},
     "Something went wrong": {
       "localizations": {
@@ -245,6 +269,9 @@
         }
       }
     },
+    "This EPUB uses a version Tsuzuri can’t open. Tsuzuri opens EPUB 2 and EPUB 3 books.": {},
+    "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells EPUBs without DRM.": {},
+    "This file is damaged or isn’t an EPUB, so Tsuzuri can’t open it. Try downloading it again.": {},
     "This removes the Work and its files from this device, your other devices and iCloud.": {
       "localizations": {
         "en": {
@@ -255,8 +282,13 @@
         }
       }
     },
+    "Tsuzuri couldn’t add this EPUB to your Library. Make sure this device has enough free storage, then try again.": {},
+    "Tsuzuri couldn’t read this file. Try importing it again.": {},
     "View As": {},
     "View Options": {},
+    "Waiting": {
+      "comment": "Import status: the file is waiting its turn."
+    },
     "Your Library Is Empty": {},
     "Your Library couldn’t sync with iCloud: %@": {
       "comment": "Sync status explanation; the message is the reason sync failed."

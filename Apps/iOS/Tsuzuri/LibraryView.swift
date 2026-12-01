@@ -1,11 +1,14 @@
 import ComicStructure
 import Persistence
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum LibraryStyle: String { case grid, list }
 
 struct LibraryView: View {
     let model: LibraryModel
+    /// What Import EPUBs imports instead of showing the Files picker: a UI test's fixtures (Debug builds only).
+    var fixtureEPUBs: [URL]?
 
     @AppStorage("libraryStyle") private var style = LibraryStyle.grid
     @AppStorage("librarySort") private var sort = LibrarySort.title
@@ -18,7 +21,8 @@ struct LibraryView: View {
     @State private var viewing: PageFile?
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
-    @State private var showingImportSoon = false
+    @State private var choosingEPUBs = false
+    @State private var showingImports = false
     @State private var failure: String?
 
     @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 140
@@ -36,8 +40,21 @@ struct LibraryView: View {
                 }
             }
             .overlay { emptyState }
+            .dropDestination(for: DroppedEPUB.self) { epubs, _ in
+                importEPUBs(epubs.map(\.url)) {
+                    for epub in epubs { try? FileManager.default.removeItem(at: epub.url.deletingLastPathComponent()) }
+                }
+                return !epubs.isEmpty
+            }
             .refreshable { do { try await model.refresh() } catch { failure = error.localizedDescription } }
-            .safeAreaInset(edge: .bottom) { syncIndicator }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    if !showingImports && !model.imports.isEmpty {
+                        ImportStatusBar(summary: model.importSummary) { showingImports = true }
+                    }
+                    syncIndicator
+                }
+            }
             .navigationTitle("Library")
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Name or author"))
             .toolbar { toolbar }
@@ -59,11 +76,13 @@ struct LibraryView: View {
             } message: { _ in
                 Text("This removes the Work and its files from this device, your other devices and iCloud.")
             }
-            .alert("Importing EPUBs", isPresented: $showingImportSoon) {
-                Button("OK") {}
-            } message: {
-                Text("Importing EPUBs from Files is coming in the next update.")
+            .fileImporter(isPresented: $choosingEPUBs, allowedContentTypes: [.epub], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let files): importEPUBs(files)
+                case .failure(let error): failure = error.localizedDescription
+                }
             }
+            .onOpenURL { file in importEPUBs([file]) { Self.removeInboxCopy(of: file) } }
             .alert("Something went wrong", isPresented: isPresented($failure)) {
                 Button("OK") {}
             } message: {
@@ -72,6 +91,9 @@ struct LibraryView: View {
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
             .sheet(isPresented: $showingAbout) { AboutSheet() }
+            .sheet(isPresented: $showingImports, onDismiss: {
+                if model.importSummary.isFinished { model.clearFinishedImports() }
+            }) { ImportSheet(model: model) }
         }
     }
 
@@ -111,7 +133,7 @@ struct LibraryView: View {
                 } description: {
                     Text("Import EPUBs from Files to add them to your Library.")
                 } actions: {
-                    Button("Import EPUBs") { showingImportSoon = true }
+                    Button("Import EPUBs") { chooseEPUBs() }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("emptyLibraryImport")
                 }
@@ -196,7 +218,7 @@ struct LibraryView: View {
     @ViewBuilder private var addButton: some View {
         #if DEBUG
         Menu {
-            Button("Import EPUBs", systemImage: "square.and.arrow.down") { showingImportSoon = true }
+            Button("Import EPUBs", systemImage: "square.and.arrow.down") { chooseEPUBs() }
                 .accessibilityIdentifier("importEPUBs")
             Button("Add Sample Work", systemImage: "doc.badge.plus") { run { try await addSample() } }
                 .accessibilityIdentifier("addSampleWork")
@@ -205,9 +227,31 @@ struct LibraryView: View {
         }
         .accessibilityIdentifier("addWork")
         #else
-        Button("Import EPUBs", systemImage: "plus") { showingImportSoon = true }
+        Button("Import EPUBs", systemImage: "plus") { chooseEPUBs() }
             .accessibilityIdentifier("addWork")
         #endif
+    }
+
+    private func chooseEPUBs() {
+        if let fixtureEPUBs { importEPUBs(fixtureEPUBs) } else { choosingEPUBs = true }
+    }
+
+    /// Shows the import status and imports `files`, then runs `cleanup`.
+    private func importEPUBs(_ files: [URL], cleanup: @escaping @MainActor () -> Void = {}) {
+        guard !files.isEmpty else { return }
+        showingImports = true
+        Task {
+            await model.importEPUBs(files)
+            cleanup()
+        }
+    }
+
+    /// An EPUB opened from another app arrives as a copy in Documents/Inbox, since the app doesn't open documents in
+    /// place. The copy is the app's to delete once imported; any other file is left alone.
+    private static func removeInboxCopy(of file: URL) {
+        let inbox = URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory).resolvingSymlinksInPath()
+        guard file.resolvingSymlinksInPath().deletingLastPathComponent().path == inbox.path else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 
     /// Comics open at their first Page. Books have nothing to open until the book screen exists.
