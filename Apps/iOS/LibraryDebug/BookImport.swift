@@ -23,6 +23,9 @@ enum ImportRefusal: Error, Equatable, Sendable {
         case .unsupportedVersion: self = .unsupportedVersion
         case .archive, .missingContainer, .missingPackage, .malformedXML, .invalidPackage, .destinationIsSource:
             self = .damaged
+        // Only metadata edits raise these, and an import makes none.
+        case .uniqueIdentifierRemoved, .invalidCover:
+            self = .damaged
         }
     }
 
