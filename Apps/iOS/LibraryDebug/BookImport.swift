@@ -117,22 +117,15 @@ enum BookImporter {
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let document: EPUBDocument
         do { document = try EPUBDocument(contentsOf: file) } catch { throw ImportRefusal(error) }
-        let cover = document.coverItem.flatMap { try? document.data(for: $0) }.flatMap(coverThumbnail)
 
         var stored: [FileRef] = []
         do {
             let epub = try await store.store(file: file, kind: .source)
             stored.append(epub)
-            var coverRef: FileRef?
-            if let cover {
-                let coverFile = file.deletingLastPathComponent().appending(path: "cover.jpg")
-                try cover.write(to: coverFile)
-                let ref = try await store.store(file: coverFile, kind: .cover)
-                stored.append(ref)
-                coverRef = ref
-            }
+            let cover = try await storeCover(of: document, in: store)
+            stored += [cover].compactMap { $0 }
             let work = work(from: document, named: source.lastPathComponent, epub: epub, byteSize: try size(of: file),
-                            cover: coverRef, at: now)
+                            cover: cover, at: now)
             try await store.save(work)
             return work
         } catch {
@@ -162,7 +155,17 @@ enum BookImporter {
         return copy
     }
 
-    private static func size(of file: URL) throws -> Int64 {
+    /// Stores the Library's thumbnail of the EPUB's cover, or nothing when it has no cover the system decodes.
+    static func storeCover(of document: EPUBDocument, in store: any LibraryStore) async throws -> FileRef? {
+        guard let cover = document.coverItem.flatMap({ try? document.data(for: $0) }).flatMap(coverThumbnail)
+        else { return nil }
+        let file = URL.temporaryDirectory.appending(path: "Cover-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try cover.write(to: file)
+        return try await store.store(file: file, kind: .cover)
+    }
+
+    static func size(of file: URL) throws -> Int64 {
         Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
@@ -184,9 +187,7 @@ enum BookImporter {
             sourceLanguage: sourceLanguage(from: metadata.languages),
             sources: [Source(createdAt: now, fileName: fileName, contentType: UTType.epub.identifier, byteSize: byteSize,
                              fileRef: epub)],
-            book: BookSummary(authors: metadata.authors.map(\.name),
-                              series: metadata.series.map { BookSeries(name: $0.name, number: $0.number) },
-                              cover: cover))
+            book: BookSummary(metadata, cover: cover))
     }
 
     /// The cover re-encoded as a JPEG at most `coverPixelSize` on its longest side, or nil when it is not an image the

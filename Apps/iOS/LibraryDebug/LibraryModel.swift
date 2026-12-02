@@ -63,17 +63,47 @@ final class LibraryModel {
         await measureStorage()
     }
 
-    /// Sets the Work's title (trimmed) and `updatedAt`, then saves it; a blank name changes nothing.
+    /// Sets the Work's title (trimmed) and `updatedAt`, then saves it; a blank name changes nothing. A book's EPUB is the
+    /// source of truth for its name, so it is written too.
     func rename(_ id: Work.ID, to name: String, at now: Date = Date()) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         guard var work = try await store.works(kind: nil).first(where: { $0.id == id }) else {
             throw PersistenceError.notFound(id.uuidString)
         }
+        if work.kind == .book && !work.sources.isEmpty {
+            var book = try await openBook(id)
+            var metadata = book.document.metadata
+            metadata.title = name
+            do { try book.document.replaceMetadata(with: metadata) } catch { throw BookProblem(refusal: error) }
+            _ = try await save(book, at: now)
+            return
+        }
         work.title = name
         work.updatedAt = now
         try await store.save(work)
         try await reload()
+    }
+
+    /// The book Work with its EPUB open. When the EPUB is gone because another device replaced it, which this device
+    /// hasn't heard of yet, syncs and opens the one the Work names then.
+    func openBook(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
+        do {
+            do { return try await BookFile.open(id, in: store) } catch is PersistenceError {
+                try? await sync?()
+                try? await reload()
+                return try await BookFile.open(id, in: store)
+            }
+        } catch {
+            throw error as? BookProblem ?? .fileUnavailable
+        }
+    }
+
+    /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
+    func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
+        let saved = try await BookFile.save(book, in: store, at: now)
+        try? await reload()
+        return saved
     }
 
     /// Deletes the Work and every file it references, here, on the user's other devices and in iCloud.
