@@ -166,6 +166,13 @@ enum BookImporter {
         Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
+    /// The first of an EPUB's stated languages that is a real one, as a BCP 47 code ("eng" and "en_US" become "en" and
+    /// "en-US"), or "und", BCP 47's undetermined, when it states none. A guess would pass for the EPUB's own word.
+    static func sourceLanguage(from stated: [String]) -> String {
+        stated.lazy.map { Locale.identifier(.bcp47, from: $0) }
+            .first { Locale.Language(identifier: $0).languageCode?.isISOLanguage == true } ?? "und"
+    }
+
     /// The Work for a just-opened EPUB. `Work.title` mirrors the EPUB's title, or the file's name when it has none.
     private static func work(from document: EPUBDocument, named fileName: String, epub: FileRef, byteSize: Int64,
                              cover: FileRef?, at now: Date) -> Work {
@@ -174,6 +181,7 @@ enum BookImporter {
         return Work(
             createdAt: now, kind: .book, title: metadata.title ?? (stem.isEmpty ? fileName : stem),
             readingDirection: document.spine.pageProgressionDirection == .rightToLeft ? .rightToLeft : .leftToRight,
+            sourceLanguage: sourceLanguage(from: metadata.languages),
             sources: [Source(createdAt: now, fileName: fileName, contentType: UTType.epub.identifier, byteSize: byteSize,
                              fileRef: epub)],
             book: BookSummary(authors: metadata.authors.map(\.name),
