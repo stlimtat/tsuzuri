@@ -221,15 +221,17 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.workNames == ["The Sign of the Four", "The Sign of the Four"] }, "\(workNames)")
     }
 
-    /// A large import keeps going behind the Library: hiding its status leaves a bar that brings it back.
+    /// A large import keeps going behind the Library: hiding its status leaves a bar that brings it back. The import
+    /// waits for the sheet to be hidden: one that finished first would rightly leave no bar, however slow the tap.
     func testAHiddenImportKeepsGoingAndItsStatusBarBringsItBack() {
         let count = 40
-        app = launchApp(imports: Array(repeating: "epub3-calibre.epub", count: count))
+        app = launchApp(imports: Array(repeating: "epub3-calibre.epub", count: count),
+                        arguments: ["-holdImportUntilHidden", "YES"])
 
         chooseImportFromTheAddMenu()
         let close = app.buttons["closeImport"]
         XCTAssertTrue(close.waitForExistence(timeout: Self.timeout))
-        XCTAssertEqual(close.label, "Hide", "The import finished before it could be hidden")
+        XCTAssertEqual(close.label, "Hide", "The import didn't wait to be hidden")
         close.tap()
 
         let bar = app.buttons["importStatus"]
