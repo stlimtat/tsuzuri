@@ -6,17 +6,27 @@ import Foundation
 struct PackageRevision: Sendable {
     var package: Data
     var cover: ArchiveItem?
+    /// The obfuscated fonts whose key changed, by archive path.
+    var fonts: [String: FontRekeying] = [:]
 }
 
 extension PackageDocument {
     /// The package rewritten to state `metadata`, a normalized value: each changed field in every form the package
     /// already uses and in the forms its EPUB version calls for, every other byte as it was.
     /// `paths` are the archive's entries, which a new cover image must not collide with.
-    func revision(for metadata: BookMetadata, paths: Set<String>) throws(EPUBError) -> PackageRevision {
+    func revision(for metadata: BookMetadata, paths: Set<String>,
+                  obfuscatedFonts: [String: FontObfuscation]) throws(EPUBError) -> PackageRevision {
         guard metadata != self.metadata else { return PackageRevision(package: bytes) }
         var editor = PackageEditor(self, paths: paths)
         try editor.write(metadata, over: self.metadata)
-        return PackageRevision(package: try editor.revisedBytes(), cover: editor.coverEntry)
+        var revision = PackageRevision(package: try editor.revisedBytes(), cover: editor.coverEntry)
+        if !obfuscatedFonts.isEmpty && metadata.identifiers != self.metadata.identifiers {
+            let revised = try PackageDocument(path: path, bytes: revision.package)
+            for (font, obfuscation) in obfuscatedFonts {
+                revision.fonts[font] = try obfuscation.rekeying(from: self, to: revised)
+            }
+        }
+        return revision
     }
 }
 
