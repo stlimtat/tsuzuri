@@ -32,9 +32,13 @@ import Testing
         return found
     }
 
-    /// The Avoid terms that appear as whole words in `text`, ignoring case.
+    /// The whole strings that label a book's metadata fields, which CONTEXT.md (Book metadata) allows to use Avoid terms.
+    static let metadataFieldLabels: Set = ["Title", "Sort Title", "Series", "Role"]
+
+    /// The Avoid terms that appear as whole words in `text`, ignoring case. None do in a metadata field's label.
     static func avoidTermsUsed(in text: String, terms: [String]) -> [String] {
-        terms.filter { term in
+        guard !metadataFieldLabels.contains(text) else { return [] }
+        return terms.filter { term in
             let pattern = "\\b" + NSRegularExpression.escapedPattern(for: term) + "\\b"
             return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
         }
@@ -56,6 +60,21 @@ import Testing
         #expect(Self.avoidTermsUsed(in: "Imagery", terms: terms).isEmpty)
     }
 
+    @Test(arguments: metadataFieldLabels) func aMetadataFieldLabelMayUseAvoidTerms(_ label: String) {
+        #expect(Self.avoidTermsUsed(in: label, terms: ["title", "series", "role"]).isEmpty)
+    }
+
+    /// The exception is the four labels exactly, so the words stay out of every other string.
+    @Test(arguments: [
+        ("Edit Title", "title"), ("title", "title"), ("Sort Title A to Z", "title"), ("Sort by Title", "title"),
+        ("This Series has 3 Works", "series"), ("SERIES", "series"), ("Series Number", "series"),
+        ("Choose a Role", "role"), ("The role of the detective", "role"),
+    ])
+    func anyOtherStringUsingThoseWordsStillFails(_ text: String, _ term: String) throws {
+        let glossary = try String(contentsOf: Self.repo.appending(path: "CONTEXT.md"), encoding: .utf8)
+        #expect(Self.avoidTermsUsed(in: text, terms: Self.avoidTerms(glossary: glossary)) == [term])
+    }
+
     @Test func appStringCatalogUsesNoAvoidTerms() throws {
         let terms = Self.avoidTerms(glossary: try String(contentsOf: Self.repo.appending(path: "CONTEXT.md"), encoding: .utf8))
         let strings = try Self.uiStrings(catalog: Data(contentsOf: Self.repo.appending(path: "Apps/iOS/Tsuzuri/Localizable.xcstrings")))
@@ -74,7 +93,7 @@ import Testing
             let files = try FileManager.default.contentsOfDirectory(at: Self.repo.appending(path: dir), includingPropertiesForKeys: nil)
             for file in files where file.pathExtension == "swift" {
                 let source = try String(contentsOf: file, encoding: .utf8)
-                literals += source.matches(of: /"(?:[^"\\\n]|\\.)*"/).map { String($0.output) }
+                literals += source.matches(of: /"((?:[^"\\\n]|\\.)*)"/).map { String($0.output.1) }
             }
         }
         #expect(!literals.isEmpty)
