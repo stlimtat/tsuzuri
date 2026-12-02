@@ -157,8 +157,8 @@ enum BookImporter {
 
     /// Stores the Library's thumbnail of the EPUB's cover, or nothing when it has no cover the system decodes.
     static func storeCover(of document: EPUBDocument, in store: any LibraryStore) async throws -> FileRef? {
-        guard let cover = document.coverItem.flatMap({ try? document.data(for: $0) }).flatMap(coverThumbnail)
-        else { return nil }
+        guard let cover = document.coverItem.flatMap({ try? document.data(for: $0) })
+            .flatMap({ jpeg($0, maxPixelSize: coverPixelSize) }) else { return nil }
         let file = URL.temporaryDirectory.appending(path: "Cover-\(UUID().uuidString).jpg")
         defer { try? FileManager.default.removeItem(at: file) }
         try cover.write(to: file)
@@ -190,9 +190,20 @@ enum BookImporter {
             book: BookSummary(metadata, cover: cover))
     }
 
-    /// The cover re-encoded as a JPEG at most `coverPixelSize` on its longest side, or nil when it is not an image the
-    /// system decodes. Re-encoding means only pixels, never the EPUB's own image bytes, reach the Library.
-    static func coverThumbnail(_ data: Data) -> Data? {
+    /// The picture re-encoded as a JPEG at most `maxPixelSize` on its longest side, or nil when it is not one the system
+    /// decodes. Re-encoding means only pixels, never the file's own bytes or a photo's location, are kept.
+    static func jpeg(_ data: Data, maxPixelSize: Int) -> Data? {
+        let jpeg = NSMutableData()
+        guard let picture = picture(data, maxPixelSize: maxPixelSize),
+              let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, picture, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? jpeg as Data : nil
+    }
+
+    /// The picture scaled to fit `maxPixelSize`, or nil when the system can't decode it or it has more than
+    /// `maxCoverPixels`.
+    static func picture(_ data: Data, maxPixelSize: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -202,13 +213,8 @@ enum BookImporter {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: coverPixelSize,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        let jpeg = NSMutableData()
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? jpeg as Data : nil
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
