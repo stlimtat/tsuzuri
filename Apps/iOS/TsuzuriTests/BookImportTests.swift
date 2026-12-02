@@ -31,6 +31,7 @@ let epubFixtureNames: [String] = {
         #expect(work.book?.authors == ["Arthur Conan Doyle"])
         #expect(work.book?.series == BookSeries(name: "Sherlock Holmes", number: Decimal(string: "2.5")))
         #expect(work.readingDirection == .leftToRight)
+        #expect(work.sourceLanguage == "en")
         #expect(work.createdAt == Date(timeIntervalSince1970: 2_000_000_000))
         #expect(model.works.map(\.id) == [work.id])
         #expect(model.imports.map(\.state) == [.imported(name: "The Sign of the Four")])
@@ -92,6 +93,16 @@ let epubFixtureNames: [String] = {
         await model.importEPUBs([epubFixture("epub3-japanese-vertical")])
 
         #expect(model.works.first?.readingDirection == .rightToLeft)
+    }
+
+    /// EPUBs state languages as BCP 47, but files in the wild also use ISO 639-2 codes, underscores and plain words.
+    @Test(arguments: [
+        (["ja"], "ja"), (["en-US"], "en-US"), (["en_US"], "en-US"), (["eng"], "en"), (["fre"], "fr"),
+        (["zh-Hant-TW"], "zh-Hant-TW"), (["English"], "en"), (["xx", "fr", "en"], "fr"),
+        ([], "und"), ([""], "und"), (["xx"], "und"), (["unknown"], "und"),
+    ])
+    func theSourceLanguageIsTheFirstRealOneTheEPUBStates(_ stated: [String], _ expected: String) {
+        #expect(BookImporter.sourceLanguage(from: stated) == expected)
     }
 
     /// Story 18: font obfuscation is not DRM.
