@@ -110,7 +110,7 @@ The secrets exist only in GitHub. During the job they are written to the runner'
 
 Install the same TestFlight build on an iPhone and an iPad signed in to the **same** Apple Account, with iCloud Drive on. There is no push yet: a device picks up changes from the other when it comes back to the foreground or on pull to refresh, not while it stays open.
 
-**Add Sample Work** is in Debug builds only. Until EPUB import lands, a Release (TestFlight) build has no way to add a Work, so add the Work below from a Debug build signed with your team on the same Apple Account (it syncs through the Development environment, not Production).
+**Add Sample Work** is in Debug builds only. A Release (TestFlight) build adds Works only by importing EPUBs, so add the sample Work below from a Debug build signed with your team on the same Apple Account (it syncs through the Development environment, not Production).
 
 - [ ] Both devices: the sync indicator at the bottom of the Library reads `Synced`.
 - [ ] iPhone: add a sample Work. Wait for `Synced`.
@@ -122,6 +122,16 @@ Install the same TestFlight build on an iPhone and an iPad signed in to the **sa
 - [ ] Turn airplane mode off and pull to refresh (or switch away and back). The indicator goes to `Syncing` then `Synced`, and the iPad shows the changes after its own refresh. Nothing made offline is lost.
 
 Report anything else the sync indicator shows (`Sync error`) with the full message it shows when tapped.
+
+## EPUB import (physical devices)
+
+XCUITest imports bundled fixtures instead of driving these entry points, so check them by hand on an iPhone and an iPad with a few DRM-free EPUBs in Files (for example from Standard Ebooks).
+
+- [ ] **+** → the Files picker shows EPUBs; pick several. A sheet lists each file with its status and the overall count; each book appears in the Library with its name, author and cover.
+- [ ] In Files, share an EPUB to Tsuzuri (or long-press → Share → Tsuzuri). The app opens and imports it.
+- [ ] iPad: drag several EPUBs from Files (Split View or Slide Over) onto the Library. All of them import.
+- [ ] Import a book bought from a store that uses DRM. It is refused with the copy-protection explanation, and nothing is added.
+- [ ] Import the same EPUB twice. The Library shows two Works.
 
 ## Local builds
 

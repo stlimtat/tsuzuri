@@ -5,8 +5,9 @@ enum LibraryLaunch: Equatable, Sendable {
     /// The user's Library in Application Support, synced through their iCloud.
     case live
     /// A UI test run: the Library at `root`, which never touches iCloud and so always reports `.offline`. When
-    /// `seeded`, an empty Library starts with `LibrarySeed`'s Works.
-    case uiTesting(root: URL, seeded: Bool)
+    /// `seeded`, an empty Library starts with `LibrarySeed`'s Works. When `imports` names fixture EPUBs bundled with
+    /// the app, Import EPUBs imports them instead of showing the Files picker, which a UI test can't drive.
+    case uiTesting(root: URL, seeded: Bool, imports: [String])
 
     /// The launch argument a UI test passes to get `.uiTesting`.
     static let uiTestingArgument = "-TsuzuriUITesting"
@@ -15,6 +16,8 @@ enum LibraryLaunch: Equatable, Sendable {
     static let libraryDirectoryKey = "TSUZURI_UI_TEST_LIBRARY"
     /// The launch environment key that, set to `1`, seeds the UI test Library.
     static let seedKey = "TSUZURI_UI_TEST_SEED"
+    /// The launch environment key naming, comma-separated, the bundled fixture EPUBs that Import EPUBs imports.
+    static let importKey = "TSUZURI_UI_TEST_IMPORT"
 
     /// `.live` unless `arguments` holds `uiTestingArgument`. The UI test Library is the directory under
     /// `temporaryDirectory` named by `libraryDirectoryKey` in `environment` when that is set and not empty,
@@ -27,7 +30,9 @@ enum LibraryLaunch: Equatable, Sendable {
             return
         }
         let name = environment[Self.libraryDirectoryKey].flatMap { $0.isEmpty ? nil : $0 } ?? newName()
+        let imports = (environment[Self.importKey] ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         self = .uiTesting(root: temporaryDirectory.appending(path: name, directoryHint: .isDirectory),
-                          seeded: environment[Self.seedKey] == "1")
+                          seeded: environment[Self.seedKey] == "1", imports: imports)
     }
 }

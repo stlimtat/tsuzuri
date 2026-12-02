@@ -7,6 +7,8 @@ import XCTest
 /// unavailable, and never touches the simulator's real Library or iCloud. A seeded launch (`TSUZURI_UI_TEST_SEED=1`)
 /// starts instead with three books and the sample comic: by name Kokoro, Night on the Galactic Railroad, Rashōmon
 /// and Sample Work; by recently added the reverse of Rashōmon, Sample Work, Kokoro, Night on the Galactic Railroad.
+/// A launch naming fixture EPUBs (`TSUZURI_UI_TEST_IMPORT`) makes Import EPUBs import those, bundled from
+/// `Fixtures/epub`, instead of showing the Files picker.
 @MainActor
 final class LibraryFlowTests: XCTestCase {
     /// A fresh simulator's first launch can take well over a minute on an Intel Mac.
@@ -30,16 +32,18 @@ final class LibraryFlowTests: XCTestCase {
 
     // MARK: - Empty Library, About and sync
 
-    func testAnEmptyLibraryOffersImportAndAboutShowsTheBuildAndAcknowledgements() {
+    func testAnEmptyLibraryOffersImportFromFilesAndAboutShowsTheBuildAndAcknowledgements() {
         app = launchApp()
         XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
         XCTAssertTrue(app.staticTexts["Your Library Is Empty"].exists)
         XCTAssertFalse(workRow.exists)
 
         app.buttons["emptyLibraryImport"].tap()
-        let soon = app.alerts["Importing EPUBs"]
-        XCTAssertTrue(soon.waitForExistence(timeout: Self.timeout))
-        soon.buttons["OK"].tap()
+        let cancelPicker = app.buttons["Cancel"]
+        XCTAssertTrue(cancelPicker.waitForExistence(timeout: Self.timeout), "The Files picker never appeared")
+        cancelPicker.tap()
+        XCTAssertTrue(cancelPicker.waitForNonExistence(timeout: Self.timeout))
+        XCTAssertTrue(emptyLibrary.exists)
 
         app.buttons["about"].tap()
         let build = app.staticTexts["buildInfo"]
@@ -144,6 +148,114 @@ final class LibraryFlowTests: XCTestCase {
         answerDeleteConfirmation(for: "Sample Work", delete: true)
         XCTAssertTrue(workRow.waitForNonExistence(timeout: Self.timeout))
         XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+    }
+
+    // MARK: - Importing EPUBs
+
+    func testImportingAnEPUBShowsTheBookWithItsCover() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(waitForFileImport("epub3-calibre.epub", saying: "Added to your Library as “The Sign of the Four”"))
+        XCTAssertTrue(importSummary.label.contains("Import Finished"), importSummary.label)
+        XCTAssertTrue(importSummary.label.contains("1 imported"), importSummary.label)
+        closeImport()
+
+        XCTAssertTrue(waitForRow(named: "The Sign of the Four"))
+        XCTAssertTrue(workRow.label.contains("Arthur Conan Doyle"), workRow.label)
+        XCTAssertTrue(eventually { self.showsTheCalibreCover(self.workRow) }, "The Library shows no cover for the book")
+    }
+
+    func testADRMProtectedEPUBIsRefusedWithTheExplanation() {
+        app = launchApp(imports: ["drm-rights.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(waitForFileImport("drm-rights.epub", saying: "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it."))
+        XCTAssertTrue(fileImport("drm-rights.epub").label.contains("Import a DRM-free copy instead"))
+        XCTAssertTrue(importSummary.label.contains("1 couldn’t be imported"), importSummary.label)
+        closeImport()
+
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(workRow.exists)
+    }
+
+    func testADamagedFileIsRefusedWithoutACrash() {
+        app = launchApp(imports: ["bad-corrupt-package.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(waitForFileImport("bad-corrupt-package.epub", saying: "This file is damaged or isn’t an EPUB"))
+        closeImport()
+
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(workRow.exists)
+    }
+
+    func testImportingTwoEPUBsShowsEachOnesProgressAndAddsBoth() {
+        app = launchApp(imports: ["epub3-calibre.epub", "epub2-reflowable.epub"])
+
+        chooseImportFromTheAddMenu()
+        XCTAssertTrue(waitForFileImport("epub3-calibre.epub", saying: "Added to your Library as “The Sign of the Four”"))
+        XCTAssertTrue(waitForFileImport("epub2-reflowable.epub", saying: "Added to your Library as “A Study in Scarlet”"))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "fileImport").count, 2)
+        XCTAssertTrue(importSummary.label.contains("Import Finished"), importSummary.label)
+        XCTAssertTrue(importSummary.label.contains("2 imported"), importSummary.label)
+        closeImport()
+
+        XCTAssertTrue(eventually { Set(self.workNames) == ["The Sign of the Four", "A Study in Scarlet"] }, "\(workNames)")
+        XCTAssertTrue(workLabels.contains { $0.contains("A Study in Scarlet") && $0.contains("Arthur Conan Doyle") })
+    }
+
+    func testImportingTheSameEPUBTwiceGivesTwoWorks() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+
+        for _ in 0..<2 {
+            chooseImportFromTheAddMenu()
+            XCTAssertTrue(waitForFileImport("epub3-calibre.epub", saying: "Added to your Library"))
+            closeImport()
+        }
+
+        XCTAssertTrue(eventually { self.workNames == ["The Sign of the Four", "The Sign of the Four"] }, "\(workNames)")
+    }
+
+    /// A large import keeps going behind the Library: hiding its status leaves a bar that brings it back.
+    func testAHiddenImportKeepsGoingAndItsStatusBarBringsItBack() {
+        let count = 40
+        app = launchApp(imports: Array(repeating: "epub3-calibre.epub", count: count))
+
+        chooseImportFromTheAddMenu()
+        let close = app.buttons["closeImport"]
+        XCTAssertTrue(close.waitForExistence(timeout: Self.timeout))
+        XCTAssertEqual(close.label, "Hide", "The import finished before it could be hidden")
+        close.tap()
+
+        let bar = app.buttons["importStatus"]
+        XCTAssertTrue(bar.waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout), "No Work appeared while importing")
+        XCTAssertTrue(eventually(timeout: 120) { bar.label.contains("\(count) imported") }, bar.label)
+        XCTAssertTrue(bar.label.contains("Import Finished"), bar.label)
+
+        bar.tap()
+        XCTAssertTrue(importSummary.waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(importSummary.label.contains("\(count) imported"), importSummary.label)
+        closeImport()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: Self.timeout))
+    }
+
+    func testTheImportStatusPassesTheAccessibilityAuditAtTheLargestTextSize() throws {
+        app = launchApp(imports: ["epub3-calibre.epub", "drm-rights.epub"],
+                        arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        XCTAssertTrue(waitForFileImport("epub3-calibre.epub", saying: "Added to your Library"))
+        // The first screen: the summary, with its refused count, and the first file's row, which every file's status
+        // shares. Scrolled further, the audit judges the glass Done button against the text passing under it.
+        try audit()
     }
 
     // MARK: - Seeded Library: books, sort, search, filter, layout
@@ -253,11 +365,13 @@ final class LibraryFlowTests: XCTestCase {
         }
     }
 
-    /// Launches the app on this test's Library and waits for the Library screen.
-    private func launchApp(seeded: Bool = false, arguments: [String] = []) -> XCUIApplication {
+    /// Launches the app on this test's Library and waits for the Library screen. `imports` are the bundled fixture
+    /// EPUBs that Import EPUBs imports.
+    private func launchApp(seeded: Bool = false, imports: [String] = [], arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-TsuzuriUITesting"] + arguments
-        app.launchEnvironment = ["TSUZURI_UI_TEST_LIBRARY": libraryName, "TSUZURI_UI_TEST_SEED": seeded ? "1" : "0"]
+        app.launchEnvironment = ["TSUZURI_UI_TEST_LIBRARY": libraryName, "TSUZURI_UI_TEST_SEED": seeded ? "1" : "0",
+                                 "TSUZURI_UI_TEST_IMPORT": imports.joined(separator: ",")]
         app.launch()
         XCTAssertTrue(app.buttons["addWork"].waitForExistence(timeout: Self.launchTimeout),
                       "The Library screen never appeared")
@@ -271,6 +385,53 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(sample.waitForExistence(timeout: Self.timeout), "No Add Sample Work in the add menu")
         sample.tap()
         XCTAssertTrue(eventually { self.workRows.count == before + 1 }, "No Work was added")
+    }
+
+    private var importSummary: XCUIElement { app.descendants(matching: .any)["importSummary"] }
+
+    /// The import status row of the file named `name`.
+    private func fileImport(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "fileImport")
+            .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+    }
+
+    /// Whether the import status row of the file named `name` comes to say `status`.
+    private func waitForFileImport(_ name: String, saying status: String) -> Bool {
+        let row = fileImport(name)
+        if eventually({ row.exists && row.label.contains(status) }) { return true }
+        XCTFail("\(name): \(row.exists ? row.label : "no status row")")
+        return false
+    }
+
+    private func chooseImportFromTheAddMenu() {
+        app.buttons["addWork"].tap()
+        let item = app.buttons["importEPUBs"]
+        XCTAssertTrue(item.waitForExistence(timeout: Self.timeout), "No Import EPUBs in the add menu")
+        item.tap()
+    }
+
+    /// Closes the finished import's status with its Done button.
+    private func closeImport() {
+        let close = app.buttons["closeImport"]
+        XCTAssertTrue(close.waitForExistence(timeout: Self.timeout))
+        XCTAssertEqual(close.label, "Done")
+        close.tap()
+        XCTAssertTrue(importSummary.waitForNonExistence(timeout: Self.timeout))
+    }
+
+    /// Whether the Work's picture shows the green of `epub3-calibre.epub`'s cover rather than the grey placeholder,
+    /// sampled near the top of the card, where the grid draws the picture.
+    private func showsTheCalibreCover(_ work: XCUIElement) -> Bool {
+        guard work.exists, let image = work.screenshot().image.cgImage else { return false }
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let offset = ((height / 10) * width + width / 2) * 4
+        let (red, green, blue) = (Int(pixels[offset]), Int(pixels[offset + 1]), Int(pixels[offset + 2]))
+        return green > red + 50 && green > blue + 25
     }
 
     /// Opens the View Options menu and picks the option named `name`.
@@ -360,11 +521,20 @@ final class LibraryFlowTests: XCTestCase {
         try audit()
     }
 
-    /// Every audit issue fails the test except one in UIKit's search field: at the largest text sizes the audit reports
-    /// its prompt as clipped although the field grows to show it whole.
+    /// Every audit issue fails the test except two from UIKit's own controls. At the largest text sizes the audit reports
+    /// the search field's prompt as clipped although the field grows to show it whole. And it reports a navigation
+    /// bar's text button (a sheet's Done) as not scaling with Dynamic Type, which bar buttons never do: they show the
+    /// Large Content Viewer on a long press instead.
     private func audit() throws {
-        try app.performAccessibilityAudit { issue in
-            issue.auditType == .textClipped && issue.element?.elementType == .searchField
+        try app.performAccessibilityAudit { [app] issue in
+            guard let element = issue.element, let app else { return false }
+            switch issue.auditType {
+            case .textClipped: return element.elementType == .searchField
+            case .dynamicType:
+                return element.elementType == .button
+                    && app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
+            default: return false
+            }
         }
     }
 }

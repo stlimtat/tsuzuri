@@ -5,7 +5,7 @@ description: Build, launch and drive the Tsuzuri iOS app in its own throwaway iO
 
 # Verify Tsuzuri
 
-Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is one screen, the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, add, view a comic's Page, rename, delete, one sync indicator and an About sheet. EPUB import, the book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
+Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is one screen, the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, EPUB import, view a comic's Page, rename, delete, one sync indicator and an About sheet. The book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
 
 Everything goes through one helper. Run it from anywhere in the checkout:
 
@@ -22,7 +22,7 @@ Run state and evidence live in `<repo>/.verify/<run>/` (gitignored). `.verify/la
 2. `$V launch` **erases and boots the simulator `tsuzuri-verify`** (an iPhone 17 on the newest installed iOS runtime, created on first use), installs the build and launches it with `-TsuzuriUITesting` and `TSUZURI_UI_TEST_LIBRARY=Verify-<run>`. That debug-only switch (`Apps/iOS/LibraryDebug/LibraryLaunch.swift`) opens an **empty Library in the app's tmp directory with iCloud unavailable**, so the run never touches a real Library or iCloud account. Launch takes about 1.5 minutes on this Intel Mac. If `tsuzuri-verify` is already booted, `launch` refuses: another run owns it. Clean that run up, or set `VERIFY_SIM_MODE=fresh`, which creates a throwaway `tsuzuri-verify-<run>` simulator that cleanup deletes.
 3. Ready means the app process is running and has created `works/` in its Library. `launch` waits up to 120 s for that, then prints `run=… udid=… library=… artifacts=…` and saves `00-launched.png`. If it times out, run `$V doctor`. The app is often up and only slow.
 
-A journey starts from an empty Library and makes its own Works with **+** → **Add Sample Work** (a one-Page comic, `p01-vertical-grid.png` from the golden set). Until EPUB import exists, books come only from the seed: `VERIFY_SEED=1 $V launch` starts the Library with Rashōmon (a book without a cover), Sample Work, Kokoro and Night on the Galactic Railroad (books with covers), in that order of adding (`Apps/iOS/LibraryDebug/LibrarySeed.swift`).
+A journey starts from an empty Library and makes its own Works with **+** → **Add Sample Work** (a one-Page comic, `p01-vertical-grid.png` from the golden set). Books come from EPUB import: `VERIFY_IMPORT=epub3-calibre.epub,drm-rights.epub $V launch` makes Import EPUBs import those fixture EPUBs (bundled from `Fixtures/epub` in Debug builds) instead of opening the Files picker, which only the simulator's own Files can feed (see [Import EPUBs](features/import-epubs.md)). Or seed them: `VERIFY_SEED=1 $V launch` starts the Library with Rashōmon (a book without a cover), Sample Work, Kokoro and Night on the Galactic Railroad (books with covers), in that order of adding (`Apps/iOS/LibraryDebug/LibrarySeed.swift`).
 
 ## Doctor
 
@@ -49,6 +49,8 @@ Stable handles (accessibility identifiers and labels in `LibraryView.swift`):
 | `workRow` | One Work, in the grid or the list. Its label is the name, then the authors (books) or `N Pages` (comics). Tapping a comic opens its Page; a book does nothing yet |
 | `workActions` | The **⋯** beside each Work, labelled `Actions for “<name>”`: `Rename`, `Delete`. The same actions are in the context menu and, in the list, the swipe actions |
 | `emptyLibrary`, `emptyLibraryImport` | The "Your Library Is Empty" state and its Import EPUBs button |
+| `importSummary`, `fileImport`, `closeImport` | In the `Import EPUBs` sheet: the overall count (`Importing <n> of <total>`, then `Import Finished`, `<n> imported`, `<n> couldn’t be imported`), one row per chosen file (its name, then its status or refusal), and the toolbar button (`Hide` while files remain, then `Done`) |
+| `importStatus` | The bar above the sync indicator while a hidden import has a status to show; it reopens the sheet |
 | `noResults` | The state shown when a search or the kind filter matches nothing |
 | `pageImage` | The Page image in the sheet that opens when you tap a comic. Close it with the `Done` button |
 | `Rename Work` alert, `renameField`, `Save`, `Cancel` | The rename flow |
