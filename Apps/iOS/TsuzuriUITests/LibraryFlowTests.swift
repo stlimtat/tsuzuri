@@ -39,8 +39,9 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertFalse(workRow.exists)
 
         app.buttons["emptyLibraryImport"].tap()
-        let cancelPicker = app.buttons["Cancel"]
-        XCTAssertTrue(cancelPicker.waitForExistence(timeout: Self.timeout), "The Files picker never appeared")
+        // The system's picker is slow to open on a busy machine, and shows two Cancel buttons while it settles.
+        let cancelPicker = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancelPicker.waitForExistence(timeout: 60), "The Files picker never appeared")
         cancelPicker.tap()
         XCTAssertTrue(cancelPicker.waitForNonExistence(timeout: Self.timeout))
         XCTAssertTrue(emptyLibrary.exists)
