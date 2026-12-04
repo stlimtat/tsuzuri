@@ -1,6 +1,6 @@
 # Rename a Work
 
-A user can rename a Work from its **⋯** actions button, its context menu or, in the list, its swipe actions. The `Rename Work` alert refuses a blank name, trims surrounding spaces, and the new name survives a relaunch.
+A user can rename a Work from its **⋯** actions button, its context menu or, in the list, its swipe actions. The `Rename Work` alert refuses a blank name, trims surrounding spaces, and the new name survives a relaunch. Renaming a book also writes the new name into its EPUB as its title.
 
 ## Sub-features
 
@@ -8,6 +8,7 @@ A user can rename a Work from its **⋯** actions button, its context menu or, i
 - `rename-trim` saves `  Night Market  ` as `Night Market`.
 - `rename-cancel` leaves the name unchanged.
 - `rename-persist` keeps the new name after a relaunch.
+- `rename-epub` stores a renamed book's EPUB as a new file with the new title, and removes the old file.
 
 ## How to get to it (user POV)
 
@@ -27,8 +28,9 @@ Preconditions:
 - **Cancel.** Reopen the alert, type `Discard me` and tap `Cancel`. The Work still reads `Night Market`.
 - **Context menu entry.** Long-press the Work (`tap` with `duration: 1.2`), tap `Rename` and save `Pressed Name`.
 - **Swipe entry.** Switch to the list (View Options → `List`), swipe the row left (from x≈350 to x≈80 at the row's y), tap `Rename` and save `Swiped Name`. The row and the record both read `Swiped Name`.
+- **A book.** Launch with `VERIFY_IMPORT=epub3-calibre.epub`, import it and rename it to `Renamed`. Open it: `Title` reads `Renamed`. In `$V library 06-renamed-book`, `sources` names a new file and the old one is gone.
 - **Persist.** Run `$V relaunch`, then `$V screenshot 07-rename-relaunch`. The Work reads `Swiped Name`, still in the list.
-- **Stable-handle check.** Run `$V ui-test testRenamingFromTheVisibleActionsRefusesABlankNameAndSavesTheTrimmedOne testARenamedWorkSurvivesARelaunch`. The summary reports 2 passed. They cover the **⋯** and context-menu entries.
+- **Stable-handle check.** Run `$V ui-test testRenamingFromTheVisibleActionsRefusesABlankNameAndSavesTheTrimmedOne testARenamedWorkSurvivesARelaunch`. The summary reports 2 passed. They cover the **⋯** and context-menu entries. `testRenamingABookInTheLibraryChangesItsTitle` covers a book.
 
 ## Gotchas
 

@@ -1,6 +1,6 @@
 # View a comic's Page
 
-Tapping a comic Work opens a sheet showing its first Page image. `Done` closes it and returns to the Library, where the Work now counts as recently opened. Books open nothing until the book screen ships.
+Tapping a comic Work opens a sheet showing its first Page image. `Done` closes it and returns to the Library, where the Work now counts as recently opened. A book opens its [details](./edit-book-metadata.md) instead.
 
 ## Sub-features
 

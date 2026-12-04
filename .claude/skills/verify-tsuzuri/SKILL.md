@@ -5,7 +5,7 @@ description: Build, launch and drive the Tsuzuri iOS app in its own throwaway iO
 
 # Verify Tsuzuri
 
-Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is one screen, the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, EPUB import, view a comic's Page, rename, delete, one sync indicator and an About sheet. The book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
+Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, EPUB import, view a comic's Page, rename, delete, one sync indicator and an About sheet. Tapping a book opens its **details** (`Apps/iOS/Tsuzuri/BookDetailView.swift`), the metadata editor. The other book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
 
 Everything goes through one helper. Run it from anywhere in the checkout:
 
@@ -46,12 +46,16 @@ Stable handles (accessibility identifiers and labels in `LibraryView.swift`):
 | `addWork` | The toolbar `+` (top right). In Debug builds a menu holding `importEPUBs` ("Import EPUBs") and `addSampleWork` ("Add Sample Work") |
 | `viewOptions` | The toolbar filter button: `Grid` / `List`, sort by `Name` / `Recently Added` / `Recently Opened`, show `All Works` / `Books` / `Comics` |
 | `about` | The toolbar ⓘ (top left), opening About Tsuzuri with `buildInfo` (`Build <number> · <short commit>`) and `acknowledgements`, which shows `acknowledgementsText` |
-| `workRow` | One Work, in the grid or the list. Its label is the name, then the authors (books) or `N Pages` (comics). Tapping a comic opens its Page; a book does nothing yet |
+| `workRow` | One Work, in the grid or the list. Its label is the name, then the authors (books) or `N Pages` (comics). Tapping a comic opens its Page and a book its details. A seeded book has no EPUB and opens nothing |
 | `workActions` | The **⋯** beside each Work, labelled `Actions for “<name>”`: `Rename`, `Delete`. The same actions are in the context menu and, in the list, the swipe actions |
 | `emptyLibrary`, `emptyLibraryImport` | The "Your Library Is Empty" state and its Import EPUBs button |
 | `importSummary`, `fileImport`, `closeImport` | In the `Import EPUBs` sheet: the overall count (`Importing <n> of <total>`, then `Import Finished`, `<n> imported`, `<n> couldn’t be imported`), one row per chosen file (its name, then its status or refusal), and the toolbar button (`Hide` while files remain, then `Done`) |
 | `importStatus` | The bar above the sync indicator while a hidden import has a status to show; it reopens the sheet |
 | `noResults` | The state shown when a search or the kind filter matches nothing |
+| `saveMetadata`, `undoEdit`, `redoEdit`, `backToLibrary` | In a book's details: the toolbar. `backToLibrary` replaces the system's back button (labelled `Library` too) while there are unsaved edits, and opens the `Discard your unsaved changes?` alert with `Discard Changes` and `Keep Editing` |
+| `titleField`, `sortTitleField`, `seriesField`, `seriesNumberField`, `isbnField`, `publisherField`, `dateField`, `descriptionField` | The form's single fields. `titleProblem`, `isbnCheck` and `refusal` say what is wrong or right under them |
+| `authorNameField`, `authorSortNameField`, `contributorNameField`, `contributorSortNameField`, `rolePicker`, `subjectField`, `languageField` | One per entry of a list. `addAuthor`, `addContributor`, `addSubject` and `addLanguage` add one. `authorActions`, `contributorActions`, `subjectActions` and `languageActions` are each entry's **⋯**: `Move Up`, `Move Down`, `Remove` |
+| `cover`, `coverFromPhotos`, `coverFromFiles` | The cover and where to choose another |
 | `pageImage` | The Page image in the sheet that opens when you tap a comic. Close it with the `Done` button |
 | `Rename Work` alert, `renameField`, `Save`, `Cancel` | The rename flow |
 | `Delete “<name>”?` dialog, `Delete`, `Cancel` | The delete confirmation |
