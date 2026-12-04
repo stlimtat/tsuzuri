@@ -25,6 +25,11 @@ struct LibraryView: View {
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
     @State private var showingImports = false
+    #if DEBUG
+    /// The launch argument (`-holdImportUntilHidden YES`) that makes fixture EPUBs wait until the import sheet is hidden.
+    private static let holdImportKey = "holdImportUntilHidden"
+    @State private var heldImport: CheckedContinuation<Void, Never>?
+    #endif
     @State private var failure: String?
 
     @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 140
@@ -96,6 +101,10 @@ struct LibraryView: View {
             .sheet(isPresented: $showingAbout) { AboutSheet() }
             .sheet(isPresented: $showingImports, onDismiss: {
                 if model.importSummary.isFinished { model.clearFinishedImports() }
+                #if DEBUG
+                heldImport?.resume()
+                heldImport = nil
+                #endif
             }) { ImportSheet(model: model) }
         }
     }
@@ -244,9 +253,17 @@ struct LibraryView: View {
         guard !files.isEmpty else { return }
         showingImports = true
         Task {
-            await model.importEPUBs(files)
+            await model.importEPUBs(files, hold: holdImport)
             cleanup()
         }
+    }
+
+    /// Returns at once, except in a UI test that asked to hold its fixtures until the import sheet is hidden.
+    private func holdImport() async {
+        #if DEBUG
+        guard fixtureEPUBs != nil, UserDefaults.standard.bool(forKey: Self.holdImportKey) else { return }
+        await withCheckedContinuation { heldImport = $0 }
+        #endif
     }
 
     /// An EPUB opened from another app arrives as a copy in Documents/Inbox, since the app doesn't open documents in

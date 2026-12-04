@@ -116,11 +116,14 @@ final class LibraryModel {
 
     /// Imports each EPUB in turn as a new book Work, listed as soon as it is saved, with each file's progress in
     /// `imports`. A refused file adds nothing and the rest carry on. Starting while an import runs adds to its status;
-    /// starting after it finished clears the old status first.
-    func importEPUBs(_ files: [URL], at now: @autoclosure () -> Date = Date()) async {
+    /// starting after it finished clears the old status first. `hold` runs once the files are listed as waiting, before
+    /// the first is imported, so a UI test can act on an import that can't have finished.
+    func importEPUBs(_ files: [URL], at now: @autoclosure () -> Date = Date(),
+                     hold: @MainActor () async -> Void = {}) async {
         if importSummary.isFinished { imports.removeAll() }
         let added = files.map { FileImport(fileName: $0.lastPathComponent) }
         imports += added
+        await hold()
         for (file, item) in zip(files, added) {
             setState(of: item.id, to: .importing)
             do {
