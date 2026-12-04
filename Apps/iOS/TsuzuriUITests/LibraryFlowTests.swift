@@ -425,6 +425,47 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(elements("contributorNameField").allElementsBoundByIndex.last?.value as? String, "Anne Translator")
     }
 
+    /// VoiceOver reads an empty field by its label alone, and the audit doesn't ask for one.
+    func testEveryTextFieldIsLabelled() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+        for (identifier, label) in [
+            ("titleField", "Title"), ("sortTitleField", "Sort Title"), ("authorNameField", "Name"),
+            ("authorSortNameField", "Sort Name"), ("seriesField", "Series"), ("seriesNumberField", "Number"),
+            ("isbnField", "ISBN"), ("publisherField", "Publisher"), ("dateField", "Date"),
+            ("descriptionField", "Description"), ("subjectField", "Subject"), ("contributorNameField", "Name"),
+            ("contributorSortNameField", "Sort Name"),
+        ] {
+            XCTAssertEqual(element(identifier).label, label, identifier)
+        }
+    }
+
+    func testASeriesNumberThatIsNotOneBlocksSave() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        replaceText(of: "seriesNumberField", with: "1.2.3")
+        XCTAssertTrue(element("seriesNumberProblem").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled)
+        app.buttons["undoEdit"].tap()
+        XCTAssertTrue(eventually { self.value(of: "seriesNumberField") == "2.5" }, value(of: "seriesNumberField"))
+        XCTAssertFalse(element("seriesNumberProblem").exists)
+        replaceText(of: "seriesNumberField", with: "4")
+        saveAndWait()
+        XCTAssertEqual(value(of: "seriesNumberField"), "4")
+    }
+
+    func testABookKeepsALanguage() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        while element("languageField").exists {
+            scroll(to: "languageActions").tap()
+            app.buttons["Remove"].tap()
+            XCTAssertTrue(app.buttons["Remove"].waitForNonExistence(timeout: Self.timeout))
+        }
+        XCTAssertTrue(element("languageProblem").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled)
+    }
+
     func testChoosingACoverFromPhotosReplacesIt() {
         app = launchApp(imports: ["epub3-calibre.epub"])
         openImportedBook("The Sign of the Four")

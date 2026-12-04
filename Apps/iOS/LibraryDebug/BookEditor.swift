@@ -111,6 +111,24 @@ final class BookEditor {
         isbnEntries.contains { $0.check == .invalid && !saved.identifiers.contains(metadata.identifiers[$0.index]) }
     }
 
+    // MARK: Series number
+
+    /// What the series number's field shows: what was typed, such as "2.", for as long as it stands for the book's number.
+    private(set) var seriesNumberText = ""
+
+    /// The text isn't a number. The form then has no number, so it is what stops the save.
+    var isSeriesNumberInvalid: Bool { !SeriesNumber.isTypable(seriesNumberText) && metadata.series?.number == nil }
+
+    func setSeriesNumber(_ text: String) {
+        seriesNumberText = text
+        let number = Self.seriesNumber(text)
+        if number != metadata.series?.number { edit(typingIn: .seriesNumber) { $0.series?.number = number } }
+    }
+
+    private static func seriesNumber(_ text: String) -> Decimal? {
+        SeriesNumber.isTypable(text) ? SeriesNumber.value(text) : nil
+    }
+
     // MARK: Cover
 
     /// The longest side of a cover the user chooses, in pixels.
@@ -162,8 +180,13 @@ final class BookEditor {
 
     var isTitleBlank: Bool { (metadata.title ?? "").allSatisfy(\.isWhitespace) }
 
+    /// The edits leave the book without a language, which every EPUB has to state. One that never did is left for the
+    /// user to fix or not.
+    var isMissingLanguage: Bool { metadata.languages.isEmpty && !saved.languages.isEmpty }
+
     var canSave: Bool {
-        state == .editing && !isSaving && hasUnsavedChanges && !isTitleBlank && !hasMistypedISBN && refusal == nil
+        state == .editing && !isSaving && hasUnsavedChanges && !isTitleBlank && !isMissingLanguage && !hasMistypedISBN
+            && !isSeriesNumberInvalid && refusal == nil
     }
 
     /// Writes the form to the Library. When it can't, the edits stay and `notice` says why.
@@ -237,6 +260,9 @@ final class BookEditor {
 
     /// Asks EPUBCore what saving the form would write, and whether it would.
     private func review() {
+        if metadata.series == nil || Self.seriesNumber(seriesNumberText) != metadata.series?.number {
+            seriesNumberText = SeriesNumber.text(metadata.series?.number)
+        }
         guard let document = book?.document else { return }
         do throws(EPUBError) {
             hasUnsavedChanges = try Self.applying(metadata, to: document) != saved

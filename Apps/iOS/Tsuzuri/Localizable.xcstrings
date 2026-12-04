@@ -53,6 +53,7 @@
     "Add Author": {},
     "Add Contributor": {},
     "Add Language": {},
+    "Add at least one language.": {},
     "Add Sample Work": {
       "localizations": {
         "en": {
@@ -324,6 +325,7 @@
     "This Work’s EPUB isn’t on this device and couldn’t be downloaded from iCloud. Check your connection, then try again.": {},
     "This field can’t be blank.": {},
     "This file is damaged or isn’t an EPUB, so Tsuzuri can’t open it. Try downloading it again.": {},
+    "This isn’t a number. Enter one such as 2 or 2.5.": {},
     "This isn’t a valid ISBN. Check each digit.": {},
     "This picture can’t be used as a cover. Choose another one.": {},
     "This removes the Work and its files from this device, your other devices and iCloud.": {

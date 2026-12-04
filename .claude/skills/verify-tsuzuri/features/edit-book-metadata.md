@@ -9,6 +9,8 @@ Tapping a book opens its details: a form for the cover, title, sort title, autho
 - `edit-undo` undoes and redoes one step per field typed in or button tapped, also across a `Save`. The steps are gone once the book is closed.
 - `edit-discard` asks `Discard your unsaved changes?` when leaving with unsaved edits, and doesn't ask without them. Swiping back is off while there are unsaved edits.
 - `edit-title` keeps `Save` disabled while the title is blank, with `This field can’t be blank.`
+- `edit-number` keeps `Save` disabled while the series number isn't one, with `This isn’t a number. Enter one such as 2 or 2.5.`
+- `edit-language` keeps `Save` disabled once the last language is removed, with `Add at least one language.`
 - `edit-isbn` shows `Valid ISBN` or `This isn’t a valid ISBN. Check each digit.` as the ISBN is typed. A wrong one keeps `Save` disabled.
 - `edit-unique` explains why an ISBN that the EPUB uses as its unique identifier can be changed but not removed.
 - `edit-lists` adds, removes and reorders authors, languages, subjects and contributors from each entry's **⋯**.
@@ -31,12 +33,12 @@ Preconditions:
 - **Save.** Tap `Save`. It turns off again, and so does the prompt: the back arrow goes straight to the Library, which shows the new title and authors. Run `$V screenshot 03-saved` and `$V library 03-saved`. The record has the new `"title"` and `"authors"`, a later `updatedAt`, and `sources` and `cover` refs that differ from `00-imported`. The old files are gone from `files/`, and `outbox.json` lists them under `removals`.
 - **The EPUB itself.** Copy `files/source/<new>.epub` out of the run's Library and run `unzip -p <copy> '*.opf'`: the title and creators are the edited ones.
 - **Persist.** `$V relaunch`, open the book: the edits are there, and `Undo` is disabled.
-- **Stable-handle check.** Run `$V ui-test testEditingABooksTitleAndAuthorsPersistsAcrossARelaunch testUndoAndRedoStepThroughABooksEdits testLeavingWithUnsavedEditsAsksBeforeDiscardingThem testABookNeedsATitleAndAValidISBNToSave testAuthorsCanBeReorderedAndRemoved testEveryOtherFieldCanBeEditedAndSaved testChoosingACoverFromPhotosReplacesIt testRenamingABookInTheLibraryChangesItsTitle testTheMetadataEditorPassesTheAccessibilityAudit testTheMetadataEditorPassesTheAccessibilityAuditAtTheLargestTextSize`. The summary reports 10 passed.
+- **Stable-handle check.** Run `$V ui-test testEditingABooksTitleAndAuthorsPersistsAcrossARelaunch testUndoAndRedoStepThroughABooksEdits testLeavingWithUnsavedEditsAsksBeforeDiscardingThem testABookNeedsATitleAndAValidISBNToSave testAuthorsCanBeReorderedAndRemoved testEveryOtherFieldCanBeEditedAndSaved testEveryTextFieldIsLabelled testASeriesNumberThatIsNotOneBlocksSave testABookKeepsALanguage testChoosingACoverFromPhotosReplacesIt testRenamingABookInTheLibraryChangesItsTitle testTheMetadataEditorPassesTheAccessibilityAudit testTheMetadataEditorPassesTheAccessibilityAuditAtTheLargestTextSize`. The summary reports 13 passed.
 
 ## Gotchas
 
 - The seeded books (`VERIFY_SEED=1`) have no EPUB, so tapping them opens nothing. Import a fixture.
 - `Title` is the label of a metadata field. Elsewhere the UI still calls a Work by its name (`CONTEXT.md`, Book metadata).
 - A typed step is one undo step until the field loses focus.
-- A cover from Files can't be driven: the Files picker shows only the simulator's own Files. Report it as **not driven**. It shares everything after the choice with a cover from Photos.
+- The Files picker shows only the simulator's own Files, so put a picture in its `On My iPhone` folder (`On My iPad` on iPad) before choosing a cover from Files.
 - Another device changing or deleting the open book needs two signed-in devices (`docs/release/testflight-checklist.md`). `scripts/test.sh App` covers the logic.

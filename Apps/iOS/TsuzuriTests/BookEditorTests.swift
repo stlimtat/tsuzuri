@@ -233,6 +233,19 @@ import Testing
         #expect(!editor.isTitleBlank && editor.canSave)
     }
 
+    /// An EPUB has to state a language. One that never did is left for the user to fix or not.
+    @Test func theLastLanguageCanBeReplacedButNotRemoved() async throws {
+        let editor = try await Self.open("epub2-reflowable").editor
+        editor.edit { $0.languages = [] }
+        #expect(editor.isMissingLanguage && !editor.canSave)
+        editor.edit { $0.languages = ["fr"] }
+        #expect(!editor.isMissingLanguage && editor.canSave)
+
+        let without = try await Self.open(try Self.variant(of: "epub2-reflowable") { $0.languages = [] }).editor
+        without.edit { $0.publisher = "Ward Lock" }
+        #expect(!without.isMissingLanguage && without.canSave)
+    }
+
     /// epub3-reflowable's ISBN is "urn:isbn:9780306406157", beside a UUID.
     @Test func anISBNIsCheckedAsItIsTypedAndKeepsItsForm() async throws {
         let opened = try await Self.open("epub3-reflowable")
@@ -350,6 +363,36 @@ import Testing
         #expect(SeriesNumber.text(Decimal(string: "1234.125"), locale: Locale(identifier: "en_US")) == "1234.125")
         #expect(SeriesNumber.text(Decimal(string: "2.5"), locale: Locale(identifier: "fr_FR")) == "2,5")
         #expect(SeriesNumber.text(1) == "1" && SeriesNumber.text(nil) == "")
+    }
+
+    /// epub3-calibre's number is 2.5. What isn't a number stays in the field, pointed out, and is never saved.
+    @Test func aSeriesNumberIsCheckedAsItIsTyped() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        #expect(editor.seriesNumberText == SeriesNumber.text(Decimal(string: "2.5")) && !editor.isSeriesNumberInvalid)
+
+        editor.setSeriesNumber("4.")
+        #expect(editor.seriesNumberText == "4." && editor.metadata.series?.number == 4 && editor.canSave)
+        editor.setSeriesNumber("4.5.1")
+        #expect(editor.seriesNumberText == "4.5.1" && editor.isSeriesNumberInvalid && !editor.canSave)
+        #expect(editor.hasUnsavedChanges)
+        editor.undo()
+        #expect(editor.seriesNumberText == SeriesNumber.text(Decimal(string: "2.5")) && !editor.isSeriesNumberInvalid)
+
+        editor.setSeriesNumber("abc")
+        editor.edit { $0.publisher = "Spencer" }
+        #expect(editor.seriesNumberText == "abc" && !editor.canSave)
+        editor.setSeriesNumber("4")
+        await editor.save()
+        #expect(editor.seriesNumberText == "4" && editor.notice == nil)
+        #expect(try await opened.document.metadata.series?.number == 4)
+    }
+
+    @Test func aSeriesNumberThatIsNotOneGoesWithTheSeries() async throws {
+        let editor = try await Self.open().editor
+        editor.setSeriesNumber("abc")
+        editor.edit(typingIn: .seriesName) { $0.series = nil }
+        #expect(!editor.isSeriesNumberInvalid && editor.seriesNumberText.isEmpty && editor.canSave)
     }
 
     // MARK: Sync replacing the open book

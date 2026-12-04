@@ -170,10 +170,15 @@ private struct MetadataForm: View {
                     $0.series = name.isEmpty && number == nil ? nil : .init(name: name, number: number)
                 }
             }, field: .seriesName, focus: focus)
-            SeriesNumberField(number: editor.metadata.series?.number, focus: focus) { number in
-                editor.edit(typingIn: .seriesNumber) { $0.series?.number = number }
+            MetadataTextField("Number", text: Binding { editor.seriesNumberText } set: { editor.setSeriesNumber($0) },
+                              field: .seriesNumber, focus: focus)
+                // On iPad the decimal pad is a popover, and the tap that closes it doesn't reach the next field.
+                .keyboardType(.numbersAndPunctuation)
+                .disabled((editor.metadata.series?.name ?? "").allSatisfy(\.isWhitespace))
+            if editor.isSeriesNumberInvalid {
+                ProblemLabel(text: Text("This isn’t a number. Enter one such as 2 or 2.5."))
+                    .accessibilityIdentifier("seriesNumberProblem")
             }
-            .disabled((editor.metadata.series?.name ?? "").allSatisfy(\.isWhitespace))
         }
     }
 
@@ -217,6 +222,10 @@ private struct MetadataForm: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("languageField")
                 }
+            }
+            if editor.isMissingLanguage {
+                ProblemLabel(text: Text("Add at least one language."))
+                    .accessibilityIdentifier("languageProblem")
             }
             Button("Add Language", systemImage: "plus") {
                 choosingLanguage = LanguageSlot(index: editor.metadata.languages.count)
@@ -390,6 +399,7 @@ private struct FormLabelStyle: LabelStyle {
                 Label { configuration.title.foregroundStyle(Color.primary) } icon: { configuration.icon }
             }
         }
+        .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(.rect)
     }
@@ -461,6 +471,7 @@ private struct MetadataTextField: View {
             FieldLabel(label).accessibilityHidden(true)
             TextField(label, text: isMultiline ? $text : singleLine, prompt: Text(verbatim: ""), axis: .vertical)
                 .focused(focus, equals: field)
+                .accessibilityLabel(Text(label))
                 .accessibilityIdentifier(field.identifier)
                 // A wrapping field keeps its height when the text size goes down, unless it is made anew.
                 .id(dynamicTypeSize)
@@ -474,25 +485,6 @@ private struct MetadataTextField: View {
             text = new.split(whereSeparator: \.isNewline).joined(separator: " ")
             if focus.wrappedValue == field { focus.wrappedValue = nil }
         }
-    }
-}
-
-/// Keeps what is typed, such as "2.", while the book keeps its value.
-private struct SeriesNumberField: View {
-    let number: Decimal?
-    let focus: FocusState<MetadataField?>.Binding
-    let change: (Decimal?) -> Void
-    @State private var typed = ""
-
-    var body: some View {
-        MetadataTextField("Number", text: Binding {
-            SeriesNumber.value(typed) == number ? typed : SeriesNumber.text(number)
-        } set: { text in
-            guard SeriesNumber.isTypable(text) else { return }
-            typed = text
-            change(SeriesNumber.value(text))
-        }, field: .seriesNumber, focus: focus)
-        .keyboardType(.decimalPad)
     }
 }
 
