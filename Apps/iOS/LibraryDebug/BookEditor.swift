@@ -130,7 +130,7 @@ final class BookEditor {
     /// Makes the picture in `data` the cover. It is re-encoded, so a photo's location and other details stay out of the
     /// EPUB.
     func setCover(_ data: Data) async {
-        let jpeg = await Task.detached { BookImporter.jpeg(data, maxPixelSize: Self.maxCoverPixelSize) }.value
+        let jpeg = await Task.detached { Picture.jpeg(data, maxPixelSize: Self.maxCoverPixelSize) }.value
         guard let jpeg else {
             notice = .invalidCover
             return
@@ -141,7 +141,7 @@ final class BookEditor {
     /// Makes the picture in `file`, chosen in the Files picker, the cover.
     func setCover(fromFile file: URL) async {
         let data = await Task.detached { () -> Data? in
-            guard let copy = try? BookImporter.copy(file) else { return nil }
+            guard let copy = ChosenFile.copy(file) else { return nil }
             defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
             return try? Data(contentsOf: copy)
         }.value
@@ -161,10 +161,10 @@ final class BookEditor {
         guard let document = book?.document, let cover = metadata.cover else { return nil }
         return await Task.detached {
             switch cover {
-            case let .image(data, _): return BookImporter.picture(data, maxPixelSize: maxPixelSize)
+            case let .image(data, _): return Picture.picture(data, maxPixelSize: maxPixelSize)
             case let .manifestItem(id):
                 return document.manifest.first { $0.id == id }.flatMap { try? document.data(for: $0) }
-                    .flatMap { BookImporter.picture($0, maxPixelSize: maxPixelSize) }
+                    .flatMap { Picture.picture($0, maxPixelSize: maxPixelSize) }
             }
         }.value
     }

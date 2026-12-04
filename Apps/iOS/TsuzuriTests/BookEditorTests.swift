@@ -172,7 +172,7 @@ import Testing
     /// A photo says where it was taken. The EPUB, which the user shares, must not.
     @Test func aPhotosLocationStaysOutOfTheEPUB() async throws {
         let photo = NSMutableData()
-        let picture = try #require(BookImporter.picture(try Data(contentsOf: goldenPage), maxPixelSize: 200))
+        let picture = try #require(Picture.picture(try Data(contentsOf: goldenPage), maxPixelSize: 200))
         let destination = try #require(CGImageDestinationCreateWithData(photo, "public.jpeg" as CFString, 1, nil))
         let gps = [kCGImagePropertyGPSLatitude: 1.3, kCGImagePropertyGPSLatitudeRef: "N"] as CFDictionary
         CGImageDestinationAddImage(destination, picture, [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
@@ -459,7 +459,7 @@ import Testing
         let opened = try await Self.open()
         let editor = opened.editor
         let before = editor.coverSource
-        let cover = try #require(BookImporter.jpeg(try Data(contentsOf: goldenPage), maxPixelSize: 200))
+        let cover = try #require(Picture.jpeg(try Data(contentsOf: goldenPage), maxPixelSize: 200))
         try await replace(opened) { $0.cover = .image(cover, mediaType: "image/jpeg") }
 
         try await opened.model.reload()
