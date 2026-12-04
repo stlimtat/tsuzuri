@@ -44,10 +44,15 @@
     "%lld imported": {
       "comment": "How many of the chosen files were imported."
     },
+    "A year, or a date such as 2026-11-30.": {},
     "About Tsuzuri": {},
     "Acknowledgements": {},
     "Actions for “%@”": {},
+    "Adapter": {},
     "Add": {},
+    "Add Author": {},
+    "Add Contributor": {},
+    "Add Language": {},
     "Add Sample Work": {
       "localizations": {
         "en": {
@@ -58,10 +63,15 @@
         }
       }
     },
+    "Add Subject": {},
     "Added to your Library as “%@”": {
       "comment": "Import status: the file became the Work named here."
     },
+    "Afterword": {},
     "All Works": {},
+    "Artist": {},
+    "Author": {},
+    "Authors": {},
     "Books": {},
     "Build %@ · %@": {
       "comment": "About screen: build number and short commit SHA.",
@@ -84,11 +94,19 @@
         }
       }
     },
+    "Changed on Another Device": {},
     "Checking iCloud": {
       "comment": "Sync status: the Library hasn't heard from iCloud yet."
     },
     "Checking whether your Library is up to date in iCloud.": {},
+    "Choose from Files": {},
+    "Choose from Photos": {},
     "Comics": {},
+    "Compiler": {},
+    "Contributors": {},
+    "Cover": {},
+    "Cover Designer": {},
+    "Date": {},
     "Delete": {
       "localizations": {
         "en": {
@@ -109,6 +127,10 @@
         }
       }
     },
+    "Description": {},
+    "Details": {},
+    "Discard Changes": {},
+    "Discard your unsaved changes?": {},
     "Done": {
       "comment": "Closes a sheet: the Page, the sync status or About.",
       "localizations": {
@@ -120,8 +142,11 @@
         }
       }
     },
+    "Editor": {},
     "Grid": {},
     "Hide": {},
+    "ISBN": {},
+    "Illustrator": {},
     "Import EPUBs": {},
     "Import EPUBs from Files to add them to your Library.": {},
     "Import Finished": {},
@@ -139,8 +164,13 @@
     "Importing…": {
       "comment": "Import status: the file is being imported now."
     },
+    "Introduction": {},
+    "Keep Editing": {},
+    "Language": {},
     "Library": {},
     "List": {},
+    "Move Down": {},
+    "Move Up": {},
     "Name": {
       "localizations": {
         "en": {
@@ -152,8 +182,13 @@
       }
     },
     "Name or author": {},
+    "Narrator": {},
     "No Books": {},
     "No Comics": {},
+    "No Cover": {},
+    "None": {},
+    "Not in Your Library": {},
+    "Number": {},
     "OK": {
       "localizations": {
         "en": {
@@ -175,8 +210,12 @@
         }
       }
     },
+    "Photographer": {},
+    "Publisher": {},
     "Recently Added": {},
     "Recently Opened": {},
+    "Redo": {},
+    "Remove": {},
     "Rename": {
       "localizations": {
         "en": {
@@ -197,6 +236,7 @@
         }
       }
     },
+    "Role": {},
     "Sample Work": {
       "localizations": {
         "en": {
@@ -217,6 +257,7 @@
         }
       }
     },
+    "Series": {},
     "Show": {},
     "Show All Works": {},
     "Show all Works to see the rest of your Library.": {},
@@ -233,7 +274,11 @@
       }
     },
     "Sort By": {},
+    "Sort Name": {},
+    "Sort Title": {},
     "Storage": {},
+    "Subject": {},
+    "Subjects": {},
     "Sync error": {
       "comment": "Sync status: sync failed; the explanation gives the reason."
     },
@@ -269,9 +314,18 @@
         }
       }
     },
-    "This EPUB uses a version Tsuzuri can’t open. Tsuzuri opens EPUB 2 and EPUB 3 books.": {},
     "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells EPUBs without DRM.": {},
+    "This EPUB uses a version Tsuzuri can’t open. Tsuzuri opens EPUB 2 and EPUB 3 books.": {},
+    "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.": {},
+    "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.": {},
+    "This Work Can’t Be Opened": {},
+    "This Work changed on another device. Your unsaved edits are still here. Save adds them to the new version.": {},
+    "This Work is no longer in your Library. It may have been deleted on another device.": {},
+    "This Work’s EPUB isn’t on this device and couldn’t be downloaded from iCloud. Check your connection, then try again.": {},
+    "This field can’t be blank.": {},
     "This file is damaged or isn’t an EPUB, so Tsuzuri can’t open it. Try downloading it again.": {},
+    "This isn’t a valid ISBN. Check each digit.": {},
+    "This picture can’t be used as a cover. Choose another one.": {},
     "This removes the Work and its files from this device, your other devices and iCloud.": {
       "localizations": {
         "en": {
@@ -282,8 +336,16 @@
         }
       }
     },
+    "Title": {},
+    "Translator": {},
+    "Try Again": {},
+    "Tsuzuri can’t change this EPUB’s metadata, because the part of the file that holds it is damaged.": {},
     "Tsuzuri couldn’t add this EPUB to your Library. Make sure this device has enough free storage, then try again.": {},
+    "Tsuzuri couldn’t open this Work’s EPUB. The file is damaged.": {},
     "Tsuzuri couldn’t read this file. Try importing it again.": {},
+    "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.": {},
+    "Undo": {},
+    "Valid ISBN": {},
     "View As": {},
     "View Options": {},
     "Waiting": {

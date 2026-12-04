@@ -24,19 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/test.sh ${{ matrix.package }}
 
-  booklookup-ios:
-    name: Build BookLookup (iOS Simulator)
-    runs-on: macos-26
-    # The app does not link BookLookup yet, so this is what shows its ImageIO and URLSession code builds for iOS.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: xcodebuild build -quiet -scheme BookLookup -destination 'generic/platform=iOS Simulator'
-        working-directory: Packages/BookLookup
-
   app:
     name: Build iOS app (Simulator, unsigned)
     runs-on: macos-26
-    # The app links EPUBCore and Archive, so this also builds them, libarchive's vendored C included, for iOS.
+    # The app links EPUBCore, Archive and BookLookup, so this also builds them, libarchive's vendored C included, for iOS.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/build-app.sh
