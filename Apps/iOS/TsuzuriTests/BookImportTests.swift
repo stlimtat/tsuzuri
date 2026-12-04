@@ -1,5 +1,6 @@
 import ComicStructure
 import CoreGraphics
+import EPUBCore
 import Foundation
 import Persistence
 import Testing
@@ -8,6 +9,24 @@ import Testing
 func epubFixture(_ name: String) -> URL {
     goldenPage.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "epub/\(name).epub")
+}
+
+extension EPUBDocument {
+    /// This document with `change` made to its metadata.
+    func editing(_ change: (inout BookMetadata) -> Void) throws -> EPUBDocument {
+        var document = self
+        var metadata = document.metadata
+        change(&metadata)
+        try document.replaceMetadata(with: metadata)
+        return document
+    }
+
+    /// Saves the document as a new file in the temporary directory.
+    func savedToTemporaryFile() throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).epub")
+        try save(to: file)
+        return file
+    }
 }
 
 let epubFixtureNames: [String] = {

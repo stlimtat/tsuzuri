@@ -73,13 +73,7 @@ import Testing
 
     /// The book at `url` saved with `change` made to its metadata.
     static func saved(_ url: URL, _ change: (inout BookMetadata) -> Void) throws -> ArchiveReader {
-        var document = try EPUBDocument(contentsOf: url)
-        var metadata = document.metadata
-        change(&metadata)
-        try document.replaceMetadata(with: metadata)
-        let saved = try temporaryURL()
-        try document.save(to: saved)
-        return try ArchiveReader(contentsOf: saved)
+        try ArchiveReader(contentsOf: Edit(url, change).saved)
     }
 
     @Test(arguments: [(Scheme.idpf, isbn), (.idpf, "978 0306406157"), (.adobe, otherUUID)])

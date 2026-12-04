@@ -2,16 +2,26 @@ import Archive
 import EPUBCore
 import Foundation
 
-/// A fixture with its metadata replaced and saved to a new file.
+/// A book, a fixture unless named by its URL, with its metadata replaced and saved to a new file.
 struct Edit {
     let name: String
+    let source: URL
     let original: EPUBDocument
     let document: EPUBDocument
     let saved: URL
 
     init(_ name: String, _ change: (inout BookMetadata) -> Void) throws {
+        try self.init(name: name, source: Fixtures.url(name), change)
+    }
+
+    init(_ source: URL, _ change: (inout BookMetadata) -> Void) throws {
+        try self.init(name: source.deletingPathExtension().lastPathComponent, source: source, change)
+    }
+
+    private init(name: String, source: URL, _ change: (inout BookMetadata) -> Void) throws {
         self.name = name
-        original = try Fixtures.open(name)
+        self.source = source
+        original = try EPUBDocument(contentsOf: source)
         var document = original
         var metadata = document.metadata
         change(&metadata)
@@ -24,7 +34,7 @@ struct Edit {
     func reopened() throws -> EPUBDocument { try EPUBDocument(contentsOf: saved) }
 
     var originalPackage: Data {
-        get throws { try ArchiveReader(contentsOf: Fixtures.url(name)).data(for: original.packagePath) }
+        get throws { try ArchiveReader(contentsOf: source).data(for: original.packagePath) }
     }
     var package: Data { get throws { try ArchiveReader(contentsOf: saved).data(for: original.packagePath) } }
     var originalPackageText: String { get throws { try String(decoding: originalPackage, as: UTF8.self) } }

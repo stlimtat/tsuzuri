@@ -38,13 +38,7 @@ import Testing
 
     /// The fixture book saved with `change` made to its metadata, as a new file.
     static func variant(of fixture: String, _ change: (inout BookMetadata) -> Void) throws -> URL {
-        var document = try EPUBDocument(contentsOf: epubFixture(fixture))
-        var metadata = document.metadata
-        change(&metadata)
-        try document.replaceMetadata(with: metadata)
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).epub")
-        try document.save(to: file)
-        return file
+        try EPUBDocument(contentsOf: epubFixture(fixture)).editing(change).savedToTemporaryFile()
     }
 
     // MARK: Opening
@@ -434,12 +428,8 @@ import Testing
     /// Another device's save of the Work: a new EPUB in place of the old one, and a later record naming it.
     func replace(_ opened: Opened, _ change: (inout BookMetadata) -> Void) async throws {
         let work = try await opened.work
-        var document = try await opened.document
-        var metadata = document.metadata
-        change(&metadata)
-        try document.replaceMetadata(with: metadata)
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).epub")
-        try document.save(to: file)
+        let document = try await opened.document.editing(change)
+        let file = try document.savedToTemporaryFile()
         var theirs = work
         theirs.sources[0].fileRef = try await opened.store.store(file: file, kind: .source)
         theirs.title = document.metadata.title ?? ""

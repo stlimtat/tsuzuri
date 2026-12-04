@@ -17,9 +17,7 @@ import Testing
 
     func edited(_ book: OpenBook, _ change: (inout BookMetadata) -> Void) throws -> OpenBook {
         var book = book
-        var metadata = book.document.metadata
-        change(&metadata)
-        try book.document.replaceMetadata(with: metadata)
+        book.document = try book.document.editing(change)
         return book
     }
 
