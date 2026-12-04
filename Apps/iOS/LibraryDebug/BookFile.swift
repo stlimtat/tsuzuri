@@ -62,6 +62,14 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         }
     }
 
+    var headline: String {
+        switch self {
+        case .changedElsewhere: String(localized: "Changed on Another Device")
+        case .deleted: String(localized: "Not in Your Library")
+        default: String(localized: "Something went wrong")
+        }
+    }
+
     var errorDescription: String? { explanation }
 }
 

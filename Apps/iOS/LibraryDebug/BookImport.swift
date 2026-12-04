@@ -137,7 +137,7 @@ enum BookImporter {
     /// A copy of `source` in a new directory of the app's own, read under the file's security scope (a file from the
     /// Files picker) with file coordination (so a file only in iCloud Drive downloads first). Importing from the copy
     /// means the file opened is the file stored, whatever happens to the original meanwhile.
-    private static func copy(_ source: URL) throws(ImportRefusal) -> URL {
+    static func copy(_ source: URL) throws(ImportRefusal) -> URL {
         let directory = URL.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)", directoryHint: .isDirectory)
         let copy = directory.appending(path: "copy.epub")
         let scoped = source.startAccessingSecurityScopedResource()

@@ -1,6 +1,7 @@
 import ComicStructure
 import EPUBCore
 import Foundation
+import ImageIO
 import Persistence
 import Testing
 
@@ -172,6 +173,31 @@ import Testing
         await editor.save()
         #expect(try await savedCover() == newCover)
         #expect(!editor.hasUnsavedChanges)
+    }
+
+    /// A photo says where it was taken. The EPUB, which the user shares, must not.
+    @Test func aPhotosLocationStaysOutOfTheEPUB() async throws {
+        let photo = NSMutableData()
+        let picture = try #require(BookImporter.picture(try Data(contentsOf: goldenPage), maxPixelSize: 200))
+        let destination = try #require(CGImageDestinationCreateWithData(photo, "public.jpeg" as CFString, 1, nil))
+        let gps = [kCGImagePropertyGPSLatitude: 1.3, kCGImagePropertyGPSLatitudeRef: "N"] as CFDictionary
+        CGImageDestinationAddImage(destination, picture, [kCGImagePropertyGPSDictionary: gps] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        func location(_ data: Data) -> Any? {
+            let source = CGImageSourceCreateWithData(data as CFData, nil)
+            let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any]
+            return properties?[kCGImagePropertyGPSDictionary]
+        }
+        #expect(location(photo as Data) != nil)
+
+        let opened = try await Self.open()
+        await opened.editor.setCover(photo as Data)
+        await opened.editor.save()
+
+        let document = try await opened.document
+        let cover = try document.data(for: try #require(document.coverItem))
+        #expect(cover.starts(with: [0xFF, 0xD8]))
+        #expect(location(cover) == nil)
     }
 
     @Test func aPictureThatIsNotOneIsRefusedAndTheCoverStays() async throws {
@@ -359,6 +385,24 @@ import Testing
         #expect(editor.metadata.title == "Theirs")
         #expect(!editor.canUndo && !editor.canRedo && !editor.hasUnsavedChanges)
         #expect(editor.notice == nil)
+    }
+
+    /// The new cover's bytes take the old one's place in the EPUB, so its manifest item alone doesn't tell them apart.
+    @Test func aCoverChangedElsewhereIsShown() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        let before = editor.coverSource
+        let cover = try #require(BookImporter.jpeg(try Data(contentsOf: goldenPage), maxPixelSize: 200))
+        try await replace(opened) { $0.cover = .image(cover, mediaType: "image/jpeg") }
+
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        #expect(editor.metadata.cover == before.cover)
+        #expect(editor.coverSource != before)
+        let picture = try #require(await editor.coverPicture(maxPixelSize: 90))
+        let (red, green, blue) = try #require(colour(of: picture, atFraction: 0.1))
+        #expect(!(green > red + 0.2 && green > blue + 0.1), "The old green cover is still shown")
     }
 
     @Test func unsavedEditsSurviveAndSaveWritesOnlyThemOverTheNewVersion() async throws {

@@ -127,6 +127,24 @@ final class BookEditor {
         edit { $0.cover = .image(jpeg, mediaType: UTType.jpeg.preferredMIMEType!) }
     }
 
+    /// Makes the picture in `file`, chosen in the Files picker, the cover.
+    func setCover(fromFile file: URL) async {
+        let data = await Task.detached { () -> Data? in
+            guard let copy = try? BookImporter.copy(file) else { return nil }
+            defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+            return try? Data(contentsOf: copy)
+        }.value
+        await setCover(data ?? Data())
+    }
+
+    /// What `coverPicture` draws: the form's cover, and the EPUB that holds it where it isn't a new one.
+    struct CoverSource: Equatable {
+        let cover: BookMetadata.CoverImage?
+        let epub: FileRef?
+    }
+
+    var coverSource: CoverSource { CoverSource(cover: metadata.cover, epub: book?.work.sources.first?.fileRef) }
+
     /// The form's cover scaled to fit `maxPixelSize`, or nil when the book has none the system decodes.
     func coverPicture(maxPixelSize: Int) async -> CGImage? {
         guard let document = book?.document, let cover = metadata.cover else { return nil }
