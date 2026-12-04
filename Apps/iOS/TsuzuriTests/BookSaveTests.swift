@@ -59,6 +59,29 @@ import Testing
         #expect(!(green > red + 0.2 && green > blue + 0.1), "The old green cover is still shown")
     }
 
+    /// Saves of one book run one at a time, so the later one opens what the earlier one wrote: neither is lost to the
+    /// other, and no file is left that the Work doesn't name.
+    @Test func renamesStartedTogetherBothLandAndLeaveNoFileBehind() async throws {
+        let root = emptyLibraryRoot()
+        let store = try LocalLibraryStore(root: root)
+        let model = libraryModel(store, root: root)
+        await model.importEPUBs([epubFixture("epub3-calibre")])
+        let id = try #require(model.works.first).id
+
+        async let first: Void = model.rename(id, to: "One")
+        async let second: Void = model.rename(id, to: "Two")
+        try await first
+        try await second
+
+        let saved = try #require(try await store.works(kind: nil).first)
+        #expect(["One", "Two"].contains(saved.title))
+        let epub = try EPUBDocument(contentsOf: try await store.fileURL(for: try #require(saved.sources.first).fileRef))
+        #expect(epub.metadata.title == saved.title)
+        let files = FileManager.default.enumerator(at: root.appending(path: "files"), includingPropertiesForKeys: [.isRegularFileKey])?
+            .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true } ?? []
+        #expect(files.count == 2, "\(files.map(\.lastPathComponent))")
+    }
+
     /// The returned book reads the new file, so it can be edited and saved again.
     @Test func aSavedBookCanBeSavedAgain() async throws {
         let (store, model, work) = try await library()

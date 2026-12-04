@@ -194,6 +194,36 @@ import Testing
         #expect(location(cover) == nil)
     }
 
+    @Test func aCoverChosenInFilesIsReadFromACopy() async throws {
+        let editor = try await Self.open().editor
+        await editor.setCover(fromFile: goldenPage)
+        guard case .image(_, let mediaType)? = editor.metadata.cover else { Issue.record("No new cover"); return }
+        #expect(mediaType == "image/jpeg" && editor.notice == nil)
+
+        editor.undo()
+        await editor.setCover(fromFile: URL.temporaryDirectory.appending(path: "\(UUID()).png"))
+        #expect(editor.notice == .invalidCover && !editor.canUndo)
+    }
+
+    /// The form takes no new values while a save writes the old ones, so a cover that is ready then comes after it.
+    @Test func aCoverReadyDuringASaveIsKeptAsAnUnsavedChange() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit { $0.publisher = "Spencer" }
+        let picture = try Data(contentsOf: goldenPage)
+        async let saving: Void = editor.save()
+        async let choosing: Void = editor.setCover(picture)
+        _ = await (saving, choosing)
+
+        #expect(try await opened.document.metadata.publisher == "Spencer")
+        let saved = try await opened.document
+        let savedCover = try saved.coverItem.map { try saved.data(for: $0) }
+        let original = try EPUBDocument(contentsOf: epubFixture("epub3-calibre"))
+        let originalCover = try original.coverItem.map { try original.data(for: $0) }
+        let pending: Bool = if case .image? = editor.metadata.cover { true } else { false }
+        #expect(pending && editor.hasUnsavedChanges || savedCover != originalCover, "The cover was lost")
+    }
+
     @Test func aPictureThatIsNotOneIsRefusedAndTheCoverStays() async throws {
         let editor = try await Self.open().editor
         let cover = editor.metadata.cover
@@ -414,6 +444,22 @@ import Testing
         await opened.editor.libraryChanged()
         #expect(opened.editor.metadata.publisher == "Theirs")
         #expect(opened.editor.seriesNumberText == "abc" && !opened.editor.canSave)
+    }
+
+    /// An ISBN field typed in and cleared again is no edit, so it doesn't put the old identifiers over newer ones.
+    @Test func aClearedISBNFieldKeepsAnotherDevicesIdentifiers() async throws {
+        let opened = try await Self.open("epub3-minimal")
+        let editor = opened.editor
+        let index = try #require(editor.isbnEntries.first).index
+        editor.setISBN("9", at: index)
+        editor.setISBN("", at: index)
+        editor.edit { $0.publisher = "Mine" }
+        try await replace(opened) { $0.identifiers.append(.init(value: "9784101010014", scheme: "ISBN")) }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        #expect(editor.metadata.publisher == "Mine")
+        #expect(editor.metadata.identifiers.contains { $0.value == "9784101010014" })
     }
 
     @Test func aSeriesNumberThatIsNotOneGoesWithTheSeries() async throws {

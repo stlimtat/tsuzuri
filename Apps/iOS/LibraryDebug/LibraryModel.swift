@@ -1,4 +1,5 @@
 import ComicStructure
+import EPUBCore
 import Foundation
 import ImageIO
 import Observation
@@ -72,11 +73,14 @@ final class LibraryModel {
             throw PersistenceError.notFound(id.uuidString)
         }
         if work.kind == .book && !work.sources.isEmpty {
-            var book = try await openBook(id)
-            var metadata = book.document.metadata
-            metadata.title = name
-            do { try book.document.replaceMetadata(with: metadata) } catch { throw BookProblem(refusal: error) }
-            _ = try await save(book, at: now)
+            // Opened in turn too, so a rename started during another save renames what that save wrote.
+            _ = try await oneBookChangeAtATime { () throws(BookProblem) in
+                var book = try await self.openBook(id)
+                var metadata = book.document.metadata
+                metadata.title = name
+                do throws(EPUBError) { try book.document.replaceMetadata(with: metadata) } catch { throw BookProblem(refusal: error) }
+                return try await self.saveNow(book, at: now)
+            }
             return
         }
         work.title = name
@@ -101,9 +105,29 @@ final class LibraryModel {
 
     /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
     func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
+        try await oneBookChangeAtATime { () throws(BookProblem) in try await self.saveNow(book, at: now) }
+    }
+
+    private func saveNow(_ book: OpenBook, at now: Date) async throws(BookProblem) -> OpenBook {
         let saved = try await BookFile.save(book, in: store, at: now)
         try? await reload()
         return saved
+    }
+
+    /// The last book change started. Each waits for the one before, so two never check and write the same Work at once:
+    /// the later would overwrite the earlier and leave its new files unnamed.
+    private var bookChange: Task<Void, Never>?
+
+    private func oneBookChangeAtATime<T: Sendable>(
+        _ change: @escaping @MainActor () async throws(BookProblem) -> T
+    ) async throws(BookProblem) -> T {
+        let previous = bookChange
+        let task = Task { @MainActor () -> Result<T, BookProblem> in
+            await previous?.value
+            do throws(BookProblem) { return .success(try await change()) } catch { return .failure(error) }
+        }
+        bookChange = Task { _ = await task.value }
+        return try await task.value.get()
     }
 
     /// Deletes the Work and every file it references, here, on the user's other devices and in iCloud.

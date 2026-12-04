@@ -135,6 +135,8 @@ final class BookEditor {
             notice = .invalidCover
             return
         }
+        // A save under way settles the form as it writes it: an edit made meanwhile would be neither saved nor undoable.
+        await saving?.value
         edit { $0.cover = .image(jpeg, mediaType: UTType.jpeg.preferredMIMEType!) }
     }
 
@@ -182,11 +184,21 @@ final class BookEditor {
             && !isSeriesNumberInvalid && refusal == nil
     }
 
+    /// The save under way, which edits that finish late wait for.
+    private var saving: Task<Void, Never>?
+
     /// Writes the form to the Library. When it can't, the edits stay and `notice` says why.
     func save() async {
         guard canSave, let book else { return }
         isSaving = true
-        defer { isSaving = false }
+        let task = Task { await write(book) }
+        saving = task
+        await task.value
+        saving = nil
+        isSaving = false
+    }
+
+    private func write(_ book: OpenBook) async {
         do throws(BookProblem) {
             var edited = book
             do { try edited.document.replaceMetadata(with: metadata.forSaving) } catch { throw .init(refusal: error) }
@@ -235,7 +247,7 @@ final class BookEditor {
         do throws(BookProblem) {
             let newer = try await library.openBook(id)
             guard hasUnsavedChanges else { return show(newer) }
-            let edits = old.document.metadata.rebase(metadata, onto: newer.document.metadata)
+            let edits = old.document.metadata.rebase(metadata.forSaving, onto: newer.document.metadata)
             var values = MetadataFormValues(edits)
             if isSeriesNumberInvalid { values.setSeriesNumber(seriesNumberText) }
             show(newer, edits: values)
