@@ -7,26 +7,54 @@ enum MetadataField: Hashable, Sendable {
     case isbn(Int), authorName(Int), authorSortName(Int), contributorName(Int), contributorSortName(Int), subject(Int)
 }
 
-/// The metadata in the form, with the values before and after it for undo and redo. It lives in memory, for as long as
-/// the book is open.
+/// What the form holds: the metadata, and the text of the series number's field, which need not be a number.
+struct MetadataFormValues: Equatable, Sendable {
+    var metadata: BookMetadata {
+        didSet {
+            let number = metadata.series?.number
+            if metadata.series == nil || number != oldValue.series?.number { seriesNumberText = SeriesNumber.text(number) }
+        }
+    }
+    /// As typed, such as "2.", until the number is set in another way.
+    private(set) var seriesNumberText: String
+
+    init(_ metadata: BookMetadata) {
+        self.metadata = metadata
+        seriesNumberText = SeriesNumber.text(metadata.series?.number)
+    }
+
+    mutating func setSeriesNumber(_ text: String) {
+        metadata.series?.number = SeriesNumber.isTypable(text) ? SeriesNumber.value(text) : nil
+        seriesNumberText = text
+    }
+
+    /// The text stands for no number, though the book has a series it would be the number in.
+    var isSeriesNumberInvalid: Bool {
+        guard let series = metadata.series, !series.name.allSatisfy(\.isWhitespace) else { return false }
+        return series.number == nil && !seriesNumberText.allSatisfy(\.isWhitespace)
+    }
+}
+
+/// The form's values, with those before and after them for undo and redo. It lives in memory, for as long as the
+/// book is open.
 struct MetadataHistory: Sendable {
-    private(set) var current: BookMetadata
-    private var past: [BookMetadata] = []
-    private var future: [BookMetadata] = []
+    private(set) var current: MetadataFormValues
+    private var past: [MetadataFormValues] = []
+    private var future: [MetadataFormValues] = []
     /// The field being typed in: what is typed there until `endTyping` is one step.
     private var typing: MetadataField?
 
-    init(_ metadata: BookMetadata) { current = metadata }
+    init(_ values: MetadataFormValues) { current = values }
 
     var canUndo: Bool { !past.isEmpty }
     var canRedo: Bool { !future.isEmpty }
 
-    mutating func record(_ metadata: BookMetadata, typingIn field: MetadataField? = nil) {
-        guard metadata != current else { return }
+    mutating func record(_ values: MetadataFormValues, typingIn field: MetadataField? = nil) {
+        guard values != current else { return }
         if field == nil || field != typing { past.append(current) }
         typing = field
         future.removeAll()
-        current = metadata
+        current = values
     }
 
     mutating func endTyping() { typing = nil }
@@ -48,14 +76,14 @@ struct MetadataHistory: Sendable {
     /// Carries the history over a save: the form now shows the book as the saved EPUB reads, and every other value's
     /// cover is renamed by `cover`, since a save can put new bytes under the name an earlier cover had.
     mutating func settle(as saved: BookMetadata, cover: (BookMetadata.CoverImage?) -> BookMetadata.CoverImage?) {
-        func renamed(_ metadata: BookMetadata) -> BookMetadata {
-            var metadata = metadata
-            metadata.cover = cover(metadata.cover)
-            return metadata
+        func renamed(_ values: MetadataFormValues) -> MetadataFormValues {
+            var values = values
+            values.metadata.cover = cover(values.metadata.cover)
+            return values
         }
         past = past.map(renamed)
         future = future.map(renamed)
-        current = saved
+        current = MetadataFormValues(saved)
         typing = nil
     }
 }

@@ -26,7 +26,7 @@ final class BookEditor {
     private let id: Work.ID
     private let library: LibraryModel
     private var book: OpenBook?
-    private var history = MetadataHistory(BookMetadata())
+    private var history = MetadataHistory(MetadataFormValues(BookMetadata()))
     /// The saved metadata as a save of it unchanged would read back.
     private var saved = BookMetadata()
     private var isReloading = false
@@ -49,15 +49,19 @@ final class BookEditor {
 
     // MARK: Editing
 
-    var metadata: BookMetadata { history.current }
+    var metadata: BookMetadata { history.current.metadata }
     var canUndo: Bool { history.canUndo && !isSaving }
     var canRedo: Bool { history.canRedo && !isSaving }
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
     func edit(typingIn field: MetadataField? = nil, _ change: (inout BookMetadata) -> Void) {
-        var metadata = history.current
-        change(&metadata)
-        history.record(metadata, typingIn: field)
+        editValues(typingIn: field) { change(&$0.metadata) }
+    }
+
+    private func editValues(typingIn field: MetadataField?, _ change: (inout MetadataFormValues) -> Void) {
+        var values = history.current
+        change(&values)
+        history.record(values, typingIn: field)
         review()
     }
 
@@ -113,21 +117,10 @@ final class BookEditor {
 
     // MARK: Series number
 
-    /// What the series number's field shows: what was typed, such as "2.", for as long as it stands for the book's number.
-    private(set) var seriesNumberText = ""
+    var seriesNumberText: String { history.current.seriesNumberText }
+    var isSeriesNumberInvalid: Bool { history.current.isSeriesNumberInvalid }
 
-    /// The text isn't a number. The form then has no number, so it is what stops the save.
-    var isSeriesNumberInvalid: Bool { !SeriesNumber.isTypable(seriesNumberText) && metadata.series?.number == nil }
-
-    func setSeriesNumber(_ text: String) {
-        seriesNumberText = text
-        let number = Self.seriesNumber(text)
-        if number != metadata.series?.number { edit(typingIn: .seriesNumber) { $0.series?.number = number } }
-    }
-
-    private static func seriesNumber(_ text: String) -> Decimal? {
-        SeriesNumber.isTypable(text) ? SeriesNumber.value(text) : nil
-    }
+    func setSeriesNumber(_ text: String) { editValues(typingIn: .seriesNumber) { $0.setSeriesNumber(text) } }
 
     // MARK: Cover
 
@@ -243,29 +236,28 @@ final class BookEditor {
             let newer = try await library.openBook(id)
             guard hasUnsavedChanges else { return show(newer) }
             let edits = old.document.metadata.rebase(metadata, onto: newer.document.metadata)
-            show(newer, edits: edits)
+            var values = MetadataFormValues(edits)
+            if isSeriesNumberInvalid { values.setSeriesNumber(seriesNumberText) }
+            show(newer, edits: values)
             notice = .changedElsewhere
         } catch {
             notice = error
         }
     }
 
-    private func show(_ opened: OpenBook, edits: BookMetadata? = nil, keepingHistory: Bool = false) {
+    private func show(_ opened: OpenBook, edits: MetadataFormValues? = nil, keepingHistory: Bool = false) {
         book = opened
         saved = (try? Self.applying(opened.document.metadata, to: opened.document)) ?? opened.document.metadata
-        if !keepingHistory { history = MetadataHistory(edits ?? opened.document.metadata) }
+        if !keepingHistory { history = MetadataHistory(edits ?? MetadataFormValues(opened.document.metadata)) }
         state = .editing
         review()
     }
 
     /// Asks EPUBCore what saving the form would write, and whether it would.
     private func review() {
-        if metadata.series == nil || Self.seriesNumber(seriesNumberText) != metadata.series?.number {
-            seriesNumberText = SeriesNumber.text(metadata.series?.number)
-        }
         guard let document = book?.document else { return }
         do throws(EPUBError) {
-            hasUnsavedChanges = try Self.applying(metadata, to: document) != saved
+            hasUnsavedChanges = try Self.applying(metadata, to: document) != saved || isSeriesNumberInvalid
             refusal = nil
         } catch {
             hasUnsavedChanges = true

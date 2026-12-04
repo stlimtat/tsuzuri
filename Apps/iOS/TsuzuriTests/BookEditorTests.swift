@@ -388,6 +388,40 @@ import Testing
         #expect(try await opened.document.metadata.series?.number == 4)
     }
 
+    @Test(arguments: ["-", ".", ",", "-.", "abc", "4abc"])
+    func textWithoutANumberIsNeverSavedAsNone(_ text: String) async throws {
+        let editor = try await Self.open().editor
+        editor.setSeriesNumber(text)
+        #expect(editor.isSeriesNumberInvalid && !editor.canSave && editor.hasUnsavedChanges)
+        editor.setSeriesNumber("")
+        #expect(!editor.isSeriesNumberInvalid && editor.canSave)
+    }
+
+    /// In a series without a number the text alone is the edit.
+    @Test func textThatIsNotANumberIsAnEditToUndoAndToKeep() async throws {
+        let file = try Self.variant(of: "epub3-minimal") { $0.series = .init(name: "Tales") }
+        let editor = try await Self.open(file).editor
+        editor.setSeriesNumber("abc")
+        #expect(editor.hasUnsavedChanges && editor.canUndo)
+        editor.edit(typingIn: .publisher) { $0.publisher = "Pub" }
+        editor.undo()
+        #expect(editor.seriesNumberText == "abc" && editor.canUndo)
+        editor.undo()
+        #expect(editor.seriesNumberText.isEmpty && !editor.hasUnsavedChanges && !editor.canUndo)
+        editor.redo()
+        #expect(editor.seriesNumberText == "abc" && editor.isSeriesNumberInvalid && !editor.canSave)
+    }
+
+    @Test func textThatIsNotANumberSurvivesANewVersionOfTheBook() async throws {
+        let opened = try await Self.open()
+        opened.editor.setSeriesNumber("abc")
+        try await replace(opened) { $0.publisher = "Theirs" }
+        try await opened.model.reload()
+        await opened.editor.libraryChanged()
+        #expect(opened.editor.metadata.publisher == "Theirs")
+        #expect(opened.editor.seriesNumberText == "abc" && !opened.editor.canSave)
+    }
+
     @Test func aSeriesNumberThatIsNotOneGoesWithTheSeries() async throws {
         let editor = try await Self.open().editor
         editor.setSeriesNumber("abc")
