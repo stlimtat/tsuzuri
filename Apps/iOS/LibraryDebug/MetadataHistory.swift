@@ -88,29 +88,6 @@ struct MetadataHistory: Sendable {
     }
 }
 
-extension BookMetadata {
-    /// `newer` with the fields that `edited` changed from this value.
-    func rebase(_ edited: BookMetadata, onto newer: BookMetadata) -> BookMetadata {
-        var result = newer
-        func keep<Value: Equatable>(_ field: WritableKeyPath<BookMetadata, Value>) {
-            if edited[keyPath: field] != self[keyPath: field] { result[keyPath: field] = edited[keyPath: field] }
-        }
-        keep(\.title)
-        keep(\.sortTitle)
-        keep(\.authors)
-        keep(\.series)
-        keep(\.cover)
-        keep(\.identifiers)
-        keep(\.publisher)
-        keep(\.date)
-        keep(\.languages)
-        keep(\.description)
-        keep(\.subjects)
-        keep(\.contributors)
-        return result
-    }
-}
-
 /// A book's number in its series, as typed and shown.
 enum SeriesNumber {
     /// Whether `text` is a number or the start of one: digits with at most one decimal separator, "." or ",", and an

@@ -436,32 +436,6 @@ import Testing
         #expect(editor.seriesNumberText == "abc" && editor.isSeriesNumberInvalid && !editor.canSave)
     }
 
-    @Test func textThatIsNotANumberSurvivesANewVersionOfTheBook() async throws {
-        let opened = try await Self.open()
-        opened.editor.setSeriesNumber("abc")
-        try await replace(opened) { $0.publisher = "Theirs" }
-        try await opened.model.reload()
-        await opened.editor.libraryChanged()
-        #expect(opened.editor.metadata.publisher == "Theirs")
-        #expect(opened.editor.seriesNumberText == "abc" && !opened.editor.canSave)
-    }
-
-    /// An ISBN field typed in and cleared again is no edit, so it doesn't put the old identifiers over newer ones.
-    @Test func aClearedISBNFieldKeepsAnotherDevicesIdentifiers() async throws {
-        let opened = try await Self.open("epub3-minimal")
-        let editor = opened.editor
-        let index = try #require(editor.isbnEntries.first).index
-        editor.setISBN("9", at: index)
-        editor.setISBN("", at: index)
-        editor.edit { $0.publisher = "Mine" }
-        try await replace(opened) { $0.identifiers.append(.init(value: "9784101010014", scheme: "ISBN")) }
-        try await opened.model.reload()
-        await editor.libraryChanged()
-
-        #expect(editor.metadata.publisher == "Mine")
-        #expect(editor.metadata.identifiers.contains { $0.value == "9784101010014" })
-    }
-
     @Test func aSeriesNumberThatIsNotOneGoesWithTheSeries() async throws {
         let editor = try await Self.open().editor
         editor.setSeriesNumber("abc")
@@ -518,39 +492,28 @@ import Testing
         #expect(!(green > red + 0.2 && green > blue + 0.1), "The old green cover is still shown")
     }
 
-    @Test func unsavedEditsSurviveAndSaveWritesOnlyThemOverTheNewVersion() async throws {
+    /// The other device's version wins: the form shows it, and the unsaved edits go with a notice saying so.
+    @Test func aNewVersionReplacesUnsavedEditsAndSaysSo() async throws {
         let opened = try await Self.open()
         let editor = opened.editor
         editor.edit { $0.title = "Mine" }
-        editor.edit { $0.authors.append(.init(name: "My Author")) }
+        editor.setSeriesNumber("abc")
         try await replace(opened) {
             $0.title = "Theirs"
             $0.publisher = "Their Publisher"
-            $0.series = .init(name: "Their Set", number: 7)
-            $0.languages = ["ja"]
         }
 
         try await opened.model.reload()
         await editor.libraryChanged()
 
         #expect(editor.notice == .changedElsewhere)
-        #expect(!editor.canUndo && !editor.canRedo)
-        #expect(editor.hasUnsavedChanges && editor.canSave)
-        #expect(editor.metadata.title == "Mine")
-        #expect(editor.metadata.publisher == "Their Publisher")
-
-        await editor.save()
-        let saved = try await opened.document.metadata
-        #expect(saved.title == "Mine")
-        #expect(saved.authors.map(\.name) == ["Arthur Conan Doyle", "My Author"])
-        #expect(saved.publisher == "Their Publisher")
-        #expect(saved.series == .init(name: "Their Set", number: 7))
-        #expect(try await opened.work.sourceLanguage == "ja")
-        #expect(try await opened.work.title == "Mine")
+        #expect(editor.metadata.title == "Theirs" && editor.metadata.publisher == "Their Publisher")
+        #expect(editor.seriesNumberText == SeriesNumber.text(Decimal(string: "2.5")))
+        #expect(!editor.hasUnsavedChanges && !editor.canSave && !editor.canUndo && !editor.canRedo)
     }
 
     /// The other device's version arrives before the Library screen has heard of it.
-    @Test func savingOverAVersionNotYetSeenFirstBringsItIn() async throws {
+    @Test func savingOverAVersionNotYetSeenShowsItAndSavesNothing() async throws {
         let opened = try await Self.open()
         let editor = opened.editor
         editor.edit { $0.title = "Mine" }
@@ -558,14 +521,9 @@ import Testing
 
         await editor.save()
         #expect(editor.notice == .changedElsewhere)
-        #expect(try await opened.work.title == "The Sign of the Four", "Nothing is saved before the user knows")
-        #expect(editor.hasUnsavedChanges && editor.metadata.title == "Mine")
-
-        editor.notice = nil
-        await editor.save()
-        #expect(editor.notice == nil)
-        #expect(try await opened.document.metadata.title == "Mine")
-        #expect(try await opened.document.metadata.publisher == "Their Publisher")
+        #expect(try await opened.work.title == "The Sign of the Four", "Nothing is saved over a version the user hasn't seen")
+        #expect(editor.metadata.title == "The Sign of the Four" && editor.metadata.publisher == "Their Publisher")
+        #expect(!editor.hasUnsavedChanges)
     }
 
     @Test func aWorkDeletedElsewhereKeepsTheEditsAndNeverClaimsToSave() async throws {

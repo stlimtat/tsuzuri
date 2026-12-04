@@ -238,29 +238,26 @@ final class BookEditor {
         if work != book.work { await reload() }
     }
 
-    /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. The fields
-    /// with unsaved edits keep them.
+    /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
+    /// edits go too, and `notice` says so: the other device's version wins.
     private func reload() async {
-        guard let old = book, !isReloading else { return }
+        guard book != nil, !isReloading else { return }
         isReloading = true
         defer { isReloading = false }
         do throws(BookProblem) {
             let newer = try await library.openBook(id)
-            guard hasUnsavedChanges else { return show(newer) }
-            let edits = old.document.metadata.rebase(metadata.forSaving, onto: newer.document.metadata)
-            var values = MetadataFormValues(edits)
-            if isSeriesNumberInvalid { values.setSeriesNumber(seriesNumberText) }
-            show(newer, edits: values)
-            notice = .changedElsewhere
+            let discarded = hasUnsavedChanges
+            show(newer)
+            if discarded { notice = .changedElsewhere }
         } catch {
             notice = error
         }
     }
 
-    private func show(_ opened: OpenBook, edits: MetadataFormValues? = nil, keepingHistory: Bool = false) {
+    private func show(_ opened: OpenBook, keepingHistory: Bool = false) {
         book = opened
         saved = (try? Self.applying(opened.document.metadata, to: opened.document)) ?? opened.document.metadata
-        if !keepingHistory { history = MetadataHistory(edits ?? MetadataFormValues(opened.document.metadata)) }
+        if !keepingHistory { history = MetadataHistory(MetadataFormValues(opened.document.metadata)) }
         state = .editing
         review()
     }

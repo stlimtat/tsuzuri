@@ -48,7 +48,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .deleted:
             String(localized: "This Work is no longer in your Library. It may have been deleted on another device.")
         case .changedElsewhere:
-            String(localized: "This Work changed on another device. Your unsaved edits are still here. Save adds them to the new version.")
+            String(localized: "This Work changed on another device, so it now shows that version. Your unsaved edits were discarded.")
         case .uniqueIdentifierRemoved:
             String(localized: "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.")
         case .obfuscatedFontsNeedUUID:
