@@ -8,8 +8,29 @@ cd "$(dirname "$0")/../Apps/iOS"
 
 simulator="${1:-iPhone 17}"
 shift || true
-if [[ "$simulator" =~ ^[0-9A-Fa-f-]{36}$ ]]; then destination="platform=iOS Simulator,id=$simulator"
-else destination="platform=iOS Simulator,name=$simulator"; fi
+
+# A fresh CI runner can list no simulators for a while, and xcodebuild gives up on the destination after a minute. So
+# wait for the simulator to be listed (UI_TEST_SIMULATOR_WAIT seconds, default 300), then for it to boot.
+udid_of() {
+  xcrun simctl list devices available -j | python3 -c '
+import json, sys
+def version(runtime): return [int(n) for n in runtime.rsplit("iOS-", 1)[1].split("-")]
+found = [(version(r), d["udid"]) for r, ds in json.load(sys.stdin)["devices"].items() if ".iOS-" in r
+         for d in ds if sys.argv[1] in (d["name"], d["udid"])]
+print(max(found)[1] if found else "")' "$1"
+}
+deadline=$((SECONDS + ${UI_TEST_SIMULATOR_WAIT:-300}))
+until udid="$(udid_of "$simulator")" && [[ -n "$udid" ]]; do
+  if ((SECONDS >= deadline)); then
+    echo "No available iOS simulator is called '$simulator'. Available ones:" >&2
+    xcrun simctl list devices available >&2 || true
+    exit 1
+  fi
+  echo "Waiting for the simulator '$simulator' to be listed..."
+  sleep 5
+done
+xcrun simctl bootstatus "$udid" -b
+destination="platform=iOS Simulator,id=$udid"
 
 out="${TMPDIR:-/tmp}/tsuzuri-ui-test"
 xcodebuild test -project Tsuzuri.xcodeproj -scheme TsuzuriUITests -configuration Debug \
