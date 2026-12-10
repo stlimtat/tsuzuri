@@ -242,8 +242,8 @@ final class BookEditor {
     }
 
     /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
-    /// edits go too, and `notice` says so: the other device's version wins. That outranks a failure to bring in a
-    /// version after it, since the edits are gone either way.
+    /// edits go too, and `notice` says so: the other device's version wins. A failure to bring in a version after it
+    /// doesn't replace that notice, unless there are new edits on screen again.
     private func reload() async {
         guard book != nil, !isReloading else { return }
         isReloading = true
@@ -253,12 +253,17 @@ final class BookEditor {
             repeat {
                 changedWhileReloading = false
                 let newer = try await library.openBook(id)
-                discarded = discarded || hasUnsavedChanges
+                let discarding = hasUnsavedChanges
                 show(newer)
+                if discarding {
+                    discarded = true
+                    notice = .changedElsewhere
+                }
             } while changedWhileReloading && library.work(id) != book?.work
-            if discarded { notice = .changedElsewhere }
         } catch {
-            notice = discarded ? .changedElsewhere : error
+            // Edits a pass discarded were reported then. Edits made since are still on screen, so say why the version
+            // after them isn't.
+            if !discarded || hasUnsavedChanges { notice = error }
         }
     }
 

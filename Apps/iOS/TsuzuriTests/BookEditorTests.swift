@@ -583,6 +583,56 @@ import Testing
         #expect(book.editor.metadata.title == "First")
     }
 
+    /// Edits the first version a reload brings in discarded are reported, also when a second version follows it.
+    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenASecondVersionFollows() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        try await book.theirs("Second")
+        await book.editor.libraryChanged()
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(book.editor.metadata.title == "Second")
+        #expect(book.editor.notice == .changedElsewhere)
+    }
+
+    /// Edits are reported discarded as soon as they are, not once the versions after them are in.
+    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedBeforeTheNextVersionIsRead() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        try await book.theirs("Second")
+        await book.editor.libraryChanged()
+        await book.gate.holdNextRead()
+        await book.gate.letReadFinish()
+        await book.gate.waitForHeldRead()
+        #expect(book.editor.metadata.title == "First")
+        #expect(book.editor.notice == .changedElsewhere)
+        await book.gate.letReadFinish()
+        await reload.value
+    }
+
+    /// Edits made after a reload discarded others aren't reported as discarded when the next version can't be read:
+    /// they are still on screen, so the user is told why that version isn't.
+    @Test(.timeLimit(.minutes(1))) func editsMadeDuringAReloadAreNotReportedDiscarded() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        try await book.theirs("Broken", missingFile: true)
+        await book.editor.libraryChanged()
+        await book.gate.holdNextRead()
+        await book.gate.letReadFinish()
+        await book.gate.waitForHeldRead()
+        book.editor.edit { $0.title = "Again" }
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(book.editor.metadata.title == "Again")
+        #expect(book.editor.notice != nil && book.editor.notice != .changedElsewhere)
+    }
+
     /// Edits a reload discarded are still reported when bringing in a version after it fails.
     @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenTheNextVersionCantBeRead() async throws {
         let book = try await gatedBook()
