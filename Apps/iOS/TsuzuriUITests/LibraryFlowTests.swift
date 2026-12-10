@@ -373,9 +373,12 @@ final class LibraryFlowTests: XCTestCase {
 
         elements("authorActions").element(boundBy: 1).tap()
         app.buttons["Move Up"].tap()
+        // A tap while the menu is still closing can miss.
+        XCTAssertTrue(app.buttons["Move Up"].waitForNonExistence(timeout: Self.timeout))
         XCTAssertTrue(eventually { names() == ["John Watson", "Arthur Conan Doyle"] }, "\(names())")
         elements("authorActions").element(boundBy: 1).tap()
         app.buttons["Remove"].tap()
+        XCTAssertTrue(app.buttons["Remove"].waitForNonExistence(timeout: Self.timeout))
         XCTAssertTrue(eventually { names() == ["John Watson"] }, "\(names())")
         saveAndWait()
         leaveBook()
@@ -684,7 +687,8 @@ final class LibraryFlowTests: XCTestCase {
     private func saveAndWait() {
         XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
         saveMetadata.tap()
-        XCTAssertTrue(eventually { self.saveMetadata.exists && !self.saveMetadata.isEnabled }, "The save never finished")
+        XCTAssertTrue(eventually { self.saveMetadata.exists && !self.saveMetadata.isEnabled },
+                      "The save never finished. \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "No alert.")")
         XCTAssertFalse(app.alerts.firstMatch.exists, app.alerts.firstMatch.label)
     }
 
@@ -885,10 +889,17 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(prompt.waitForNonExistence(timeout: Self.timeout))
     }
 
+    /// Empties the field. A tap can leave the cursor inside the text, which a slow simulator does more often, and then
+    /// deleting stops short; so it taps the field's right end, deletes, and again until nothing is left.
     private func clear(_ field: XCUIElement) {
-        field.tap()
-        let text = field.value as? String ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        for _ in 0..<3 {
+            let text = field.value as? String ?? ""
+            if text.isEmpty || text == field.placeholderValue { return }
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        }
+        let left = field.value as? String ?? ""
+        XCTAssertTrue(left.isEmpty || left == field.placeholderValue, "The field still holds \(left)")
     }
 
     /// Audits the seeded Library as a grid, then as a list. At the largest text sizes only the first Work or two fit on
