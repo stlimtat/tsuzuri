@@ -614,10 +614,9 @@ import Testing
         await reload.value
     }
 
-    /// Edits made after a reload discarded others aren't reported as discarded when the next version can't be read:
-    /// they are still on screen, so the user is told why that version isn't.
-    @Test(.timeLimit(.minutes(1))) func editsMadeDuringAReloadAreNotReportedDiscarded() async throws {
-        let book = try await gatedBook()
+    /// Starts a reload that discards the edits, brings in a version, and then holds reading a version whose EPUB isn't
+    /// in the Library.
+    func reloadHeldBeforeAnUnreadableVersion(of book: GatedBook) async throws -> Task<Void, Never> {
         book.editor.edit { $0.title = "Mine" }
         try await book.theirs("First")
         let reload = await book.reloadHeld()
@@ -626,11 +625,31 @@ import Testing
         await book.gate.holdNextRead()
         await book.gate.letReadFinish()
         await book.gate.waitForHeldRead()
+        return reload
+    }
+
+    /// Edits made after the user saw that a reload discarded others aren't reported as discarded when the next version
+    /// can't be read: they are still on screen, so the user is told why that version isn't.
+    @Test(.timeLimit(.minutes(1))) func editsMadeDuringAReloadAreNotReportedDiscarded() async throws {
+        let book = try await gatedBook()
+        let reload = try await reloadHeldBeforeAnUnreadableVersion(of: book)
+        book.editor.notice = nil
         book.editor.edit { $0.title = "Again" }
         await book.gate.letReadFinish()
         await reload.value
         #expect(book.editor.metadata.title == "Again")
-        #expect(book.editor.notice != nil && book.editor.notice != .changedElsewhere)
+        #expect(book.editor.notice == .fileUnavailable)
+    }
+
+    /// A discard notice the user hasn't seen yet stays, even when an edit that finished late, such as a cover, lands
+    /// under it before the next version fails to read.
+    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeIsNotReplaced() async throws {
+        let book = try await gatedBook()
+        let reload = try await reloadHeldBeforeAnUnreadableVersion(of: book)
+        book.editor.edit { $0.title = "Again" }
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(book.editor.notice == .changedElsewhere)
     }
 
     /// Edits a reload discarded are still reported when bringing in a version after it fails.
