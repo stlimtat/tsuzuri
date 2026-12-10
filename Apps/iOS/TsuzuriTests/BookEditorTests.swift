@@ -664,7 +664,7 @@ import Testing
         #expect(book.editor.notice == .changedElsewhere)
     }
 
-    /// A discard notice the user hasn't seen yet stays when the book is then deleted; the next Save says it was.
+    /// A discard notice the user hasn't seen yet stays when the book is then deleted.
     @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeOutlastsADeletion() async throws {
         let book = try await gatedBook()
         book.editor.edit { $0.title = "Mine" }
