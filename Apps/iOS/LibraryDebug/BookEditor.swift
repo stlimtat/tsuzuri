@@ -15,7 +15,7 @@ final class BookEditor {
     }
 
     private(set) var state = State.opening
-    private(set) var isSaving = false
+    var isSaving: Bool { saving != nil }
     /// The form differs from the saved EPUB in something a save would write.
     private(set) var hasUnsavedChanges = false
     /// Why EPUBCore won't take the form's values as they are.
@@ -190,12 +190,10 @@ final class BookEditor {
     /// Writes the form to the Library. When it can't, the edits stay and `notice` says why.
     func save() async {
         guard canSave, let book else { return }
-        isSaving = true
         let task = Task { await write(book) }
         saving = task
         await task.value
         saving = nil
-        isSaving = false
     }
 
     private func write(_ book: OpenBook) async {
