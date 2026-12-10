@@ -512,6 +512,91 @@ import Testing
         #expect(!editor.hasUnsavedChanges && !editor.canSave && !editor.canUndo && !editor.canRedo)
     }
 
+    /// A book open in the editor on a Library whose file reads the test can hold, and a way to save another device's
+    /// version of it.
+    struct GatedBook {
+        let editor: BookEditor
+        let gate: GatedReadStore
+        let local: LocalLibraryStore
+        let model: LibraryModel
+
+        /// Another device's version with this title, leaving the files of earlier ones in place. With `missingFile`
+        /// it points at an EPUB that isn't in the Library.
+        func theirs(_ title: String, missingFile: Bool = false) async throws {
+            var work = try #require(try await local.works(kind: nil).first)
+            if missingFile {
+                work.sources[0].fileRef = FileRef("missing")
+            } else {
+                let file = try EPUBDocument(contentsOf: try await local.fileURL(for: work.sources[0].fileRef))
+                    .editing { $0.title = title }.savedToTemporaryFile()
+                work.sources[0].fileRef = try await local.store(file: file, kind: .source)
+            }
+            work.title = title
+            work.updatedAt = work.updatedAt.addingTimeInterval(60)
+            try await local.save(work)
+            try await model.reload()
+        }
+
+        /// Starts bringing in the Library's version, and returns once its file read is being held.
+        func reloadHeld() async -> Task<Void, Never> {
+            await gate.holdNextRead()
+            let reload = Task { await editor.libraryChanged() }
+            await gate.waitForHeldRead()
+            return reload
+        }
+    }
+
+    func gatedBook() async throws -> GatedBook {
+        let root = emptyLibraryRoot()
+        let local = try LocalLibraryStore(root: root)
+        await libraryModel(local, root: root).importEPUBs([epubFixture("epub3-calibre")])
+        let gate = GatedReadStore(local: local)
+        let model = libraryModel(gate, root: root)
+        try await model.reload()
+        let editor = BookEditor(try #require(model.works.first).id, in: model)
+        await editor.open()
+        return GatedBook(editor: editor, gate: gate, local: local, model: model)
+    }
+
+    /// A version that lands while the editor is still reading the one before isn't missed.
+    @Test(.timeLimit(.minutes(1))) func aVersionThatLandsDuringAReloadIsShownToo() async throws {
+        let book = try await gatedBook()
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        try await book.theirs("Second")
+        await book.editor.libraryChanged()
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(book.editor.metadata.title == "Second")
+    }
+
+    /// A change to the Library during a reload that leaves this book as it is doesn't make the editor read it again.
+    @Test(.timeLimit(.minutes(1))) func aChangeDuringAReloadThatLeavesTheBookAsItIsReadsItOnce() async throws {
+        let book = try await gatedBook()
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        let reads = await book.gate.reads
+        await book.editor.libraryChanged()
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(await book.gate.reads == reads)
+        #expect(book.editor.metadata.title == "First")
+    }
+
+    /// Edits a reload discarded are still reported when bringing in a version after it fails.
+    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenTheNextVersionCantBeRead() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        let reload = await book.reloadHeld()
+        try await book.theirs("Broken", missingFile: true)
+        await book.editor.libraryChanged()
+        await book.gate.letReadFinish()
+        await reload.value
+        #expect(book.editor.metadata.title == "First")
+        #expect(book.editor.notice == .changedElsewhere)
+    }
+
     /// The other device's version arrives before the Library screen has heard of it.
     @Test func savingOverAVersionNotYetSeenShowsItAndSavesNothing() async throws {
         let opened = try await Self.open()

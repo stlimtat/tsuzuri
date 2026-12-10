@@ -30,6 +30,8 @@ final class BookEditor {
     /// The saved metadata as a save of it unchanged would read back.
     private var saved = BookMetadata()
     private var isReloading = false
+    /// The Library's Works changed while a reload was reading the book, so what it shows may be older already.
+    private var changedWhileReloading = false
 
     init(_ id: Work.ID, in library: LibraryModel) {
         self.id = id
@@ -230,27 +232,36 @@ final class BookEditor {
 
     /// Call when the Library's Works changed: brings in another device's version of this one.
     func libraryChanged() async {
+        if isReloading { changedWhileReloading = true }
         guard let book, !isSaving, !isReloading, library.isLoaded else { return }
-        guard let work = library.works.first(where: { $0.id == id }) else {
+        guard let work = libraryWork else {
             notice = .deleted
             return
         }
         if work != book.work { await reload() }
     }
 
+    /// This book as the Library lists it now.
+    private var libraryWork: Work? { library.works.first { $0.id == id } }
+
     /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
-    /// edits go too, and `notice` says so: the other device's version wins.
+    /// edits go too, and `notice` says so: the other device's version wins. That outranks a failure to bring in a
+    /// version after it, since the edits are gone either way.
     private func reload() async {
         guard book != nil, !isReloading else { return }
         isReloading = true
         defer { isReloading = false }
+        var discarded = false
         do throws(BookProblem) {
-            let newer = try await library.openBook(id)
-            let discarded = hasUnsavedChanges
-            show(newer)
+            repeat {
+                changedWhileReloading = false
+                let newer = try await library.openBook(id)
+                discarded = discarded || hasUnsavedChanges
+                show(newer)
+            } while changedWhileReloading && libraryWork != book?.work
             if discarded { notice = .changedElsewhere }
         } catch {
-            notice = error
+            notice = discarded ? .changedElsewhere : error
         }
     }
 
