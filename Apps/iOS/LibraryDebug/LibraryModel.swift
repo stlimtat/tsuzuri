@@ -64,6 +64,9 @@ final class LibraryModel {
         await measureStorage()
     }
 
+    /// The Work with this ID as the Library lists it now.
+    func work(_ id: Work.ID) -> Work? { works.first { $0.id == id } }
+
     /// Sets the Work's title (trimmed) and `updatedAt`, then saves it; a blank name changes nothing. A book's EPUB is the
     /// source of truth for its name, so it is written too.
     func rename(_ id: Work.ID, to name: String, at now: Date = Date()) async throws {
@@ -186,7 +189,7 @@ final class LibraryModel {
 
     /// The comic Work's first Page image, downloaded from iCloud if this device lacks it.
     func firstPageFile(of id: Work.ID) async throws -> URL {
-        guard let page = works.first(where: { $0.id == id })?.chapters.first?.pages.first else {
+        guard let page = work(id)?.chapters.first?.pages.first else {
             throw PersistenceError.notFound(id.uuidString)
         }
         return try await store.fileURL(for: page.imageRef)

@@ -43,7 +43,7 @@ struct BookDetailView: View {
         .navigationBarBackButtonHidden(asksBeforeLeaving)
         .toolbar { toolbar }
         .task { await editor.open() }
-        .onChange(of: model.works.first { $0.id == id }) { Task { await editor.libraryChanged() } }
+        .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
         .onChange(of: focus) { editor.endTyping() }
         .alert("Discard your unsaved changes?", isPresented: $confirmingDiscard) {
             Button("Discard Changes", role: .destructive) { dismiss() }

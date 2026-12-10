@@ -234,15 +234,12 @@ final class BookEditor {
     func libraryChanged() async {
         if isReloading { changedWhileReloading = true }
         guard let book, !isSaving, !isReloading, library.isLoaded else { return }
-        guard let work = libraryWork else {
+        guard let work = library.work(id) else {
             notice = .deleted
             return
         }
         if work != book.work { await reload() }
     }
-
-    /// This book as the Library lists it now.
-    private var libraryWork: Work? { library.works.first { $0.id == id } }
 
     /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
     /// edits go too, and `notice` says so: the other device's version wins. That outranks a failure to bring in a
@@ -258,7 +255,7 @@ final class BookEditor {
                 let newer = try await library.openBook(id)
                 discarded = discarded || hasUnsavedChanges
                 show(newer)
-            } while changedWhileReloading && libraryWork != book?.work
+            } while changedWhileReloading && library.work(id) != book?.work
             if discarded { notice = .changedElsewhere }
         } catch {
             notice = discarded ? .changedElsewhere : error
