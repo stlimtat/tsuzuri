@@ -235,7 +235,7 @@ final class BookEditor {
         if isReloading { changedWhileReloading = true }
         guard let book, !isSaving, !isReloading, library.isLoaded else { return }
         guard let work = library.work(id) else {
-            notice = .deleted
+            report(.deleted)
             return
         }
         if work != book.work { await reload() }
@@ -243,7 +243,7 @@ final class BookEditor {
 
     /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
     /// edits go too, and `notice` says so: the other device's version wins. A failure to bring in a version after it
-    /// doesn't replace that notice, unless the user has seen it and there are new edits on screen.
+    /// doesn't replace that notice while the user hasn't seen it.
     private func reload() async {
         guard book != nil, !isReloading else { return }
         isReloading = true
@@ -261,10 +261,17 @@ final class BookEditor {
                 }
             } while changedWhileReloading && library.work(id) != book?.work
         } catch {
-            // Edits a pass discarded were reported then. Once the user has seen that, edits made since are still on
-            // screen, so say why the version after them isn't.
-            if !discarded || (hasUnsavedChanges && notice != .changedElsewhere) { notice = error }
+            // Edits a pass discarded were reported then. Edits made since are still on screen, so say why the version
+            // after them isn't.
+            if !discarded || hasUnsavedChanges { report(error) }
         }
+    }
+
+    /// Tells the user about `problem`, unless they haven't yet seen that their edits were discarded: that notice stays,
+    /// and Save meets the problem again.
+    private func report(_ problem: BookProblem) {
+        let discardUnseen = notice == .changedElsewhere
+        if !discardUnseen { notice = problem }
     }
 
     private func show(_ opened: OpenBook, keepingHistory: Bool = false) {

@@ -652,6 +652,30 @@ import Testing
         #expect(book.editor.notice == .changedElsewhere)
     }
 
+    /// A discard notice the user hasn't seen yet stays when a later reload can't read the version after it.
+    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeOutlastsTheNextReload() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        await book.editor.libraryChanged()
+        #expect(book.editor.notice == .changedElsewhere)
+        try await book.theirs("Broken", missingFile: true)
+        await book.editor.libraryChanged()
+        #expect(book.editor.notice == .changedElsewhere)
+    }
+
+    /// A discard notice the user hasn't seen yet stays when the book is then deleted; the next Save says it was.
+    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeOutlastsADeletion() async throws {
+        let book = try await gatedBook()
+        book.editor.edit { $0.title = "Mine" }
+        try await book.theirs("First")
+        await book.editor.libraryChanged()
+        try await book.local.delete(try #require(book.model.works.first).id)
+        try await book.model.reload()
+        await book.editor.libraryChanged()
+        #expect(book.editor.notice == .changedElsewhere)
+    }
+
     /// Edits a reload discarded are still reported when bringing in a version after it fails.
     @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenTheNextVersionCantBeRead() async throws {
         let book = try await gatedBook()
