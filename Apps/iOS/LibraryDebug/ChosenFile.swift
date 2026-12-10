@@ -2,12 +2,12 @@ import Foundation
 
 /// A file the user chose in the Files picker, such as an EPUB to import or a picture for a cover.
 enum ChosenFile {
-    /// A copy of `source` in a new directory of the app's own, or nil when it can't be read. It is read under the file's
+    /// A copy of `source`, named `name`, in a new directory of the app's own, or nil when it can't be read. It is read under the file's
     /// security scope with file coordination, so a file only in iCloud Drive downloads first. Working from the copy means
     /// the file read is the file kept, whatever happens to the original meanwhile.
-    static func copy(_ source: URL) -> URL? {
+    static func copy(_ source: URL, as name: String) -> URL? {
         let directory = URL.temporaryDirectory.appending(path: "Chosen-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let copy = directory.appending(path: source.lastPathComponent)
+        let copy = directory.appending(path: name)
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         var coordinationError: NSError?

@@ -139,7 +139,8 @@ XCUITest covers the form, undo, Save and a cover from Photos. Check the rest by 
 
 - [ ] Edit a book's title, authors and cover on the iPhone and save. After a refresh, the iPad shows them, and its details show every edit.
 - [ ] Replace a cover from Files, with a picture that is only in iCloud Drive.
-- [ ] Open the same book's details on both devices. Save an edit on the iPhone. On the iPad, without edits, switch away and back: the form shows the new version. Repeat with an unsaved edit on the iPad: it says the Work changed on another device, shows the iPhone's version and discards the iPad's unsaved edit.
+- [ ] Choose a large photo as the cover, then at once choose a small one. The form shows the small one, and keeps showing it.
+- [ ] Open the same book's details on both devices. Save an edit on the iPhone. On the iPad, without edits, switch away and back: the form shows the new version. Repeat with an unsaved edit on the iPad: it says the Work changed while being edited, shows the iPhone's version and discards the iPad's unsaved edit.
 - [ ] Delete the book on the iPhone while the iPad has unsaved edits open. The iPad says the Work is no longer in the Library, keeps the edits on screen, and Save doesn't claim to have saved them.
 
 ## Local builds

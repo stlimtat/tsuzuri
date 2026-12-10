@@ -74,8 +74,8 @@ final class LibraryModel {
         }
         if work.kind == .book && !work.sources.isEmpty {
             // Opened in turn too, so a rename started during another save renames what that save wrote.
-            _ = try await oneBookChangeAtATime { () throws(BookProblem) in
-                var book = try await self.openBook(id)
+            _ = try await oneChangeAtATime(to: id) { () throws(BookProblem) in
+                var book = try await self.openNow(id)
                 var metadata = book.document.metadata
                 metadata.title = name
                 do throws(EPUBError) { try book.document.replaceMetadata(with: metadata) } catch { throw BookProblem(refusal: error) }
@@ -89,9 +89,15 @@ final class LibraryModel {
         try await reload()
     }
 
-    /// The book Work with its EPUB open. When the EPUB is gone because another device replaced it, which this device
-    /// hasn't heard of yet, syncs and opens the one the Work names then.
+    /// The book Work with its EPUB open, once the changes already started on it are written. When the EPUB is gone
+    /// because another device replaced it, which this device hasn't heard of yet, syncs and opens the one the Work names
+    /// then.
     func openBook(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
+        await bookChanges[id]?.value
+        return try await openNow(id)
+    }
+
+    private func openNow(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
         do {
             do { return try await BookFile.open(id, in: store) } catch is PersistenceError {
                 try? await sync?()
@@ -105,7 +111,7 @@ final class LibraryModel {
 
     /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
     func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
-        try await oneBookChangeAtATime { () throws(BookProblem) in try await self.saveNow(book, at: now) }
+        try await oneChangeAtATime(to: book.work.id) { () throws(BookProblem) in try await self.saveNow(book, at: now) }
     }
 
     private func saveNow(_ book: OpenBook, at now: Date) async throws(BookProblem) -> OpenBook {
@@ -114,19 +120,21 @@ final class LibraryModel {
         return saved
     }
 
-    /// The last book change started. Each waits for the one before, so two never check and write the same Work at once:
-    /// the later would overwrite the earlier and leave its new files unnamed.
-    private var bookChange: Task<Void, Never>?
+    /// Each book's last change started. A change waits for the one before it on the same Work, so two never check and
+    /// write it at once: the later would overwrite the earlier and leave its new files unnamed. Other Works don't wait.
+    private var bookChanges: [Work.ID: Task<Void, Never>] = [:]
 
-    private func oneBookChangeAtATime<T: Sendable>(
-        _ change: @escaping @MainActor () async throws(BookProblem) -> T
+    private func oneChangeAtATime<T: Sendable>(
+        to id: Work.ID, _ change: @escaping @MainActor () async throws(BookProblem) -> T
     ) async throws(BookProblem) -> T {
-        let previous = bookChange
+        let previous = bookChanges[id]
         let task = Task { @MainActor () -> Result<T, BookProblem> in
             await previous?.value
             do throws(BookProblem) { return .success(try await change()) } catch { return .failure(error) }
         }
-        bookChange = Task { _ = await task.value }
+        let last = Task { _ = await task.value }
+        bookChanges[id] = last
+        defer { if bookChanges[id] == last { bookChanges[id] = nil } }
         return try await task.value.get()
     }
 

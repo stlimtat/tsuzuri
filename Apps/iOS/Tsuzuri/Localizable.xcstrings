@@ -95,7 +95,7 @@
         }
       }
     },
-    "Changed on Another Device": {},
+    "This Work Changed": {},
     "Checking iCloud": {
       "comment": "Sync status: the Library hasn't heard from iCloud yet."
     },
@@ -320,7 +320,7 @@
     "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.": {},
     "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.": {},
     "This Work Can’t Be Opened": {},
-    "This Work changed on another device, so it now shows that version. Your unsaved edits were discarded.": {},
+    "This Work changed while you were editing it, so it now shows the latest version. Your unsaved edits were discarded.": {},
     "This Work is no longer in your Library. It may have been deleted on another device.": {},
     "This Work’s EPUB isn’t on this device and couldn’t be downloaded from iCloud. Check your connection, then try again.": {},
     "This field can’t be blank.": {},

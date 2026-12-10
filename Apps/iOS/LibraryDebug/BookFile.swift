@@ -16,7 +16,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case damaged
     /// The Work is no longer in the Library, as when another device deleted it.
     case deleted
-    /// Another device's version of the Work replaced the one being edited.
+    /// Another version of the Work, from another device or another window, replaced the one being edited.
     case changedElsewhere
     case uniqueIdentifierRemoved
     case obfuscatedFontsNeedUUID
@@ -48,7 +48,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .deleted:
             String(localized: "This Work is no longer in your Library. It may have been deleted on another device.")
         case .changedElsewhere:
-            String(localized: "This Work changed on another device, so it now shows that version. Your unsaved edits were discarded.")
+            String(localized: "This Work changed while you were editing it, so it now shows the latest version. Your unsaved edits were discarded.")
         case .uniqueIdentifierRemoved:
             String(localized: "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.")
         case .obfuscatedFontsNeedUUID:
@@ -64,7 +64,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
 
     var headline: String {
         switch self {
-        case .changedElsewhere: String(localized: "Changed on Another Device")
+        case .changedElsewhere: String(localized: "This Work Changed")
         case .deleted: String(localized: "Not in Your Library")
         default: String(localized: "Something went wrong")
         }

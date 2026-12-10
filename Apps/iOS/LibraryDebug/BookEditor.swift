@@ -136,6 +136,8 @@ final class BookEditor {
             return
         }
         // A save under way settles the form as it writes it: an edit made meanwhile would be neither saved nor undoable.
+        // When that save finds a newer version and shows it instead, the cover still comes after, as an unsaved change:
+        // the user chose it last.
         await saving?.value
         edit { $0.cover = .image(jpeg, mediaType: UTType.jpeg.preferredMIMEType!) }
     }
@@ -143,7 +145,7 @@ final class BookEditor {
     /// Makes the picture in `file`, chosen in the Files picker, the cover.
     func setCover(fromFile file: URL) async {
         let data = await Task.detached { () -> Data? in
-            guard let copy = ChosenFile.copy(file) else { return nil }
+            guard let copy = ChosenFile.copy(file, as: "picture") else { return nil }
             defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
             return try? Data(contentsOf: copy)
         }.value

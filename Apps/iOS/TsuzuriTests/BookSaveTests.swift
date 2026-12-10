@@ -82,6 +82,61 @@ import Testing
         #expect(files.count == 2, "\(files.map(\.lastPathComponent))")
     }
 
+    /// Two books imported into one Library, and a model on it whose saves of the book at `index` wait for the test.
+    func twoBooks(holdingThe index: Int) async throws -> (model: LibraryModel, gate: GatedSaveStore, ids: [Work.ID]) {
+        let root = emptyLibraryRoot()
+        let local = try LocalLibraryStore(root: root)
+        let importing = libraryModel(local, root: root)
+        await importing.importEPUBs([epubFixture("epub3-calibre"), epubFixture("epub2-reflowable")])
+        let ids = try await local.works(kind: nil).sorted { $0.title < $1.title }.map(\.id)
+        let gate = GatedSaveStore(local: local, holding: ids[index])
+        let model = libraryModel(gate, root: root)
+        try await model.reload()
+        return (model, gate, ids)
+    }
+
+    /// Saves wait only for changes to the same Work: a rename stuck downloading one book never holds up another.
+    @Test(.timeLimit(.minutes(1))) func aSaveDoesNotWaitForAChangeToAnotherBook() async throws {
+        let (model, gate, ids) = try await twoBooks(holdingThe: 1)
+        let renaming = Task { try await model.rename(ids[1], to: "Held") }
+        await gate.waitForSave()
+
+        _ = try await model.save(try edited(try await model.openBook(ids[0])) { $0.title = "Not Held" })
+        #expect(model.works.contains { $0.id == ids[0] && $0.title == "Not Held" })
+
+        await gate.letSaveFinish()
+        try await renaming.value
+    }
+
+    /// The editor opens a book once the changes already started on it are written, so it never edits the version
+    /// they replace.
+    @Test func theEditorOpensWhatAChangeUnderWayWrites() async throws {
+        let (model, gate, ids) = try await twoBooks(holdingThe: 0)
+        let renaming = Task { try await model.rename(ids[0], to: "Renamed Here") }
+        await gate.waitForSave()
+        let editor = BookEditor(ids[0], in: model)
+        let opening = Task { await editor.open() }
+        for _ in 0..<50 where editor.state == .opening { try await Task.sleep(for: .milliseconds(10)) }
+
+        await gate.letSaveFinish()
+        try await renaming.value
+        await opening.value
+        #expect(editor.metadata.title == "Renamed Here")
+    }
+
+    /// The file's own name doesn't decide how the Library stores it.
+    @Test func anEPUBNamedWithoutItsExtensionIsStoredAsOne() async throws {
+        let root = emptyLibraryRoot()
+        let store = try LocalLibraryStore(root: root)
+        let model = libraryModel(store, root: root)
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID())/The Sign of the Four")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: epubFixture("epub3-calibre"), to: file)
+        await model.importEPUBs([file])
+        let source = try #require(try await store.works(kind: nil).first?.sources.first)
+        #expect(source.fileRef.id.hasSuffix(".epub"), "\(source.fileRef.id)")
+    }
+
     /// The returned book reads the new file, so it can be edited and saved again.
     @Test func aSavedBookCanBeSavedAgain() async throws {
         let (store, model, work) = try await library()

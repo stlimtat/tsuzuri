@@ -110,7 +110,7 @@ enum BookImporter {
     /// `store`, and saves a new book Work named and described by the EPUB's own metadata. On a refusal nothing is
     /// left in the Library.
     static func importEPUB(from source: URL, into store: any LibraryStore, at now: Date) async throws(ImportRefusal) -> Work {
-        guard let file = ChosenFile.copy(source) else { throw .unreadable }
+        guard let file = ChosenFile.copy(source, as: "copy.epub") else { throw .unreadable }
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let document: EPUBDocument
         do { document = try EPUBDocument(contentsOf: file) } catch { throw ImportRefusal(error) }

@@ -538,7 +538,10 @@ private struct CoverSection: View {
             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: Self.height)
             .accessibilityIdentifier("cover")
             .task(id: editor.coverSource) {
-                picture = await editor.coverPicture(maxPixelSize: Int(Self.height * displayScale))
+                let decoded = await editor.coverPicture(maxPixelSize: Int(Self.height * displayScale))
+                // A newer cover's task may already have shown its picture: an older decode that ends later mustn't
+                // replace it.
+                if !Task.isCancelled { picture = decoded }
             }
             if editor.refusal == .invalidCover {
                 ProblemLabel(text: Text(verbatim: BookProblem.invalidCover.explanation))
