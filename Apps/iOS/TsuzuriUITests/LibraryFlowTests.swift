@@ -527,8 +527,15 @@ final class LibraryFlowTests: XCTestCase {
     private static let isbnHit = ["openlibrary-isbn-hit.json", "openlibrary-work.json", "p01-vertical-grid.png"]
 
     func testFindingByISBNAppliesOnlyTheTakenFieldsAsOneUndoableEditThatSaves() {
-        app = launchApp(imports: ["epub2-reflowable.epub"], catalog: Self.isbnHit)
-        openImportedBook("A Study in Scarlet")
+        // Two books, so the edit is shown to land on the one opened and not the other.
+        app = launchApp(imports: ["epub3-calibre.epub", "epub2-reflowable.epub"], catalog: Self.isbnHit)
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("2 imported") })
+        closeImport()
+        XCTAssertTrue(eventually { Set(self.workNames) == ["The Sign of the Four", "A Study in Scarlet"] }, "\(workNames)")
+        work(named: "A Study in Scarlet").tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout), "The book's details never appeared")
         openFindMetadata()
         XCTAssertEqual(value(of: "lookupISBN"), "9781861972712", "The lookup starts from the book's ISBN")
         XCTAssertTrue(element("lookupPrivacy").label.contains("Open Library"), element("lookupPrivacy").label)
@@ -565,16 +572,35 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.value(of: "titleField") == "Pride and Prejudice" }, value(of: "titleField"))
         saveAndWait()
         leaveBook()
-        XCTAssertTrue(waitForRow(named: "Pride and Prejudice"))
         app.terminate()
         app = launchApp()
-        XCTAssertTrue(waitForRow(named: "Pride and Prejudice"))
-        workRow.tap()
+        XCTAssertTrue(eventually { Set(self.workNames) == ["The Sign of the Four", "Pride and Prejudice"] }, "\(workNames)")
+
+        work(named: "Pride and Prejudice").tap()
         XCTAssertTrue(eventually { self.value(of: "titleField") == "Pride and Prejudice" }, value(of: "titleField"))
         XCTAssertEqual(value(of: "publisherField"), "Penguin Books")
         XCTAssertEqual(value(of: "authorNameField"), "Arthur Conan Doyle")
         XCTAssertEqual(value(of: "dateField"), "1887-11")
         XCTAssertEqual(value(of: "isbnField"), "9781861972712")
+        leaveBook()
+
+        work(named: "The Sign of the Four").tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "The Sign of the Four" }, "The other book changed")
+        XCTAssertEqual(value(of: "publisherField"), "Spencer Blackett", "The other book changed")
+        XCTAssertEqual(value(of: "authorNameField"), "Arthur Conan Doyle")
+        XCTAssertEqual(value(of: "dateField"), "1890-02-01T00:00:00+00:00")
+    }
+
+    func testAnISBNNoCatalogKnowsOffersOtherEditionsByNameAndAuthor() {
+        app = launchApp(imports: ["epub2-reflowable.epub"],
+                        catalog: ["openlibrary-isbn-no-match.json", "openlibrary-search-hit.json"])
+        openImportedBook("A Study in Scarlet")
+        openFindMetadata()
+        XCTAssertTrue(element("lookupByName").waitForExistence(timeout: Self.timeout), "No word that the ISBN found nothing")
+        XCTAssertFalse(element("lookupMessage").exists, "A fallback that found editions isn't a failure")
+        XCTAssertTrue(eventually { self.elements("candidate").allElementsBoundByIndex.contains {
+            $0.label.contains("ISBN 9780883017586")
+        } }, "Each edition shows its own ISBN")
     }
 
     func testANoMatchSaysSoPlainly() {
@@ -695,6 +721,12 @@ final class LibraryFlowTests: XCTestCase {
 
     private var workRows: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "workRow") }
     private var workRow: XCUIElement { workRows.firstMatch }
+    /// The shown Work whose name is `name`.
+    private func work(named name: String) -> XCUIElement {
+        let work = workRows.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: Self.timeout), "No \(name) in the Library")
+        return work
+    }
     private var emptyLibrary: XCUIElement { app.descendants(matching: .any)["emptyLibrary"] }
     /// Every shown Work's accessibility label, in screen order.
     private var workLabels: [String] { workRows.allElementsBoundByIndex.map(\.label) }

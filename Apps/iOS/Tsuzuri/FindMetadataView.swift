@@ -57,7 +57,7 @@ struct FindMetadataView: View {
                 }
             }
             .navigationDestination(item: $reviewing) { index in
-                if case .found(let candidates, _) = finder.phase, candidates.indices.contains(index) {
+                if case .found(let candidates, _, _) = finder.phase, candidates.indices.contains(index) {
                     MetadataReviewView(editor: editor, finder: finder, candidate: candidates[index]) { dismiss() }
                 }
             }
@@ -125,11 +125,15 @@ struct FindMetadataView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("lookupMessage")
             }
-        case .found(let candidates, let warning):
+        case .found(let candidates, let warning, let byName):
             FormSection("Matches") {
                 if warning != nil {
                     ProblemLabel(text: Text("openBD didn’t answer, so these come from Open Library."))
                         .accessibilityIdentifier("lookupWarning")
+                }
+                if byName {
+                    Text("No catalog knows this ISBN. These editions match the name and author above, each with its own ISBN.")
+                        .accessibilityIdentifier("lookupByName")
                 }
                 ForEach(candidates.indices, id: \.self) { index in
                     Button { reviewing = index } label: { CandidateRow(candidate: candidates[index], finder: finder) }
@@ -171,7 +175,7 @@ private struct LookupField: View {
     }
 }
 
-/// A candidate as the list shows it: its cover, name, authors, publisher and year.
+/// A candidate as the list shows it: its cover, name, authors, publisher, year and ISBN.
 private struct CandidateRow: View {
     let candidate: MetadataCandidate
     let finder: MetadataFinder
@@ -197,6 +201,9 @@ private struct CandidateRow: View {
                 let edition = [candidate.metadata.publisher, candidate.year.map(String.init)].compactMap { $0 }
                 if !edition.isEmpty {
                     Text(verbatim: edition.joined(separator: " · ")).font(.subheadline)
+                }
+                if let isbn = candidate.metadata.identifiers.first(where: \.isISBN)?.isbnText {
+                    Text("ISBN \(isbn)").font(.subheadline)
                 }
             }
             // In a button, the primary style is its tint, which is too light for text.
