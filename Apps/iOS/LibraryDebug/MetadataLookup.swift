@@ -10,8 +10,9 @@ final class MetadataFinder {
 
     enum Phase: Equatable {
         case idle, searching
-        /// Never empty. The warning says when a catalog failed and another answered in its place.
-        case found([MetadataCandidate], warning: LookupWarning?)
+        /// Never empty. The warning says when a catalog failed and another answered in its place. `byName` when no
+        /// catalog knew the ISBN, so these are the editions the book's name and author find, each with its own ISBN.
+        case found([MetadataCandidate], warning: LookupWarning?, byName: Bool)
         case failed(LookupError)
     }
 
@@ -47,16 +48,30 @@ final class MetadataFinder {
 
     func findByISBN() async {
         guard canFindByISBN, let isbn = ISBN(isbnText) else { return }
+        let (title, author) = (title, author)
         await find { lookup in
-            let result = try await lookup.lookup(isbn: isbn)
-            return (result.candidates, result.warning)
+            do {
+                let result = try await lookup.lookup(isbn: isbn)
+                if !result.candidates.isEmpty { return (result.candidates, result.warning, false) }
+            } catch LookupError.noMatch {}
+            // No catalog knows this edition. Another edition of the book may be known by its name and author.
+            guard !(title + author).allSatisfy(\.isWhitespace) else { throw LookupError.noMatch }
+            let others: [MetadataCandidate]
+            do {
+                others = try await lookup.search(title: title, author: author)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw LookupError.noMatch
+            }
+            return (others, nil, true)
         }
     }
 
     func search() async {
         guard canSearch else { return }
         let (title, author) = (title, author)
-        await find { lookup in (try await lookup.search(title: title, author: author), nil) }
+        await find { lookup in (try await lookup.search(title: title, author: author), nil, false) }
     }
 
     /// The candidate's cover as JPEG, fetched the first time it is asked for; nil when it has none or it can't be had.
@@ -77,11 +92,13 @@ final class MetadataFinder {
         }
     }
 
-    private func find(_ query: @Sendable (BookLookup) async throws -> ([MetadataCandidate], LookupWarning?)) async {
+    private func find(
+        _ query: @Sendable (BookLookup) async throws -> ([MetadataCandidate], LookupWarning?, Bool)
+    ) async {
         phase = .searching
         do {
-            let (candidates, warning) = try await query(lookup)
-            phase = candidates.isEmpty ? .failed(.noMatch) : .found(candidates, warning: warning)
+            let (candidates, warning, byName) = try await query(lookup)
+            phase = candidates.isEmpty ? .failed(.noMatch) : .found(candidates, warning: warning, byName: byName)
         } catch let error as LookupError {
             phase = .failed(error)
         } catch {

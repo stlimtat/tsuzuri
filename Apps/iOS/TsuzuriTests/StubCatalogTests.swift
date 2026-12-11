@@ -26,6 +26,15 @@ import Testing
         #expect(response.body == (try Data(contentsOf: Self.fixtures.appending(path: "openlibrary-isbn-hit.json"))))
     }
 
+    @Test func anISBNLookupAndANameSearchEachGetTheirOwnResponse() async throws {
+        let catalog = catalog("openlibrary-isbn-no-match.json", "openlibrary-search-hit.json")
+        let byISBN = try await get("https://openlibrary.org/search.json?isbn=9781861972712", from: catalog)
+        let byName = try await get("https://openlibrary.org/search.json?title=Pride&author=Austen", from: catalog)
+
+        #expect(byISBN.body == (try Data(contentsOf: Self.fixtures.appending(path: "openlibrary-isbn-no-match.json"))))
+        #expect(byName.body == (try Data(contentsOf: Self.fixtures.appending(path: "openlibrary-search-hit.json"))))
+    }
+
     @Test func aWorkRecordGetsTheWorkResponse() async throws {
         let response = try await get("https://openlibrary.org/works/OL66554W.json",
                                      from: catalog("openlibrary-isbn-hit.json", "openlibrary-work.json"))

@@ -4,7 +4,8 @@ import Foundation
 /// The catalogs as a UI test launch sees them: the recorded responses its launch names, read from the app's bundle,
 /// so a test never reaches the network. Each request gets the first named response for its catalog and kind:
 ///
-/// - an Open Library search: an `openlibrary-` file other than the work record
+/// - an Open Library search: an `openlibrary-` file other than the work record, but not an `openlibrary-search-` one
+///   for an ISBN lookup, nor an `openlibrary-isbn-` one for a name and author search
 /// - an Open Library work record: `openlibrary-work.json`
 /// - openBD: an `openbd-` file
 /// - a cover: a `.png` or `.jpg` file
@@ -35,7 +36,9 @@ struct StubCatalog: HTTPTransport {
         let isPicture: (String) -> Bool = { $0.hasSuffix(".png") || $0.hasSuffix(".jpg") }
         switch (url.host(), url.path()) {
         case ("openlibrary.org", let path) where path.hasPrefix("/works/"): return { $0 == "openlibrary-work.json" }
-        case ("openlibrary.org", _): return { $0.hasPrefix("openlibrary-") && $0 != "openlibrary-work.json" }
+        case ("openlibrary.org", _):
+            let other = url.query()?.contains("isbn=") == true ? "openlibrary-search-" : "openlibrary-isbn-"
+            return { $0.hasPrefix("openlibrary-") && !$0.hasPrefix(other) && $0 != "openlibrary-work.json" }
         case ("api.openbd.jp", _): return { $0.hasPrefix("openbd-") }
         case ("covers.openlibrary.org", _), ("cover.openbd.jp", _): return isPicture
         default: return { _ in false }

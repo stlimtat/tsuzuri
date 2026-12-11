@@ -92,7 +92,7 @@ import Testing
 
         await finder.findByISBN()
 
-        guard case .found(let candidates, nil) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        guard case .found(let candidates, nil, byName: false) = finder.phase else { Issue.record("\(finder.phase)"); return }
         #expect(candidates.first?.metadata.title == "Pride and Prejudice")
     }
 
@@ -103,7 +103,7 @@ import Testing
 
         await finder.search()
 
-        guard case .found(let candidates, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        guard case .found(let candidates, _, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
         #expect(candidates.count > 1)
     }
 
@@ -115,6 +115,37 @@ import Testing
         await finder.findByISBN()
 
         #expect(finder.phase == .failed(error))
+    }
+
+    @Test func anISBNNoCatalogKnowsFallsBackToTheBooksNameAndAuthor() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-no-match.json", "openlibrary-search-hit.json"),
+                                    metadata: book)
+
+        await finder.findByISBN()
+
+        guard case .found(let candidates, nil, byName: true) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        #expect(candidates.contains { $0.metadata.identifiers.contains { $0.isbnText == "9780883017586" } },
+                "Each edition found by name brings its own ISBN")
+    }
+
+    @Test func anISBNNoCatalogKnowsIsNoMatchWhenTheNameFindsNothingEither() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-no-match.json", "openlibrary-search-no-match.json"),
+                                    metadata: book)
+
+        await finder.findByISBN()
+
+        #expect(finder.phase == .failed(.noMatch))
+    }
+
+    @Test func anISBNNoCatalogKnowsIsNoMatchWithoutANameToFallBackOn() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-no-match.json", "openlibrary-search-hit.json"),
+                                    metadata: book)
+        finder.title = ""
+        finder.author = " "
+
+        await finder.findByISBN()
+
+        #expect(finder.phase == .failed(.noMatch))
     }
 
     @Test func aCancelledLookupGoesBackToWhereItStarted() async {
@@ -134,7 +165,7 @@ import Testing
 
         await finder.findByISBN()
 
-        guard case .found(let candidates, .catalogFailed(.openBD)?) = finder.phase else {
+        guard case .found(let candidates, .catalogFailed(.openBD)?, _) = finder.phase else {
             Issue.record("\(finder.phase)"); return
         }
         #expect(candidates.first?.metadata.title == "Kokoro.")
@@ -192,7 +223,7 @@ import Testing
     @Test func aCandidatesCoverIsFetchedOnceAsJPEG() async throws {
         let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "p01-vertical-grid.png"), metadata: book)
         await finder.findByISBN()
-        guard case .found(let candidates, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        guard case .found(let candidates, _, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
         let candidate = try #require(candidates.first { $0.coverURL != nil })
 
         let cover = await finder.cover(of: candidate)
