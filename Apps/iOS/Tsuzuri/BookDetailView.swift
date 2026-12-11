@@ -1,3 +1,4 @@
+import BookLookup
 import ComicStructure
 import EPUBCore
 import PhotosUI
@@ -7,14 +8,16 @@ import SwiftUI
 struct BookDetailView: View {
     let id: Work.ID
     let model: LibraryModel
+    let lookup: BookLookup
     @State private var editor: BookEditor
     @FocusState private var focus: MetadataField?
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDiscard = false
 
-    init(id: Work.ID, model: LibraryModel) {
+    init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
         self.id = id
         self.model = model
+        self.lookup = lookup
         _editor = State(initialValue: BookEditor(id, in: model))
     }
 

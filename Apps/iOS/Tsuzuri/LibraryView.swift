@@ -1,3 +1,4 @@
+import BookLookup
 import ComicStructure
 import Persistence
 import SwiftUI
@@ -7,6 +8,7 @@ enum LibraryStyle: String { case grid, list }
 
 struct LibraryView: View {
     let model: LibraryModel
+    let lookup: BookLookup
     /// What Import EPUBs imports instead of showing the Files picker: a UI test's fixtures (Debug builds only).
     var fixtureEPUBs: [URL]?
 
@@ -95,7 +97,7 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
-            .navigationDestination(item: $viewingBook) { BookDetailView(id: $0, model: model) }
+            .navigationDestination(item: $viewingBook) { BookDetailView(id: $0, model: model, lookup: lookup) }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
             .sheet(isPresented: $showingAbout) { AboutSheet() }

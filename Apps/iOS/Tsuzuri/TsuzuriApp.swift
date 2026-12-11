@@ -1,3 +1,4 @@
+import BookLookup
 import CloudKit
 import Persistence
 import SwiftUI
@@ -10,7 +11,7 @@ struct TsuzuriApp: App {
     var body: some Scene {
         WindowGroup {
             if let library {
-                LibraryView(model: library.model, fixtureEPUBs: library.fixtureEPUBs)
+                LibraryView(model: library.model, lookup: library.lookup, fixtureEPUBs: library.fixtureEPUBs)
                     .defaultAppStorage(library.defaults)
             } else {
                 ContentUnavailableView("The Library could not be opened.", systemImage: "exclamationmark.triangle")
@@ -27,7 +28,8 @@ struct TsuzuriApp: App {
 ///
 /// A UI test launch (`LibraryLaunch.uiTesting`, Debug builds only) opens its own Library with iCloud unavailable,
 /// and its own app storage, so no test sees another's view settings or recently opened Works. It can name fixture
-/// EPUBs, bundled in Debug builds only, for Import EPUBs to import.
+/// EPUBs, bundled in Debug builds only, for Import EPUBs to import, and recorded catalog responses for lookups to get,
+/// so that it never reaches a catalog.
 ///
 /// No push: remote changes arrive when the app becomes active (and on pull to refresh), not while it is open.
 @MainActor
@@ -37,19 +39,22 @@ final class SyncedLibrary {
     let defaults: UserDefaults
     /// What Import EPUBs imports in a UI test launch that names fixtures, instead of showing the Files picker.
     private(set) var fixtureEPUBs: [URL]?
+    /// Finds book metadata in the catalogs, or in a UI test launch in the recorded responses it names.
+    private(set) var lookup = BookLookup(transport: URLSessionTransport(infoDictionary: Bundle.main.infoDictionary ?? [:]))
     private let store: CloudLibraryStore
     private var tasks: [Task<Void, Never>] = []
 
     static func open() -> SyncedLibrary? {
         #if DEBUG
         let process = ProcessInfo.processInfo
-        if case .uiTesting(let root, let seeded, let imports) = LibraryLaunch(
+        if case .uiTesting(let root, let seeded, let imports, let catalog) = LibraryLaunch(
             arguments: process.arguments, environment: process.environment, temporaryDirectory: .temporaryDirectory) {
             guard let store = try? CloudLibraryStore(root: root, records: UnavailableICloud(), files: UnavailableICloud()),
                   let defaults = UserDefaults(suiteName: "TsuzuriUITesting.\(root.lastPathComponent)")
             else { return nil }
             let library = SyncedLibrary(store: store, root: root, defaults: defaults)
             if !imports.isEmpty { library.fixtureEPUBs = imports.map { Bundle.main.bundleURL.appending(path: $0) } }
+            library.lookup = BookLookup(transport: StubCatalog(names: catalog, in: [Bundle.main.bundleURL]))
             if seeded, let page = Bundle.main.url(forResource: "p01-vertical-grid", withExtension: "png") {
                 library.tasks.append(Task { [model = library.model] in
                     try? await LibrarySeed.seedIfEmpty(store, samplePage: page)

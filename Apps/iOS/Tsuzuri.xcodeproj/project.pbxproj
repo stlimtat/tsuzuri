@@ -13,6 +13,10 @@
 		A10000000000000000000065 /* epub2-reflowable.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000061 /* epub2-reflowable.epub */; };
 		A10000000000000000000066 /* drm-rights.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000062 /* drm-rights.epub */; };
 		A10000000000000000000067 /* bad-corrupt-package.epub in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000063 /* bad-corrupt-package.epub */; };
+		A100000000000000000000B0 /* openlibrary-isbn-hit.json in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A0 /* openlibrary-isbn-hit.json */; };
+		A100000000000000000000B1 /* openlibrary-work.json in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A1 /* openlibrary-work.json */; };
+		A100000000000000000000B2 /* openlibrary-isbn-no-match.json in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A2 /* openlibrary-isbn-no-match.json */; };
+		A100000000000000000000B3 /* openlibrary-search-hit.json in Resources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000A3 /* openlibrary-search-hit.json */; };
 		A10000000000000000000024 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000020 /* ComicStructure */; };
 		A10000000000000000000025 /* Persistence in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000021 /* Persistence */; };
 		A10000000000000000000026 /* ComicStructure in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000022 /* ComicStructure */; };
@@ -43,6 +47,10 @@
 		A10000000000000000000061 /* epub2-reflowable.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = epub2-reflowable.epub; path = ../../Fixtures/epub/epub2-reflowable.epub; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000062 /* drm-rights.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = drm-rights.epub; path = ../../Fixtures/epub/drm-rights.epub; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000063 /* bad-corrupt-package.epub */ = {isa = PBXFileReference; lastKnownFileType = file; name = bad-corrupt-package.epub; path = ../../Fixtures/epub/bad-corrupt-package.epub; sourceTree = SOURCE_ROOT; };
+		A100000000000000000000A0 /* openlibrary-isbn-hit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "openlibrary-isbn-hit.json"; path = "../../Fixtures/catalog/openlibrary-isbn-hit.json"; sourceTree = SOURCE_ROOT; };
+		A100000000000000000000A1 /* openlibrary-work.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "openlibrary-work.json"; path = "../../Fixtures/catalog/openlibrary-work.json"; sourceTree = SOURCE_ROOT; };
+		A100000000000000000000A2 /* openlibrary-isbn-no-match.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "openlibrary-isbn-no-match.json"; path = "../../Fixtures/catalog/openlibrary-isbn-no-match.json"; sourceTree = SOURCE_ROOT; };
+		A100000000000000000000A3 /* openlibrary-search-hit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "openlibrary-search-hit.json"; path = "../../Fixtures/catalog/openlibrary-search-hit.json"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000009 /* Tsuzuri.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tsuzuri.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000000A /* TsuzuriTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000051 /* TsuzuriUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TsuzuriUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -104,6 +112,10 @@
 				A10000000000000000000061 /* epub2-reflowable.epub */,
 				A10000000000000000000062 /* drm-rights.epub */,
 				A10000000000000000000063 /* bad-corrupt-package.epub */,
+				A100000000000000000000A0 /* openlibrary-isbn-hit.json */,
+				A100000000000000000000A1 /* openlibrary-work.json */,
+				A100000000000000000000A2 /* openlibrary-isbn-no-match.json */,
+				A100000000000000000000A3 /* openlibrary-search-hit.json */,
 				A10000000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -247,6 +259,10 @@
 				A10000000000000000000065 /* epub2-reflowable.epub in Resources */,
 				A10000000000000000000066 /* drm-rights.epub in Resources */,
 				A10000000000000000000067 /* bad-corrupt-package.epub in Resources */,
+				A100000000000000000000B0 /* openlibrary-isbn-hit.json in Resources */,
+				A100000000000000000000B1 /* openlibrary-work.json in Resources */,
+				A100000000000000000000B2 /* openlibrary-isbn-no-match.json in Resources */,
+				A100000000000000000000B3 /* openlibrary-search-hit.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -346,6 +362,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Tsuzuri-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Tsuzuri;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tsuzuri uses the camera only to read the ISBN barcode on a printed copy.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -368,10 +385,11 @@
 				CODE_SIGN_ENTITLEMENTS = Tsuzuri.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				EXCLUDED_SOURCE_FILE_NAMES = "*.epub";
+				EXCLUDED_SOURCE_FILE_NAMES = "*.epub openlibrary-*.json";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Tsuzuri-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Tsuzuri;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Tsuzuri uses the camera only to read the ISBN barcode on a printed copy.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
