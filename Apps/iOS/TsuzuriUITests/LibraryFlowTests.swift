@@ -1087,6 +1087,10 @@ final class LibraryFlowTests: XCTestCase {
     /// bar's text button (a sheet's Done) as not scaling with Dynamic Type, which bar buttons never do: they show the
     /// Large Content Viewer on a long press instead. And it reports the contrast of a disabled button, which is meant to
     /// look dimmed and which accessibility guidelines exempt.
+    ///
+    /// The audit also scrolls a tall page itself and can judge text's contrast at one scroll position while reporting it
+    /// at another, which at the largest text sizes flags plain black text on the page's background. So text it flags is
+    /// measured again as it shows now, and fails only below the 4.5:1 that WCAG asks of body text.
     private func audit(_ types: XCUIAccessibilityAuditType = .all, scalingAbove limit: CGFloat = .infinity,
                        contrastWithin shown: CGRect = .infinite) throws {
         try app.performAccessibilityAudit(for: types) { [app] issue in
@@ -1094,6 +1098,7 @@ final class LibraryFlowTests: XCTestCase {
             switch issue.auditType {
             case .contrast:
                 return element.elementType == .button && !element.isEnabled || !shown.contains(element.frame)
+                    || element.elementType == .staticText && Self.contrastShown(by: element) >= 4.5
             case .textClipped: return element.elementType == .searchField
             case .dynamicType:
                 return element.frame.minY > limit || element.elementType == .button
@@ -1102,5 +1107,33 @@ final class LibraryFlowTests: XCTestCase {
             default: return false
             }
         }
+    }
+
+    /// The contrast ratio, as WCAG defines it, between the darkest and the lightest pixels the element shows now: for a
+    /// line of text, its letters against its background.
+    private static func contrastShown(by element: XCUIElement) -> CGFloat {
+        guard let image = element.screenshot().image.cgImage else { return 0 }
+        let (width, height) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0 }
+        func linear(_ channel: UInt8) -> CGFloat {
+            let value = CGFloat(channel) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        var (darkest, lightest) = (CGFloat(1), CGFloat(0))
+        for pixel in stride(from: 0, to: pixels.count, by: 4) {
+            let luminance = 0.2126 * linear(pixels[pixel]) + 0.7152 * linear(pixels[pixel + 1])
+                + 0.0722 * linear(pixels[pixel + 2])
+            (darkest, lightest) = (min(darkest, luminance), max(lightest, luminance))
+        }
+        return (lightest + 0.05) / (darkest + 0.05)
     }
 }
