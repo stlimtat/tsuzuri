@@ -12,6 +12,7 @@ struct FindMetadataView: View {
     @State private var reviewing: Int?
     @State private var readingBarcode = false
     @Environment(\.dismiss) private var dismiss
+    private static let results = "results"
 
     init(editor: BookEditor, lookup: BookLookup) {
         self.editor = editor
@@ -20,10 +21,17 @@ struct FindMetadataView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                isbnSection
-                nameSection
-                results
+            ScrollViewReader { page in
+                FormPage {
+                    isbnSection
+                    nameSection
+                    results.id(Self.results)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                // At the larger text sizes the result is below the screen's edge, where it would go unseen.
+                .onChange(of: finder.phase) {
+                    if finder.phase != .idle { withAnimation { page.scrollTo(Self.results, anchor: .top) } }
+                }
             }
             .navigationTitle("Find Metadata")
             .navigationBarTitleDisplayMode(.inline)
@@ -48,18 +56,13 @@ struct FindMetadataView: View {
     }
 
     private var isbnSection: some View {
-        Section {
-            TextField("ISBN", text: $finder.isbnText)
+        FormSection("ISBN") {
+            LookupField("ISBN", text: $finder.isbnText, identifier: "lookupISBN") { Task { await finder.findByISBN() } }
                 .keyboardType(.numbersAndPunctuation)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
-                .submitLabel(.search)
-                .onSubmit { Task { await finder.findByISBN() } }
-                .accessibilityIdentifier("lookupISBN")
             if finder.isbnCheck == .invalid {
-                Label("This isn’t a valid ISBN.", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("lookupISBNProblem")
+                ProblemLabel(text: Text("This isn’t a valid ISBN.")).accessibilityIdentifier("lookupISBNProblem")
             }
             Button("Find by ISBN", systemImage: "magnifyingglass") { Task { await finder.findByISBN() } }
                 .disabled(!finder.canFindByISBN)
@@ -69,28 +72,18 @@ struct FindMetadataView: View {
                     .disabled(finder.phase == .searching)
                     .accessibilityIdentifier("readBarcode")
             }
-        } header: {
-            Text("ISBN")
         }
     }
 
     private var nameSection: some View {
-        Section {
-            TextField("Title", text: $finder.title)
-                .submitLabel(.search)
-                .onSubmit { Task { await finder.search() } }
-                .accessibilityIdentifier("lookupTitle")
-            TextField("Author", text: $finder.author)
-                .submitLabel(.search)
-                .onSubmit { Task { await finder.search() } }
-                .accessibilityIdentifier("lookupAuthor")
+        FormSection("Name and Author") {
+            LookupField("Title", text: $finder.title, identifier: "lookupTitle") { Task { await finder.search() } }
+            LookupField("Author", text: $finder.author, identifier: "lookupAuthor") { Task { await finder.search() } }
             Button("Search by Name and Author", systemImage: "magnifyingglass") { Task { await finder.search() } }
                 .disabled(!finder.canSearch)
                 .accessibilityIdentifier("searchByName")
-        } header: {
-            Text("Name and Author")
-        } footer: {
             Text("Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.")
+                .font(.footnote)
                 .accessibilityIdentifier("lookupPrivacy")
         }
     }
@@ -100,11 +93,11 @@ struct FindMetadataView: View {
         case .idle:
             EmptyView()
         case .searching:
-            Section {
-                ProgressView("Searching…").frame(maxWidth: .infinity).accessibilityIdentifier("lookupProgress")
+            FormSection {
+                ProgressView("Searching…").frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("lookupProgress")
             }
         case .failed(let error):
-            Section {
+            FormSection {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: error.headline).font(.headline)
                     Text(verbatim: error.explanation)
@@ -113,18 +106,56 @@ struct FindMetadataView: View {
                 .accessibilityIdentifier("lookupMessage")
             }
         case .found(let candidates, let warning):
-            Section {
+            FormSection("Matches") {
                 if warning != nil {
-                    Label("openBD didn’t answer, so these come from Open Library.", systemImage: "exclamationmark.triangle")
+                    ProblemLabel(text: Text("openBD didn’t answer, so these come from Open Library."))
                         .accessibilityIdentifier("lookupWarning")
                 }
                 ForEach(candidates.indices, id: \.self) { index in
                     Button { reviewing = index } label: { CandidateRow(candidate: candidates[index], finder: finder) }
                         .accessibilityIdentifier("candidate")
                 }
-            } header: {
-                Text("Matches")
             }
+        }
+    }
+}
+
+/// A search field under its label. It wraps rather than hide part of a long name, and Return searches instead of starting
+/// a new line.
+private struct LookupField: View {
+    let label: LocalizedStringKey
+    @Binding var text: String
+    let identifier: String
+    let submit: () -> Void
+    @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(_ label: LocalizedStringKey, text: Binding<String>, identifier: String, submit: @escaping () -> Void) {
+        self.label = label
+        _text = text
+        self.identifier = identifier
+        self.submit = submit
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            FieldLabel(label).accessibilityHidden(true)
+            TextField(label, text: singleLine, prompt: Text(verbatim: ""), axis: .vertical)
+                .focused($focused)
+                .submitLabel(.search)
+                .accessibilityLabel(Text(label))
+                .accessibilityIdentifier(identifier)
+                // A wrapping field keeps its height when the text size goes down, unless it is made anew.
+                .id(dynamicTypeSize)
+        }
+    }
+
+    private var singleLine: Binding<String> {
+        Binding { text } set: { new in
+            guard new.contains(where: \.isNewline) else { return text = new }
+            text = new.split(whereSeparator: \.isNewline).joined(separator: " ")
+            focused = false
+            submit()
         }
     }
 }
@@ -154,10 +185,12 @@ private struct CandidateRow: View {
                 }
                 let edition = [candidate.metadata.publisher, candidate.year.map(String.init)].compactMap { $0 }
                 if !edition.isEmpty {
-                    Text(verbatim: edition.joined(separator: " · ")).foregroundStyle(.secondary)
+                    Text(verbatim: edition.joined(separator: " · ")).font(.subheadline)
                 }
             }
-            .foregroundStyle(.primary)
+            // In a button, the primary style is its tint, which is too light for text.
+            .foregroundStyle(Color.primary)
+            .multilineTextAlignment(.leading)
         }
         .accessibilityElement(children: .combine)
         .task(id: candidate.coverURL) {
@@ -179,13 +212,15 @@ private struct MetadataReviewView: View {
     var body: some View {
         Group {
             if let review {
-                Form {
-                    ForEach(review.rows) { row in
-                        Toggle(isOn: Binding { row.isTaken } set: { self.review?.setTaken(row.field, $0) }) {
-                            ReviewRowLabel(row: row, editor: editor, foundCover: review.foundCover)
+                FormPage {
+                    FormSection {
+                        ForEach(review.rows) { row in
+                            Toggle(isOn: Binding { row.isTaken } set: { self.review?.setTaken(row.field, $0) }) {
+                                ReviewRowLabel(row: row, editor: editor, foundCover: review.foundCover)
+                            }
+                            .disabled(row.isUnchanged)
+                            .accessibilityIdentifier("take-\(row.field)")
                         }
-                        .disabled(row.isUnchanged)
-                        .accessibilityIdentifier("take-\(row.field)")
                     }
                 }
             } else {
@@ -229,14 +264,14 @@ private struct ReviewRowLabel: View {
                 value("Found", row.found)
             }
             if row.isUnchanged {
-                Label("Unchanged", systemImage: "equal.circle").foregroundStyle(.secondary).font(.subheadline)
+                Label("Unchanged", systemImage: "equal.circle").font(.subheadline)
             }
         }
     }
 
     private func value(_ name: LocalizedStringKey, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(name).font(.subheadline.weight(.semibold))
             Text(verbatim: text).lineLimit(6)
         }
     }
@@ -251,11 +286,12 @@ private struct ReviewCovers: View {
     @Environment(\.displayScale) private var displayScale
     private static let height: CGFloat = 140
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        ViewThatFits {
-            HStack(alignment: .top, spacing: 16) { covers }
-            VStack(alignment: .leading, spacing: 12) { covers }
-        }
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        layout { covers }
         .task {
             let size = Int(Self.height * displayScale)
             current = await editor.coverPicture(maxPixelSize: size)
@@ -272,7 +308,7 @@ private struct ReviewCovers: View {
 
     private func cover(_ name: LocalizedStringKey, _ picture: CGImage?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(name).font(.subheadline.weight(.semibold))
             if let picture {
                 Image(decorative: picture, scale: displayScale).resizable().scaledToFit()
                     .frame(maxHeight: Self.height)

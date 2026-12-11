@@ -123,7 +123,8 @@ private struct MetadataForm: View {
             contributors
         }
         .scrollDismissesKeyboard(.immediately)
-        .sheet(isPresented: $findingMetadata) { FindMetadataView(editor: editor, lookup: lookup) }
+        // The review shows two covers and long descriptions side by side, which an iPad's form sheet has no room for.
+        .sheet(isPresented: $findingMetadata) { FindMetadataView(editor: editor, lookup: lookup).presentationSizing(.page) }
         .sheet(item: $choosingLanguage) { slot in
             LanguagePicker { tag in
                 editor.edit {
