@@ -47,6 +47,11 @@ expect fail "encryption flag is not NO" "$a" "$sha"
 a="$(fixture no-icon)"; plutil -remove CFBundleIcons "$a/Products/Applications/Tsuzuri.app/Info.plist"
 expect fail "app has no icon" "$a" "$sha"
 
+a="$(fixture beta-icon)"; plutil -replace CFBundleIcons -json '{"CFBundlePrimaryIcon":{"CFBundleIconName":"AppIcon-Beta"}}' "$a/Products/Applications/Tsuzuri.app/Info.plist"
+expect pass "TestFlight archive carries the BETA icon" "$a" "$sha" 42 AppIcon-Beta
+a="$(fixture good)"
+expect fail "TestFlight archive carries the clean App Store icon" "$a" "$sha" 42 AppIcon-Beta
+
 a="$(fixture no-privacy)"; rm "$a/Products/Applications/Tsuzuri.app/PrivacyInfo.xcprivacy"
 expect fail "app has no privacy manifest" "$a" "$sha"
 

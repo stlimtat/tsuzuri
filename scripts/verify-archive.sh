@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Fails unless the archived app is the one the release workflow meant to build and is ready for App Store Connect.
-# Usage: scripts/verify-archive.sh <path/to/Tsuzuri.xcarchive> <expected commit SHA> [expected build number]
+# Usage: scripts/verify-archive.sh <path/to/Tsuzuri.xcarchive> <expected commit SHA> [expected build number] [expected app icon]
 set -euo pipefail
 
 archive="${1:?usage: $0 <xcarchive> <commit SHA> [build number]}"
 expected_commit="${2:?usage: $0 <xcarchive> <commit SHA> [build number]}"
 expected_build="${3:-}"
+expected_icon="${4:-}"
 app="$archive/Products/Applications/Tsuzuri.app"
 plist="$app/Info.plist"
 status=0
@@ -22,7 +23,9 @@ if [[ -n "$expected_build" ]]; then
 fi
 
 [[ "$(value ITSAppUsesNonExemptEncryption)" == false ]] || fail "Info.plist ITSAppUsesNonExemptEncryption is not NO"
-[[ -n "$(value CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" ]] || fail "Info.plist names no app icon"
+icon="$(value CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)"
+[[ -n "$icon" ]] || fail "Info.plist names no app icon"
+[[ -z "$expected_icon" || "$icon" == "$expected_icon" ]] || fail "The app icon is '$icon', expected '$expected_icon'"
 [[ -f "$app/PrivacyInfo.xcprivacy" ]] || fail "The app has no PrivacyInfo.xcprivacy"
 
 [[ $status -eq 0 ]] && echo "Archive verified: commit $commit${expected_build:+, build $expected_build}."

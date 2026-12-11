@@ -75,6 +75,7 @@ jobs:
           echo "PROFILE_UUID=$profile_uuid" >> "$GITHUB_ENV"
           echo "TEAM_ID=$team_id" >> "$GITHUB_ENV"
 
+      # TestFlight builds carry the BETA icon; an App Store build archives with the clean AppIcon of the Release configuration.
       - name: Archive (signed, build ${{ github.run_number }}, commit ${{ github.sha }})
         run: |
           set -euo pipefail
@@ -82,11 +83,12 @@ jobs:
             -project Apps/iOS/Tsuzuri.xcodeproj -scheme Tsuzuri -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" TSUZURI_COMMIT="$GITHUB_SHA" \
+            ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon-Beta \
             CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" \
             TSUZURI_PROVISIONING_PROFILE="$PROFILE_UUID" OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN"
 
       - name: Verify the archive carries this commit and build number
-        run: scripts/verify-archive.sh "$ARCHIVE" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER"
+        run: scripts/verify-archive.sh "$ARCHIVE" "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" AppIcon-Beta
 
       - name: Export and upload to App Store Connect
         env:
