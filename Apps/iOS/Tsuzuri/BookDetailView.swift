@@ -13,6 +13,14 @@ struct BookDetailView: View {
     @FocusState private var focus: MetadataField?
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDiscard = false
+    @State private var confirmingSaveFirst = false
+    /// The copy the share sheet is showing.
+    @State private var sharing: SharedFile?
+    /// The Apple Books guide on show.
+    @State private var guide: GuidePresentation?
+    /// The copy to share once the guide is closed.
+    @State private var sharingAfterGuide: SharedFile?
+    @AppStorage("sawBooksGuide") private var sawGuide = false
 
     init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
         self.id = id
@@ -27,7 +35,7 @@ struct BookDetailView: View {
             case .opening:
                 ProgressView()
             case .editing:
-                MetadataForm(editor: editor, lookup: lookup, focus: $focus)
+                MetadataForm(editor: editor, lookup: lookup, focus: $focus, share: share) { guide = GuidePresentation(then: nil) }
                     .disabled(editor.isSaving)
             case .unavailable(let problem):
                 ContentUnavailableView {
@@ -52,6 +60,35 @@ struct BookDetailView: View {
             Button("Discard Changes", role: .destructive) { dismiss() }
             Button("Keep Editing", role: .cancel) {}
         }
+        .alert(editor.canSave ? "Save Before Sharing?" : "Can’t Share Yet", isPresented: $confirmingSaveFirst) {
+            if editor.canSave {
+                Button("Save and Share") { Task { present(await editor.saveAndShareCopy()) } }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK") {}
+            }
+        } message: {
+            if editor.canSave {
+                Text("What you share is the saved EPUB, so your edits are saved first.")
+            } else {
+                Text("What you share is the saved EPUB. Fix what stops your edits from being saved, or undo them, then share.")
+            }
+        }
+        // The guide is shown from its own value, so it knows as it opens whether a share follows.
+        .sheet(item: $guide, onDismiss: {
+            sharing = sharingAfterGuide
+            sharingAfterGuide = nil
+        }) { guide in
+            BooksGuide(continuesToShare: guide.then != nil)
+        }
+        .sheet(item: $sharing) { file in
+            ShareSheet(url: file.url) {
+                sharing = nil
+                BookShare.discard(file.url)
+            }
+                .presentationDetents([.medium, .large])
+                .ignoresSafeArea()
+        }
         .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil } set: { if !$0 { editor.notice = nil } }) {
             Button("OK") {}
         } message: {
@@ -60,6 +97,28 @@ struct BookDetailView: View {
     }
 
     private var asksBeforeLeaving: Bool { editor.hasUnsavedChanges || editor.isSaving }
+
+    private func share() {
+        focus = nil
+        guard !editor.hasUnsavedChanges else {
+            confirmingSaveFirst = true
+            return
+        }
+        Task { present(await editor.shareCopy()) }
+    }
+
+    /// Shows the share sheet with the copy, after the Apple Books guide the first time.
+    private func present(_ copy: URL?) {
+        guard let copy else { return }
+        if sawGuide {
+            sharing = SharedFile(url: copy)
+        } else {
+            sawGuide = true
+            let file = SharedFile(url: copy)
+            sharingAfterGuide = file
+            guide = GuidePresentation(then: file)
+        }
+    }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if asksBeforeLeaving {
@@ -103,6 +162,8 @@ private struct MetadataForm: View {
     let focus: FocusState<MetadataField?>.Binding
     @State private var choosingLanguage: LanguageSlot?
     @State private var findingMetadata = false
+    let share: () -> Void
+    let showGuide: () -> Void
 
     var body: some View {
         FormPage {
@@ -112,6 +173,10 @@ private struct MetadataForm: View {
                     findingMetadata = true
                 }
                 .accessibilityIdentifier("findMetadata")
+                // In the form, not the navigation bar, which on an iPhone has no room left beside the title.
+                Button("Share EPUB", systemImage: "square.and.arrow.up", action: share)
+                    .disabled(!editor.canShare)
+                    .accessibilityIdentifier("shareWork")
             }
             CoverSection(editor: editor)
             titles
@@ -121,6 +186,10 @@ private struct MetadataForm: View {
             description
             subjects
             contributors
+            FormSection {
+                Button("About Sharing to Apple Books", systemImage: "questionmark.circle", action: showGuide)
+                    .accessibilityIdentifier("booksGuideLink")
+            }
         }
         .scrollDismissesKeyboard(.immediately)
         // The review shows two covers and long descriptions side by side, which an iPad's form sheet has no room for.
@@ -509,6 +578,76 @@ private struct LanguagePicker: View {
             .navigationTitle("Language")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Cancel") { dismiss() } }
+        }
+    }
+}
+
+/// The Apple Books guide, and the copy to share once it is closed, if any.
+private struct GuidePresentation: Identifiable {
+    let id = UUID()
+    let then: SharedFile?
+}
+
+/// A copy of a saved EPUB that the share sheet shows.
+private struct SharedFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// The system's share sheet with one file. `done` runs once the user has shared it or closed the sheet.
+private struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let done: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in done() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// What to know before sharing to Apple Books, which adds a copy rather than replacing the one it has. Shown on the
+/// first share, and from the help link under the form.
+private struct BooksGuide: View {
+    /// Closing the guide goes on to the share sheet.
+    let continuesToShare: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            FormPage {
+                FormSection {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Apple Books Adds a New Copy").font(.headline)
+                            Text("Books doesn’t replace a copy it already has. Each time you share to Books, it adds another.")
+                        }
+                    } icon: { Image(systemName: "plus.square.on.square") }
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Remove the Old Copy").font(.headline)
+                            Text("In Books, touch and hold the old copy, then choose Remove.")
+                        }
+                    } icon: { Image(systemName: "trash") }
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Other Apps").font(.headline)
+                            Text("Kobo, Files and other apps get the same EPUB, with your saved edits in it.")
+                        }
+                    } icon: { Image(systemName: "square.and.arrow.up") }
+                }
+            }
+            .accessibilityIdentifier("booksGuide")
+            .navigationTitle("Sharing to Apple Books")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(continuesToShare ? "Continue" : "Done") { dismiss() }
+                        .accessibilityIdentifier("closeBooksGuide")
+                }
+            }
         }
     }
 }

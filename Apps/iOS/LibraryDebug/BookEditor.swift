@@ -205,6 +205,32 @@ final class BookEditor {
         saving = nil
     }
 
+    // MARK: Sharing
+
+    var canShare: Bool { state == .editing && !isSaving && !isSharing }
+    /// A copy to share is being made, which can take a while when the EPUB has to be downloaded first.
+    private(set) var isSharing = false
+
+    /// A temporary copy of the saved EPUB to share; nil while there are unsaved edits, which the copy wouldn't have,
+    /// while another share is under way, or when it can't be made, and then `notice` says why.
+    func shareCopy() async -> URL? {
+        guard canShare, !hasUnsavedChanges else { return nil }
+        isSharing = true
+        defer { isSharing = false }
+        do throws(BookProblem) {
+            return try await library.shareCopy(of: id)
+        } catch {
+            notice = error
+            return nil
+        }
+    }
+
+    /// Saves the edits, then shares the EPUB as saved; nil when the edits can't be saved.
+    func saveAndShareCopy() async -> URL? {
+        await save()
+        return await shareCopy()
+    }
+
     private func write(_ book: OpenBook) async {
         do throws(BookProblem) {
             var edited = book

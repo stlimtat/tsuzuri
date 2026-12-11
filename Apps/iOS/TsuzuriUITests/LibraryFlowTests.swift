@@ -624,6 +624,65 @@ final class LibraryFlowTests: XCTestCase {
         try auditFindMetadataAndReview(atForcedTextSize: true)
     }
 
+    // MARK: - Sharing
+
+    func testTheFirstShareShowsTheAppleBooksGuideThenTheSavedEPUB() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+
+        app.buttons["shareWork"].tap()
+        XCTAssertTrue(element("booksGuide").waitForExistence(timeout: Self.timeout), "No Apple Books guide on the first share")
+        XCTAssertEqual(app.buttons["closeBooksGuide"].label, "Continue", "Closing the guide goes on to share")
+        app.buttons["closeBooksGuide"].tap()
+        XCTAssertTrue(waitForShareSheet(holding: "A Study in Scarlet"), "No share sheet with the EPUB")
+        closeShareSheet()
+
+        app.buttons["shareWork"].tap()
+        XCTAssertTrue(waitForShareSheet(holding: "A Study in Scarlet"), "No share sheet on the second share")
+        XCTAssertFalse(element("booksGuide").exists, "The guide shows only on the first share")
+        closeShareSheet()
+
+        // The guide stays reachable from the help link under the form.
+        scroll(to: "booksGuideLink").tap()
+        XCTAssertTrue(element("booksGuide").waitForExistence(timeout: Self.timeout), "The help link doesn't show the guide")
+        XCTAssertEqual(app.buttons["closeBooksGuide"].label, "Done")
+        app.buttons["closeBooksGuide"].tap()
+        XCTAssertTrue(element("booksGuide").waitForNonExistence(timeout: Self.timeout))
+        XCTAssertFalse(shareSheet.exists, "Closing the guide from the help link must not share")
+    }
+
+    func testSharingWithUnsavedEditsOffersToSaveFirst() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+        replaceText(of: "titleField", with: "A Study in Pink")
+
+        app.buttons["shareWork"].tap()
+        let alert = app.alerts["Save Before Sharing?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout), "No offer to save first")
+        alert.buttons["Cancel"].tap()
+        XCTAssertFalse(shareSheet.exists, "Cancel shared anyway")
+        XCTAssertTrue(saveMetadata.isEnabled, "Cancel saved anyway")
+
+        app.buttons["shareWork"].tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        alert.buttons["Save and Share"].tap()
+        XCTAssertTrue(element("booksGuide").waitForExistence(timeout: Self.timeout))
+        XCTAssertEqual(app.buttons["closeBooksGuide"].label, "Continue")
+        app.buttons["closeBooksGuide"].tap()
+        XCTAssertTrue(waitForShareSheet(holding: "A Study in Pink"), "The share sheet shows '\(caption.label)', not the saved title")
+        closeShareSheet()
+        XCTAssertFalse(saveMetadata.isEnabled, "The edits weren't saved")
+
+        // Edits that can't be saved can't be shared either: a blank name.
+        replaceText(of: "titleField", with: "")
+        app.buttons["shareWork"].tap()
+        let cannot = app.alerts["Can’t Share Yet"]
+        XCTAssertTrue(cannot.waitForExistence(timeout: Self.timeout), "No word on why it can't share")
+        cannot.buttons["OK"].tap()
+        XCTAssertFalse(shareSheet.exists, "Shared a file without the edits")
+        XCTAssertFalse(element("booksGuide").exists)
+    }
+
     // MARK: - Seeded Library: books, sort, search, filter, layout
 
     func testBooksShowTheirAuthors() {
@@ -719,6 +778,21 @@ final class LibraryFlowTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// The system's share sheet.
+    private var shareSheet: XCUIElement { app.otherElements["ActivityListView"] }
+    /// The share sheet's header, which names the shared file.
+    private var caption: XCUIElement { shareSheet.descendants(matching: .any)["LP.CaptionBar.TopCaption"] }
+
+    /// Whether the share sheet appears with a file named from `title`, which its header shows.
+    private func waitForShareSheet(holding title: String) -> Bool {
+        return caption.waitForExistence(timeout: Self.timeout) && eventually { caption.label.hasPrefix(title) }
+    }
+
+    private func closeShareSheet() {
+        shareSheet.descendants(matching: .any)["header.closeButton"].tap()
+        XCTAssertTrue(shareSheet.waitForNonExistence(timeout: Self.timeout), "The share sheet stayed open")
+    }
+
     private var workRows: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "workRow") }
     private var workRow: XCUIElement { workRows.firstMatch }
     /// The shown Work whose name is `name`.
@@ -813,7 +887,8 @@ final class LibraryFlowTests: XCTestCase {
         for _ in 0..<15 {
             let top = app.navigationBars.firstMatch.frame.maxY + 8
             let keyboard = app.keyboards.firstMatch
-            let bottom = (keyboard.exists ? keyboard.frame.minY : app.frame.maxY) - 40
+            // The keyboard's frame leaves out the bar of suggestions drawn above its keys, about 45 points tall.
+            let bottom = (keyboard.exists ? keyboard.frame.minY - 50 : app.frame.maxY) - 40
             let middle = element.exists ? element.frame.midY : .infinity
             if middle > top && middle < bottom { return element }
             if middle <= top { drag(from: top + 20, to: bottom - 20) } else { drag(from: bottom - 20, to: top + 60) }
