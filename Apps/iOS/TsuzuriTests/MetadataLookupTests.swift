@@ -37,6 +37,20 @@ import Testing
         }
     }
 
+    /// Answers its first request with `first`, then as `transport` does.
+    private final class AnswersFirst: HTTPTransport, @unchecked Sendable {
+        private let first: HTTPResponse
+        private let transport: any HTTPTransport
+        private let lock = NSLock()
+        private var answered = false
+        init(_ first: HTTPResponse, then transport: any HTTPTransport) { self.first = first; self.transport = transport }
+
+        func get(_ request: HTTPRequest) async throws -> HTTPResponse {
+            let isFirst = lock.withLock { defer { answered = true }; return !answered }
+            return isFirst ? first : try await transport.get(request)
+        }
+    }
+
     // MARK: The query
 
     @Test func theQueryStartsFromTheBooksISBNNameAndFirstAuthor() {
@@ -164,6 +178,17 @@ import Testing
         guard case .image? = await finder.cover(of: candidate) else { Issue.record("No cover the second time"); return }
     }
 
+    @Test func aCoverThatIsNotAPictureIsNotFetchedAgain() async {
+        let transport = AnswersFirst(HTTPResponse(status: 200, body: Data("not a picture".utf8)), then: StubCatalog(
+            names: ["p01-vertical-grid.png"], in: [StubCatalogTests.page.deletingLastPathComponent()]))
+        let finder = MetadataFinder(lookup: BookLookup(transport: transport), metadata: book)
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "X"), catalog: .openLibrary,
+                                          coverURL: URL(string: "https://covers.openlibrary.org/b/id/1-L.jpg"), year: nil)
+
+        #expect(await finder.cover(of: candidate) == nil)
+        #expect(await finder.cover(of: candidate) == nil, "A cover that isn't a picture would be fetched again")
+    }
+
     @Test func aCandidatesCoverIsFetchedOnceAsJPEG() async throws {
         let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "p01-vertical-grid.png"), metadata: book)
         await finder.findByISBN()
@@ -205,6 +230,19 @@ import Testing
         let applied = review.applied(to: BookMetadata(title: "Kokoro", sortTitle: "Kokoro"))
 
         #expect(applied.title == "こころ" && applied.sortTitle == "ココロ")
+    }
+
+    @Test func theSortTitleIsTakenWithItsTitle() throws {
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "こころ", sortTitle: "ココロ"), catalog: .openBD,
+                                          coverURL: nil, year: nil)
+        var review = MetadataReview(current: BookMetadata(title: "Kokoro"), candidate: candidate, foundCover: nil)
+        let sortTitle = { review.rows.first { $0.field == .sortTitle }?.isTaken }
+        #expect(sortTitle() == false, "A reading for a title the book keeps would sort it wrongly")
+
+        review.setTaken(.title, true)
+        #expect(sortTitle() == true)
+        review.setTaken(.title, false)
+        #expect(sortTitle() == false)
     }
 
     @Test func takingANewTitleWithoutASortTitleDropsTheOldOne() {

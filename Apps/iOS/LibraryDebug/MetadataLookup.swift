@@ -129,14 +129,17 @@ struct MetadataReview: Equatable {
             return Row(field: field, current: mine, found: found, isUnchanged: isUnchanged,
                        isTaken: !isUnchanged && mine.isEmpty)
         }
+        if let title = rows.first(where: { $0.field == .title }), !title.isUnchanged { setTaken(.sortTitle, title.isTaken) }
     }
 
     var takesAnything: Bool { rows.contains(where: \.isTaken) }
 
-    /// Takes the field's found value or not. A field whose value wouldn't change can't be taken.
+    /// Takes the field's found value or not. A field whose value wouldn't change can't be taken. The sort title follows
+    /// its title, since a reading sorts only the title it reads; the user can still set it apart afterwards.
     mutating func setTaken(_ field: Field, _ taken: Bool) {
         guard let index = rows.firstIndex(where: { $0.field == field }), !rows[index].isUnchanged else { return }
         rows[index].isTaken = taken
+        if field == .title { setTaken(.sortTitle, taken) }
     }
 
     /// `metadata` with the found value of each field taken.
