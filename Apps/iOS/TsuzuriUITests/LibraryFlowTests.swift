@@ -887,7 +887,8 @@ final class LibraryFlowTests: XCTestCase {
         for _ in 0..<15 {
             let top = app.navigationBars.firstMatch.frame.maxY + 8
             let keyboard = app.keyboards.firstMatch
-            let bottom = (keyboard.exists ? keyboard.frame.minY : app.frame.maxY) - 40
+            // The keyboard's frame leaves out the bar of suggestions drawn above its keys, about 45 points tall.
+            let bottom = (keyboard.exists ? keyboard.frame.minY - 50 : app.frame.maxY) - 40
             let middle = element.exists ? element.frame.midY : .infinity
             if middle > top && middle < bottom { return element }
             if middle <= top { drag(from: top + 20, to: bottom - 20) } else { drag(from: bottom - 20, to: top + 60) }
