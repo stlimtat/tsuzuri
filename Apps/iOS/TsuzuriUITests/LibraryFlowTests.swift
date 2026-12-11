@@ -521,6 +521,68 @@ final class LibraryFlowTests: XCTestCase {
         try auditMetadataEditor(sections: ["isbnField"])
     }
 
+    // MARK: - Finding metadata
+
+    /// What a lookup of `epub2-reflowable.epub`'s ISBN finds: Open Library's recorded record, its work and a cover.
+    private static let isbnHit = ["openlibrary-isbn-hit.json", "openlibrary-work.json", "p01-vertical-grid.png"]
+
+    func testFindingByISBNAppliesOnlyTheTakenFieldsAsOneUndoableEdit() {
+        app = launchApp(imports: ["epub2-reflowable.epub"], catalog: Self.isbnHit)
+        openImportedBook("A Study in Scarlet")
+        openFindMetadata()
+        XCTAssertEqual(value(of: "lookupISBN"), "9781861972712", "The lookup starts from the book's ISBN")
+        XCTAssertTrue(element("lookupPrivacy").label.contains("Open Library"), element("lookupPrivacy").label)
+
+        element("findByISBN").tap()
+        let candidate = element("candidate")
+        XCTAssertTrue(candidate.waitForExistence(timeout: Self.timeout), "No candidate")
+        for part in ["Pride and Prejudice", "Jane Austen", "Penguin Books · 2003"] {
+            XCTAssertTrue(candidate.label.contains(part), "\(part) not in \(candidate.label)")
+        }
+        candidate.tap()
+
+        XCTAssertTrue(element("applyLookup").waitForExistence(timeout: Self.timeout), "No review")
+        // The book has every field, so nothing starts taken; the cover, which the book has too, stays as it is. In the
+        // review's order:
+        setTaken("take-cover", false)
+        setTaken("take-title", true)
+        setTaken("take-publisher", true)
+        element("applyLookup").tap()
+
+        XCTAssertTrue(element("applyLookup").waitForNonExistence(timeout: Self.timeout), "The sheet stayed open")
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Pride and Prejudice" }, value(of: "titleField"))
+        XCTAssertEqual(value(of: "authorNameField"), "Arthur Conan Doyle", "An untaken field changed")
+        XCTAssertEqual(value(of: "publisherField"), "Penguin Books")
+        XCTAssertEqual(value(of: "dateField"), "1887-11", "An untaken field changed")
+
+        app.buttons["undoEdit"].tap()
+        XCTAssertTrue(eventually { self.value(of: "publisherField") == "Ward Lock & Co" }, value(of: "publisherField"))
+        XCTAssertEqual(value(of: "titleField"), "A Study in Scarlet", "One undo takes back the whole apply")
+        XCTAssertFalse(app.buttons["undoEdit"].isEnabled)
+    }
+
+    func testANoMatchSaysSoPlainly() {
+        app = launchApp(imports: ["epub2-reflowable.epub"], catalog: ["openlibrary-isbn-no-match.json"])
+        openImportedBook("A Study in Scarlet")
+        openFindMetadata()
+        element("findByISBN").tap()
+        let message = element("lookupMessage")
+        XCTAssertTrue(message.waitForExistence(timeout: Self.timeout), "No message")
+        XCTAssertTrue(message.label.contains("No Match"), message.label)
+        XCTAssertFalse(element("candidate").exists)
+    }
+
+    func testFindMetadataAndItsReviewPassTheAccessibilityAudit() throws {
+        app = launchApp(imports: ["epub2-reflowable.epub"], catalog: Self.isbnHit)
+        try auditFindMetadataAndReview()
+    }
+
+    func testFindMetadataAndItsReviewPassTheAccessibilityAuditAtTheLargestTextSize() throws {
+        app = launchApp(imports: ["epub2-reflowable.epub"], catalog: Self.isbnHit,
+                        arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        try auditFindMetadataAndReview(atForcedTextSize: true)
+    }
+
     // MARK: - Seeded Library: books, sort, search, filter, layout
 
     func testBooksShowTheirAuthors() {
@@ -629,12 +691,14 @@ final class LibraryFlowTests: XCTestCase {
     }
 
     /// Launches the app on this test's Library and waits for the Library screen. `imports` are the bundled fixture
-    /// EPUBs that Import EPUBs imports.
-    private func launchApp(seeded: Bool = false, imports: [String] = [], arguments: [String] = []) -> XCUIApplication {
+    /// EPUBs that Import EPUBs imports; `catalog` the recorded responses that answer Find Metadata's lookups.
+    private func launchApp(seeded: Bool = false, imports: [String] = [], catalog: [String] = [],
+                           arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-TsuzuriUITesting"] + arguments
         app.launchEnvironment = ["TSUZURI_UI_TEST_LIBRARY": libraryName, "TSUZURI_UI_TEST_SEED": seeded ? "1" : "0",
-                                 "TSUZURI_UI_TEST_IMPORT": imports.joined(separator: ",")]
+                                 "TSUZURI_UI_TEST_IMPORT": imports.joined(separator: ","),
+                                 "TSUZURI_UI_TEST_CATALOG": catalog.joined(separator: ",")]
         app.launch()
         XCTAssertTrue(app.buttons["addWork"].waitForExistence(timeout: Self.launchTimeout),
                       "The Library screen never appeared")
@@ -749,6 +813,63 @@ final class LibraryFlowTests: XCTestCase {
             scrollDown(toTop: section)
             try auditScreen()
         }
+    }
+
+    private func openFindMetadata() {
+        scroll(to: "findMetadata").tap()
+        XCTAssertTrue(element("lookupISBN").waitForExistence(timeout: Self.timeout), "Find Metadata never opened")
+    }
+
+    /// The scroll view of the sheet that holds the element named `identifier`, not the details form's behind it.
+    private func sheetPage(holding identifier: String) -> XCUIElement {
+        app.scrollViews.containing(NSPredicate(format: "identifier == %@", identifier)).firstMatch
+    }
+
+    /// Turns the review's switch for a field on or off, scrolling down to it.
+    private func setTaken(_ identifier: String, _ taken: Bool) {
+        let toggle = app.switches[identifier]
+        XCTAssertTrue(toggle.waitForExistence(timeout: Self.timeout), "The review has no \(identifier)")
+        for _ in 0..<10 where !(toggle.isHittable && toggle.frame.maxY < app.frame.maxY - 60) {
+            sheetPage(holding: identifier).swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(toggle.isHittable, "Never reached \(identifier)")
+        // A SwiftUI Toggle shows as a switch holding the switch itself; tapping the row's label doesn't toggle it.
+        let knob = toggle.switches.firstMatch.exists ? toggle.switches.firstMatch : toggle
+        for _ in 0..<3 where (toggle.value as? String == "1") != taken {
+            knob.tap()
+            _ = eventually(timeout: 2) { (toggle.value as? String == "1") == taken }
+        }
+        XCTAssertEqual(toggle.value as? String == "1", taken, "\(identifier) stayed \(toggle.value ?? "nil")")
+    }
+
+    /// Audits the Find Metadata sheet with the match it finds as it opens, then the review of that match. On iPad the
+    /// sheet floats over the dimmed details form, which no one can reach while it is open, so contrast counts only
+    /// within the sheet. The match must come into view: at the largest text sizes it is below the screen's edge.
+    private func auditFindMetadataAndReview(atForcedTextSize: Bool = false) throws {
+        openImportedBook("A Study in Scarlet")
+        openFindMetadata()
+        func auditSheet(_ title: String, holding identifier: String) throws {
+            // Text that the navigation bar or the home indicator (20 to 34 points tall) hides in part has no contrast to
+            // judge, so only text wholly between them counts.
+            let (bar, page) = (app.navigationBars[title].frame, sheetPage(holding: identifier).frame)
+            let sheet = CGRect(x: page.minX, y: bar.maxY, width: page.width,
+                               height: min(page.maxY, app.frame.maxY - 34) - bar.maxY)
+            // A forced text size stays as it is through an audit, so whether text scales is judged at the default size.
+            try audit(atForcedTextSize ? .all.subtracting(.dynamicType) : .all, scalingAbove: sheet.midY,
+                      contrastWithin: sheet.insetBy(dx: -1, dy: -1))
+        }
+        // The sheet finds by the book's ISBN as it opens, then scrolls to the match.
+        XCTAssertTrue(element("candidate").waitForExistence(timeout: Self.timeout), "No candidate")
+        XCTAssertTrue(eventually { self.element("candidate").isHittable }, "The match is off the screen")
+        // The audit scrolls a page itself to reach what is off the screen, and then judges contrast with the frames
+        // from before. From the top, where the details form's audits start too, the two agree.
+        let page = sheetPage(holding: "lookupISBN")
+        for _ in 0..<5 where !element("lookupPrivacy").isHittable { page.swipeDown(velocity: .fast) }
+        XCTAssertTrue(eventually { self.element("lookupPrivacy").isHittable }, "Never back at the top")
+        try auditSheet("Find Metadata", holding: "lookupISBN")
+        element("candidate").tap()
+        XCTAssertTrue(app.switches["take-title"].waitForExistence(timeout: Self.timeout), "No review")
+        try auditSheet("Review", holding: "take-title")
     }
 
     /// Scrolls the form down to bring the element just under the navigation bar.
@@ -927,7 +1048,8 @@ final class LibraryFlowTests: XCTestCase {
             case .textClipped: return element.elementType == .searchField
             case .dynamicType:
                 return element.frame.minY > limit || element.elementType == .button
-                    && app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
+                    && (app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
+                        || app.navigationBars.allElementsBoundByIndex.contains { $0.frame.contains(element.frame) })
             default: return false
             }
         }
