@@ -632,6 +632,7 @@ final class LibraryFlowTests: XCTestCase {
 
         app.buttons["shareWork"].tap()
         XCTAssertTrue(element("booksGuide").waitForExistence(timeout: Self.timeout), "No Apple Books guide on the first share")
+        XCTAssertEqual(app.buttons["closeBooksGuide"].label, "Continue", "Closing the guide goes on to share")
         app.buttons["closeBooksGuide"].tap()
         XCTAssertTrue(waitForShareSheet(holding: "A Study in Scarlet"), "No share sheet with the EPUB")
         closeShareSheet()
@@ -666,10 +667,20 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
         alert.buttons["Save and Share"].tap()
         XCTAssertTrue(element("booksGuide").waitForExistence(timeout: Self.timeout))
+        XCTAssertEqual(app.buttons["closeBooksGuide"].label, "Continue")
         app.buttons["closeBooksGuide"].tap()
         XCTAssertTrue(waitForShareSheet(holding: "A Study in Pink"), "The share sheet shows '\(caption.label)', not the saved title")
         closeShareSheet()
         XCTAssertFalse(saveMetadata.isEnabled, "The edits weren't saved")
+
+        // Edits that can't be saved can't be shared either: a blank name.
+        replaceText(of: "titleField", with: "")
+        app.buttons["shareWork"].tap()
+        let cannot = app.alerts["Can’t Share Yet"]
+        XCTAssertTrue(cannot.waitForExistence(timeout: Self.timeout), "No word on why it can't share")
+        cannot.buttons["OK"].tap()
+        XCTAssertFalse(shareSheet.exists, "Shared a file without the edits")
+        XCTAssertFalse(element("booksGuide").exists)
     }
 
     // MARK: - Seeded Library: books, sort, search, filter, layout

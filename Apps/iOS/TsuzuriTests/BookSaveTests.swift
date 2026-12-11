@@ -261,7 +261,7 @@ import Testing
     @Test func everyProblemExplainsItself() {
         let problems: [BookProblem] = [
             .fileUnavailable, .damaged, .deleted, .changedElsewhere, .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID,
-            .invalidCover, .notEditable, .notSaved,
+            .invalidCover, .notEditable, .notSaved, .notShared,
         ]
         #expect(Set(problems.map(\.localizedDescription)).count == problems.count)
         for problem in problems { #expect(problem.localizedDescription == problem.explanation) }

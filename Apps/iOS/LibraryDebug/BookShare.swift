@@ -20,15 +20,24 @@ enum BookShare {
         return copy
     }
 
+    /// Removes a copy once its share is over, with the directory it alone is in. Leaves anything else alone.
+    static func discard(_ copy: URL) {
+        let directory = copy.deletingLastPathComponent()
+        guard directory.lastPathComponent.hasPrefix("Share-"),
+              directory.deletingLastPathComponent().standardizedFileURL == URL.temporaryDirectory.standardizedFileURL
+        else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     /// The title as a file name: separators replaced, runs of white space as one space, no leading dot that would hide
-    /// the file, and short enough for the file system. A title with nothing to name the file by is Untitled.
+    /// the file, and short enough for the file system. A title left with nothing but dashes and dots is Untitled.
     static func fileName(forTitle title: String) -> String {
         let suffix = ".epub"
         var name = title.replacing(/[\/:\\]/, with: "-")
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         while name.hasPrefix(".") { name.removeFirst() }
         name = name.trimmingCharacters(in: .whitespaces)
-        if !name.contains(where: { $0.isLetter || $0.isNumber }) { name = String(localized: "Untitled") }
+        if name.allSatisfy({ $0 == "-" || $0 == "." || $0.isWhitespace }) { name = String(localized: "Untitled") }
         // File names are limited to 255 bytes. Cut whole characters, so no character is left half written.
         while name.utf8.count + suffix.utf8.count > 255 { name.removeLast() }
         return name.trimmingCharacters(in: .whitespaces) + suffix

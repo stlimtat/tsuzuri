@@ -16,9 +16,10 @@ struct BookDetailView: View {
     @State private var confirmingSaveFirst = false
     /// The copy the share sheet is showing.
     @State private var sharing: SharedFile?
+    /// The Apple Books guide on show.
+    @State private var guide: GuidePresentation?
     /// The copy to share once the guide is closed.
     @State private var sharingAfterGuide: SharedFile?
-    @State private var showingGuide = false
     @AppStorage("sawBooksGuide") private var sawGuide = false
 
     init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
@@ -34,7 +35,7 @@ struct BookDetailView: View {
             case .opening:
                 ProgressView()
             case .editing:
-                MetadataForm(editor: editor, lookup: lookup, focus: $focus) { showingGuide = true }
+                MetadataForm(editor: editor, lookup: lookup, focus: $focus) { guide = GuidePresentation(then: nil) }
                     .disabled(editor.isSaving)
             case .unavailable(let problem):
                 ContentUnavailableView {
@@ -73,14 +74,18 @@ struct BookDetailView: View {
                 Text("What you share is the saved EPUB. Fix what stops your edits from being saved, or undo them, then share.")
             }
         }
-        .sheet(isPresented: $showingGuide, onDismiss: {
+        // The guide is shown from its own value, so it knows as it opens whether a share follows.
+        .sheet(item: $guide, onDismiss: {
             sharing = sharingAfterGuide
             sharingAfterGuide = nil
-        }) {
-            BooksGuide(continuesToShare: sharingAfterGuide != nil)
+        }) { guide in
+            BooksGuide(continuesToShare: guide.then != nil)
         }
         .sheet(item: $sharing) { file in
-            ShareSheet(url: file.url) { sharing = nil }
+            ShareSheet(url: file.url) {
+                sharing = nil
+                BookShare.discard(file.url)
+            }
                 .presentationDetents([.medium, .large])
                 .ignoresSafeArea()
         }
@@ -109,8 +114,9 @@ struct BookDetailView: View {
             sharing = SharedFile(url: copy)
         } else {
             sawGuide = true
-            sharingAfterGuide = SharedFile(url: copy)
-            showingGuide = true
+            let file = SharedFile(url: copy)
+            sharingAfterGuide = file
+            guide = GuidePresentation(then: file)
         }
     }
 
@@ -572,6 +578,12 @@ private struct LanguagePicker: View {
             .toolbar { Button("Cancel") { dismiss() } }
         }
     }
+}
+
+/// The Apple Books guide, and the copy to share once it is closed, if any.
+private struct GuidePresentation: Identifiable {
+    let id = UUID()
+    let then: SharedFile?
 }
 
 /// A copy of a saved EPUB that the share sheet shows.

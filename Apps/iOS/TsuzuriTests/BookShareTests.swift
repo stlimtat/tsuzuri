@@ -38,6 +38,46 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
     }
 
+    @Test func aCopyIsGoneOnceItsShareIsOver() async throws {
+        let (_, model, work) = try await BookSaveTests().library()
+        let copy = try await model.shareCopy(of: work.id)
+
+        BookShare.discard(copy)
+
+        #expect(!FileManager.default.fileExists(atPath: copy.deletingLastPathComponent().path(percentEncoded: false)),
+                "Each share would leave a whole EPUB in the temporary directory")
+    }
+
+    @Test func discardingLeavesAFileThatIsNotAShareCopyAlone() throws {
+        let directory = URL.temporaryDirectory.appending(path: "NotAShare-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "Book.epub")
+        try Data("x".utf8).write(to: file)
+
+        BookShare.discard(file)
+
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+    }
+
+    /// #37, Persistence: another device replaced the EPUB and removed the old one, and this device's record still names
+    /// the old one until it syncs.
+    @Test func aStaleRecordsMissingEPUBIsSharedAfterASync() async throws {
+        let (store, _, work) = try await BookSaveTests().library()
+        let replacement = try await store.store(file: epubFixture("epub2-reflowable"), kind: .source)
+        try await store.removeFile(work.sources[0].fileRef)
+        let model = libraryModel(store, root: emptyLibraryRoot(), sync: {
+            var theirs = work
+            theirs.sources[0].fileRef = replacement
+            theirs.updatedAt = work.updatedAt.addingTimeInterval(60)
+            try await store.save(theirs)
+        })
+
+        let copy = try await model.shareCopy(of: work.id)
+
+        #expect(try EPUBDocument(contentsOf: copy).metadata.title == "A Study in Scarlet")
+    }
+
     @Test func aDeletedWorkCannotBeShared() async throws {
         let (_, model, work) = try await BookSaveTests().library()
         try await model.delete(work.id)
@@ -76,6 +116,17 @@ import Testing
         #expect(editor.hasUnsavedChanges)
     }
 
+    @Test func aSecondShareWaitsForTheFirst() async throws {
+        let editor = try await BookEditorTests.open().editor
+
+        async let first = editor.shareCopy()
+        async let second = editor.shareCopy()
+        let copies = await [first, second].compactMap { $0 }
+
+        #expect(copies.count == 1, "A second tap on Share while one is under way made another copy")
+        #expect(editor.canShare)
+    }
+
     @Test func aWorkDeletedElsewhereSaysSoInsteadOfSharing() async throws {
         let opened = try await BookEditorTests.open()
         try await opened.model.delete(try await opened.work.id)
@@ -91,6 +142,10 @@ import Testing
         (".hidden", "hidden.epub"),
         ("", "Untitled.epub"),
         ("///", "Untitled.epub"),
+        ("...", "Untitled.epub"),
+        ("★", "★.epub"),
+        ("🙂🙂", "🙂🙂.epub"),
+        ("!!!", "!!!.epub"),
         ("こころ", "こころ.epub"),
     ])
     func theFileNameIsTheTitleAsAFileCanHaveIt(_ title: String, _ name: String) {
