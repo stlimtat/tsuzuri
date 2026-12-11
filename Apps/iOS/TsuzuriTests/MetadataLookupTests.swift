@@ -1,0 +1,205 @@
+import BookLookup
+import EPUBCore
+import Foundation
+import Testing
+
+/// Find metadata: the query, the candidates it finds, and the review that takes some of a candidate's fields.
+@MainActor @Suite struct MetadataLookupTests {
+    private func lookup(_ names: String...) -> BookLookup {
+        BookLookup(transport: StubCatalog(
+            names: names, in: [StubCatalogTests.fixtures, StubCatalogTests.page.deletingLastPathComponent()]))
+    }
+
+    private let book = BookMetadata(
+        title: "The Sign of the Four", authors: [.init(name: "Arthur Conan Doyle"), .init(name: "A. N. Other")],
+        identifiers: [.init(value: "urn:uuid:5c0e"), .init(value: "urn:isbn:978-1-86197-271-2", scheme: "ISBN")],
+        publisher: "Spencer Blackett", languages: ["en"])
+
+    // MARK: The query
+
+    @Test func theQueryStartsFromTheBooksISBNNameAndFirstAuthor() {
+        let finder = MetadataFinder(lookup: lookup(), metadata: book)
+
+        #expect(finder.isbnText == "978-1-86197-271-2")
+        #expect(finder.title == "The Sign of the Four")
+        #expect(finder.author == "Arthur Conan Doyle")
+    }
+
+    @Test func aBookWithoutAnISBNStartsWithAnEmptyOne() {
+        let finder = MetadataFinder(lookup: lookup(), metadata: BookMetadata(identifiers: [.init(value: "urn:uuid:1")]))
+
+        #expect(finder.isbnText == "")
+        #expect(finder.isbnCheck == .blank && !finder.canFindByISBN)
+    }
+
+    @Test(arguments: [("978-0-14-143951-8", MetadataFinder.ISBNCheck.valid), ("0141439513", .valid),
+                      ("9780141439519", .invalid), ("97801414", .invalid), ("  ", .blank)])
+    func aTypedISBNIsCheckedAsItIsTyped(_ text: String, _ check: MetadataFinder.ISBNCheck) {
+        let finder = MetadataFinder(lookup: lookup(), metadata: BookMetadata())
+        finder.isbnText = text
+
+        #expect(finder.isbnCheck == check)
+        #expect(finder.canFindByISBN == (check == .valid))
+    }
+
+    @Test func searchingNeedsANameOrAnAuthor() {
+        let finder = MetadataFinder(lookup: lookup(), metadata: BookMetadata())
+        #expect(!finder.canSearch)
+        finder.author = "Austen"
+        #expect(finder.canSearch)
+    }
+
+    // MARK: Finding
+
+    @Test func findingByISBNListsTheCandidates() async throws {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "openlibrary-work.json"), metadata: book)
+
+        await finder.findByISBN()
+
+        guard case .found(let candidates, nil) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        #expect(candidates.first?.metadata.title == "Pride and Prejudice")
+    }
+
+    @Test func searchingByNameAndAuthorListsTheCandidates() async throws {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-search-hit.json"), metadata: BookMetadata())
+        finder.title = "Pride and Prejudice"
+        finder.author = "Austen"
+
+        await finder.search()
+
+        guard case .found(let candidates, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        #expect(candidates.count > 1)
+    }
+
+    @Test(arguments: [("openlibrary-isbn-no-match.json", LookupError.noMatch), ("offline", .offline),
+                      ("unavailable", .catalogUnavailable(.openLibrary))])
+    func aFailedLookupSaysWhy(_ catalog: String, _ error: LookupError) async {
+        let finder = MetadataFinder(lookup: lookup(catalog), metadata: book)
+
+        await finder.findByISBN()
+
+        #expect(finder.phase == .failed(error))
+    }
+
+    @Test func aCandidatesCoverIsFetchedOnceAsJPEG() async throws {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "p01-vertical-grid.png"), metadata: book)
+        await finder.findByISBN()
+        guard case .found(let candidates, _) = finder.phase else { Issue.record("\(finder.phase)"); return }
+        let candidate = try #require(candidates.first { $0.coverURL != nil })
+
+        let cover = await finder.cover(of: candidate)
+
+        guard case .image(_, let mediaType)? = cover else { Issue.record("\(String(describing: cover))"); return }
+        #expect(mediaType == "image/jpeg")
+        #expect(await finder.cover(of: candidate) == cover)
+    }
+
+    @Test func aCandidateWithoutACoverHasNone() async {
+        let finder = MetadataFinder(lookup: lookup("p01-vertical-grid.png"), metadata: book)
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "X"), catalog: .openLibrary, coverURL: nil, year: nil)
+
+        #expect(await finder.cover(of: candidate) == nil)
+    }
+
+    // MARK: Review
+
+    private let found = MetadataCandidate(
+        metadata: BookMetadata(
+            title: "The Sign of Four", authors: [.init(name: "Arthur Conan Doyle"), .init(name: "A. N. Other")],
+            identifiers: [.init(value: "9780141439518", scheme: "ISBN")], publisher: "Penguin", date: "2001",
+            languages: ["en"], description: "Holmes and Watson.", subjects: ["Detectives"]),
+        catalog: .openLibrary, coverURL: nil, year: 2001)
+    private let foundCover = BookMetadata.CoverImage.image(Data([0xFF, 0xD8]), mediaType: "image/jpeg")
+
+    @Test func theReviewListsWhatTheCandidateFoundAgainstTheBook() {
+        let review = MetadataReview(current: book, candidate: found, foundCover: foundCover)
+
+        #expect(review.rows.map(\.field) == [.cover, .title, .authors, .isbn, .publisher, .date, .languages,
+                                             .description, .subjects])
+        let title = review.rows[1]
+        #expect(title.current == "The Sign of the Four" && title.found == "The Sign of Four" && !title.isUnchanged)
+        #expect(review.rows[3].current == "978-1-86197-271-2" && review.rows[3].found == "9780141439518")
+    }
+
+    @Test func fieldsTheCandidateLeavesEmptyAreLeftOut() {
+        let review = MetadataReview(current: book, candidate: found, foundCover: nil)
+
+        #expect(!review.rows.map(\.field).contains(.cover))
+        #expect(!review.rows.map(\.field).contains(.contributors))
+    }
+
+    @Test func fieldsThatWouldNotChangeAreMarkedAndCannotBeTaken() {
+        var review = MetadataReview(current: book, candidate: found, foundCover: nil)
+
+        let unchanged = review.rows.filter(\.isUnchanged).map(\.field)
+        #expect(unchanged == [.authors, .languages])
+        review.setTaken(.authors, true)
+        #expect(review.rows.first { $0.field == .authors }?.isTaken == false)
+    }
+
+    @Test func anISBNWrittenDifferentlyIsUnchanged() {
+        var current = book
+        current.identifiers = [.init(value: "9780141439518", scheme: "ISBN")]
+        let review = MetadataReview(current: current, candidate: found, foundCover: nil)
+
+        #expect(review.rows.first { $0.field == .isbn }?.isUnchanged == true)
+    }
+
+    @Test func onlyFieldsTheBookLacksAreTakenAtFirst() {
+        let review = MetadataReview(current: book, candidate: found, foundCover: foundCover)
+
+        #expect(review.rows.filter(\.isTaken).map(\.field) == [.cover, .date, .description, .subjects])
+    }
+
+    @Test func applyingChangesOnlyTheFieldsTaken() {
+        var review = MetadataReview(current: book, candidate: found, foundCover: foundCover)
+        review.setTaken(.title, true)
+        review.setTaken(.isbn, true)
+        review.setTaken(.description, false)
+
+        let applied = review.applied(to: book)
+
+        #expect(applied.title == "The Sign of Four")
+        #expect(applied.cover == foundCover)
+        #expect(applied.date == "2001" && applied.subjects == ["Detectives"])
+        #expect(applied.description == nil)
+        #expect(applied.publisher == "Spencer Blackett")
+        #expect(applied.authors == book.authors)
+        #expect(applied.identifiers == [.init(value: "urn:uuid:5c0e"), .init(value: "urn:isbn:9780141439518", scheme: "ISBN")])
+    }
+
+    @Test func anISBNTakenByABookWithoutOneIsAdded() {
+        let current = BookMetadata(title: "X", identifiers: [.init(value: "urn:uuid:1")])
+        var review = MetadataReview(current: current, candidate: found, foundCover: nil)
+        review.setTaken(.isbn, true)
+
+        #expect(review.applied(to: current).identifiers == [.init(value: "urn:uuid:1"), .init(value: "9780141439518", scheme: "ISBN")])
+    }
+
+    @Test func nothingTakenAppliesNothing() {
+        var review = MetadataReview(current: book, candidate: found, foundCover: foundCover)
+        for row in review.rows { review.setTaken(row.field, false) }
+
+        #expect(!review.takesAnything)
+        #expect(review.applied(to: book) == book)
+    }
+
+    // MARK: Applying in the editor
+
+    @Test func applyingIsOneEditThatUndoesWhole() async throws {
+        let opened = try await BookEditorTests.open()
+        let before = opened.editor.metadata
+        var review = MetadataReview(current: before, candidate: found, foundCover: nil)
+        review.setTaken(.title, true)
+        review.setTaken(.publisher, true)
+
+        opened.editor.apply(review)
+
+        #expect(opened.editor.metadata.title == "The Sign of Four")
+        #expect(opened.editor.metadata.publisher == "Penguin")
+        #expect(opened.editor.hasUnsavedChanges)
+        opened.editor.undo()
+        #expect(opened.editor.metadata == before)
+        #expect(!opened.editor.canUndo)
+    }
+}

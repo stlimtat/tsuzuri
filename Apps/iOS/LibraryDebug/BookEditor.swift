@@ -69,6 +69,11 @@ final class BookEditor {
 
     func endTyping() { history.endTyping() }
 
+    /// Takes the review's chosen fields, as one edit that undoes whole.
+    func apply(_ review: MetadataReview) {
+        edit { $0 = review.applied(to: $0) }
+    }
+
     func undo() {
         history.undo()
         review()
@@ -320,7 +325,7 @@ extension BookMetadata.Identifier {
     private static let isbnPrefix = "urn:isbn:"
 
     /// The ISBN itself. Setting it keeps the `urn:isbn:` form of an identifier written that way.
-    fileprivate var isbnText: String {
+    var isbnText: String {
         get { value.lowercased().hasPrefix(Self.isbnPrefix) ? String(value.dropFirst(Self.isbnPrefix.count)) : value }
         set { value = value.prefix(value.count - isbnText.count) + newValue }
     }
