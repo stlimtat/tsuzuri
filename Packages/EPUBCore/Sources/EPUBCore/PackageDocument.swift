@@ -101,6 +101,12 @@ struct PackageDocument: Sendable {
         self.coverItem = coverItem
     }
 
+    /// The value of the identifier the package names as its unique one, or nil when it names none it holds.
+    var uniqueIdentifier: String? {
+        guard let id = root.attribute("unique-identifier") else { return nil }
+        return elements.identifiers.first { $0.element.attribute("id") == id }?.value.value
+    }
+
     /// The guide reference types that may point to the cover image.
     static let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
 

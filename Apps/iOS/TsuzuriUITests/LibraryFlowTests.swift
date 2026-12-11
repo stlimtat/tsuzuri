@@ -261,6 +261,266 @@ final class LibraryFlowTests: XCTestCase {
         try audit()
     }
 
+    // MARK: - Editing a book's metadata
+
+    func testEditingABooksTitleAndAuthorsPersistsAcrossARelaunch() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        XCTAssertFalse(saveMetadata.isEnabled, "There is nothing to save yet")
+
+        replaceText(of: "titleField", with: "The Sign of Four")
+        replaceText(of: "authorNameField", with: "A. C. Doyle")
+        scroll(to: "addAuthor").tap()
+        XCTAssertTrue(eventually { self.elements("authorNameField").count == 2 })
+        type("John Watson", into: elements("authorNameField").element(boundBy: 1))
+        type("Watson, John", into: elements("authorSortNameField").element(boundBy: 1))
+        saveAndWait()
+        leaveBook()
+
+        XCTAssertTrue(waitForRow(named: "The Sign of Four"))
+        XCTAssertTrue(workRow.label.contains("A. C. Doyle and John Watson"), workRow.label)
+
+        app.terminate()
+        app = launchApp()
+        XCTAssertTrue(waitForRow(named: "The Sign of Four"))
+        workRow.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "The Sign of Four" }, value(of: "titleField"))
+        XCTAssertEqual(elements("authorNameField").allElementsBoundByIndex.map { $0.value as? String }, ["A. C. Doyle", "John Watson"])
+        scroll(to: "addAuthor")
+        XCTAssertEqual(elements("authorSortNameField").allElementsBoundByIndex.last?.value as? String, "Watson, John")
+        XCTAssertFalse(app.buttons["undoEdit"].isEnabled, "Undo must not outlive the open book")
+    }
+
+    func testUndoAndRedoStepThroughABooksEdits() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        let (undo, redo) = (app.buttons["undoEdit"], app.buttons["redoEdit"])
+        XCTAssertFalse(undo.isEnabled || redo.isEnabled)
+
+        replaceText(of: "titleField", with: "Edited")
+        replaceText(of: "sortTitleField", with: "Edited, The")
+        undo.tap()
+        XCTAssertTrue(eventually { self.value(of: "sortTitleField") == "Sign of the Four, The" }, value(of: "sortTitleField"))
+        XCTAssertEqual(value(of: "titleField"), "Edited")
+        undo.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "The Sign of the Four" }, value(of: "titleField"))
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertFalse(saveMetadata.isEnabled)
+
+        redo.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Edited" }, value(of: "titleField"))
+        XCTAssertEqual(value(of: "sortTitleField"), "Sign of the Four, The")
+        XCTAssertTrue(redo.isEnabled && saveMetadata.isEnabled)
+
+        // Undo reaches back past a save, and what it brings back can be saved in turn.
+        saveAndWait()
+        undo.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "The Sign of the Four" }, value(of: "titleField"))
+        XCTAssertTrue(saveMetadata.isEnabled)
+    }
+
+    func testLeavingWithUnsavedEditsAsksBeforeDiscardingThem() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        leaveBook()
+        XCTAssertTrue(waitForRow(named: "The Sign of the Four"), "Leaving an unedited book must not ask")
+
+        workRow.tap()
+        replaceText(of: "titleField", with: "Not Kept")
+        swipeBack()
+        XCTAssertTrue(element("titleField").exists, "Swiping back must not drop unsaved edits")
+        app.buttons["backToLibrary"].tap()
+        let alert = app.alerts["Discard your unsaved changes?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        alert.buttons["Keep Editing"].tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Not Kept" })
+
+        app.buttons["backToLibrary"].tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        alert.buttons["Discard Changes"].tap()
+        XCTAssertTrue(waitForRow(named: "The Sign of the Four"))
+        workRow.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "The Sign of the Four" }, value(of: "titleField"))
+    }
+
+    func testABookNeedsATitleAndAValidISBNToSave() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+        replaceText(of: "titleField", with: "")
+        XCTAssertTrue(element("titleProblem").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled)
+        app.buttons["undoEdit"].tap()
+        XCTAssertTrue(element("titleProblem").waitForNonExistence(timeout: Self.timeout))
+
+        scroll(to: "isbnField")
+        XCTAssertEqual(value(of: "isbnField"), "9781861972712")
+        XCTAssertEqual(element("isbnCheck").label, "Valid ISBN")
+        replaceText(of: "isbnField", with: "9780306406158")
+        XCTAssertTrue(eventually { self.element("isbnCheck").label.contains("This isn’t a valid ISBN.") })
+        XCTAssertFalse(saveMetadata.isEnabled)
+        replaceText(of: "isbnField", with: "0-306-40615-2")
+        XCTAssertTrue(eventually { self.element("isbnCheck").label == "Valid ISBN" })
+        saveAndWait()
+    }
+
+    func testAuthorsCanBeReorderedAndRemoved() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        scroll(to: "addAuthor").tap()
+        XCTAssertTrue(eventually { self.elements("authorNameField").count == 2 })
+        type("John Watson", into: elements("authorNameField").element(boundBy: 1))
+        func names() -> [String?] { elements("authorNameField").allElementsBoundByIndex.map { $0.value as? String } }
+
+        elements("authorActions").element(boundBy: 1).tap()
+        app.buttons["Move Up"].tap()
+        // A tap while the menu is still closing can miss.
+        XCTAssertTrue(app.buttons["Move Up"].waitForNonExistence(timeout: Self.timeout))
+        XCTAssertTrue(eventually { names() == ["John Watson", "Arthur Conan Doyle"] }, "\(names())")
+        elements("authorActions").element(boundBy: 1).tap()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(app.buttons["Remove"].waitForNonExistence(timeout: Self.timeout))
+        XCTAssertTrue(eventually { names() == ["John Watson"] }, "\(names())")
+        saveAndWait()
+        leaveBook()
+        XCTAssertTrue(eventually { self.workRow.label.contains("John Watson") && !self.workRow.label.contains("Doyle") }, workRow.label)
+    }
+
+    func testEveryOtherFieldCanBeEditedAndSaved() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+
+        scroll(to: "seriesField")
+        replaceText(of: "seriesField", with: "Holmes")
+        replaceText(of: "seriesNumberField", with: "2.5")
+        scroll(to: "publisherField")
+        replaceText(of: "publisherField", with: "Ward Lock")
+        replaceText(of: "dateField", with: "1888")
+        scroll(to: "languageField").tap()
+        XCTAssertTrue(app.buttons["Abkhazian"].waitForExistence(timeout: Self.timeout), "No language list")
+        let languages = app.searchFields.firstMatch
+        languages.tap()
+        languages.typeText("French")
+        app.buttons["French"].firstMatch.tap()
+        XCTAssertTrue(eventually { self.element("languageField").label.contains("French") }, element("languageField").label)
+        scroll(to: "descriptionField")
+        replaceText(of: "descriptionField", with: "Two detectives.")
+        scroll(to: "subjectField")
+        replaceText(of: "subjectField", with: "Detectives")
+        scroll(to: "addContributor").tap()
+        type("Anne Translator", into: elements("contributorNameField").element(boundBy: 1))
+        let role = scroll(to: elements("rolePicker").element(boundBy: 1), named: "rolePicker")
+        XCTAssertTrue(role.label.contains("Translator") || (role.value as? String ?? "").contains("Translator"), role.debugDescription)
+        saveAndWait()
+        leaveBook()
+
+        XCTAssertTrue(waitForRow(named: "A Study in Scarlet"))
+        workRow.tap()
+        XCTAssertTrue(element("titleField").waitForExistence(timeout: Self.timeout))
+        scroll(to: "seriesNumberField")
+        XCTAssertEqual(value(of: "seriesField"), "Holmes")
+        XCTAssertEqual(value(of: "seriesNumberField"), "2.5")
+        scroll(to: "languageField")
+        XCTAssertEqual(value(of: "publisherField"), "Ward Lock")
+        XCTAssertEqual(value(of: "dateField"), "1888")
+        XCTAssertTrue(element("languageField").label.contains("French"))
+        scroll(to: "descriptionField")
+        XCTAssertEqual(value(of: "descriptionField"), "Two detectives.")
+        scroll(to: "subjectField")
+        XCTAssertEqual(value(of: "subjectField"), "Detectives")
+        scroll(to: "addContributor")
+        XCTAssertEqual(elements("contributorNameField").allElementsBoundByIndex.last?.value as? String, "Anne Translator")
+    }
+
+    /// VoiceOver reads an empty field by its label alone, and the audit doesn't ask for one.
+    func testEveryTextFieldIsLabelled() {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+        for (identifier, label) in [
+            ("titleField", "Title"), ("sortTitleField", "Sort Title"), ("authorNameField", "Name"),
+            ("authorSortNameField", "Sort Name"), ("seriesField", "Series"), ("seriesNumberField", "Number"),
+            ("isbnField", "ISBN"), ("publisherField", "Publisher"), ("dateField", "Date"),
+            ("descriptionField", "Description"), ("subjectField", "Subject"), ("contributorNameField", "Name"),
+            ("contributorSortNameField", "Sort Name"),
+        ] {
+            XCTAssertEqual(element(identifier).label, label, identifier)
+        }
+    }
+
+    func testASeriesNumberThatIsNotOneBlocksSave() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        replaceText(of: "seriesNumberField", with: "1.2.3")
+        XCTAssertTrue(element("seriesNumberProblem").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled)
+        app.buttons["undoEdit"].tap()
+        XCTAssertTrue(eventually { self.value(of: "seriesNumberField") == "2.5" }, value(of: "seriesNumberField"))
+        XCTAssertFalse(element("seriesNumberProblem").exists)
+        replaceText(of: "seriesNumberField", with: "4")
+        saveAndWait()
+        XCTAssertEqual(value(of: "seriesNumberField"), "4")
+    }
+
+    func testABookKeepsALanguage() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        while element("languageField").exists {
+            scroll(to: "languageActions").tap()
+            app.buttons["Remove"].tap()
+            XCTAssertTrue(app.buttons["Remove"].waitForNonExistence(timeout: Self.timeout))
+        }
+        XCTAssertTrue(element("languageProblem").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled)
+    }
+
+    func testChoosingACoverFromPhotosReplacesIt() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        leaveBook()
+        XCTAssertTrue(eventually { self.showsTheCalibreCover(self.workRow) }, "The Library never showed the EPUB's own cover")
+
+        workRow.tap()
+        XCTAssertTrue(app.buttons["coverFromPhotos"].waitForExistence(timeout: Self.timeout))
+        app.buttons["coverFromPhotos"].tap()
+        let photo = app.scrollViews.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 60), "The Photos picker shows no photo")
+        // The picker runs in another process, so XCUITest calls its photos not hittable.
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: Self.timeout), "The Photos picker took no photo")
+        XCTAssertTrue(eventually(timeout: 60) { self.saveMetadata.isEnabled }, "The photo did not become the cover")
+        saveAndWait()
+        leaveBook()
+        XCTAssertTrue(eventually { !self.showsTheCalibreCover(self.workRow) }, "The Library still shows the old cover")
+    }
+
+    /// The Library's Rename writes the EPUB's own title, which the editor reads.
+    func testRenamingABookInTheLibraryChangesItsTitle() {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        leaveBook()
+        let alert = openRenameAlert(from: openActionsMenu())
+        clear(alert.textFields.firstMatch)
+        alert.textFields.firstMatch.typeText("Renamed in the Library")
+        alert.buttons["Save"].tap()
+        XCTAssertTrue(waitForRow(named: "Renamed in the Library"))
+
+        workRow.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Renamed in the Library" }, value(of: "titleField"))
+    }
+
+    func testTheMetadataEditorPassesTheAccessibilityAudit() throws {
+        app = launchApp(imports: ["epub2-reflowable.epub"])
+        openImportedBook("A Study in Scarlet")
+        try auditMetadataEditor(sections: ["authorNameField", "isbnField"])
+    }
+
+    func testTheMetadataEditorPassesTheAccessibilityAuditAtTheLargestTextSize() throws {
+        app = launchApp(imports: ["epub2-reflowable.epub"],
+                        arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        openImportedBook("A Study in Scarlet")
+        // A forced text size stays as it is through an audit, so whether text scales is judged above.
+        try auditMetadataEditor(sections: ["isbnField"])
+    }
+
     // MARK: - Seeded Library: books, sort, search, filter, layout
 
     func testBooksShowTheirAuthors() {
@@ -390,6 +650,127 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.workRows.count == before + 1 }, "No Work was added")
     }
 
+    private func elements(_ identifier: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: identifier)
+    }
+    private func element(_ identifier: String) -> XCUIElement { elements(identifier).firstMatch }
+    private func value(of identifier: String) -> String {
+        let element = element(identifier)
+        return element.exists ? element.value as? String ?? "" : "(no \(identifier))"
+    }
+    private var saveMetadata: XCUIElement { app.buttons["saveMetadata"] }
+
+    /// Imports this launch's fixture into the empty Library and opens the Work it becomes.
+    private func openImportedBook(_ name: String) {
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        closeImport()
+        XCTAssertTrue(waitForRow(named: name))
+        workRow.tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout), "The book's details never appeared")
+    }
+
+    /// Goes back to the Library from a book without unsaved edits.
+    private func leaveBook() {
+        let back = app.navigationBars.buttons["Library"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: Self.timeout), "No way back to the Library")
+        back.tap()
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
+    }
+
+    private func swipeBack() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+    }
+
+    private func saveAndWait() {
+        XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        saveMetadata.tap()
+        XCTAssertTrue(eventually { self.saveMetadata.exists && !self.saveMetadata.isEnabled },
+                      "The save never finished. \(app.alerts.firstMatch.exists ? app.alerts.firstMatch.label : "No alert.")")
+        XCTAssertFalse(app.alerts.firstMatch.exists, app.alerts.firstMatch.label)
+    }
+
+    @discardableResult
+    private func scroll(to identifier: String) -> XCUIElement { scroll(to: element(identifier), named: identifier) }
+
+    /// Scrolls the form until the element is clear of the navigation bar above and the keyboard below, whose scrolling
+    /// also dismisses it. An element the form hasn't made yet is taken to be further down.
+    @discardableResult
+    private func scroll(to element: XCUIElement, named name: String) -> XCUIElement {
+        for _ in 0..<15 {
+            let top = app.navigationBars.firstMatch.frame.maxY + 8
+            let keyboard = app.keyboards.firstMatch
+            let bottom = (keyboard.exists ? keyboard.frame.minY : app.frame.maxY) - 40
+            let middle = element.exists ? element.frame.midY : .infinity
+            if middle > top && middle < bottom { return element }
+            if middle <= top { drag(from: top + 20, to: bottom - 20) } else { drag(from: bottom - 20, to: top + 60) }
+        }
+        XCTFail("Never reached \(name)")
+        return element
+    }
+
+    private func replaceText(of identifier: String, with text: String) {
+        let field = scroll(to: identifier)
+        let current = field.value as? String ?? ""
+        // At the end of the text, whichever line that is on.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
+        XCTAssertTrue(eventually { (field.value as? String ?? "") == text }, "\(identifier): \(field.value ?? "nil")")
+    }
+
+    private func type(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: Self.timeout))
+        scroll(to: field, named: field.identifier).tap()
+        field.typeText(text)
+        XCTAssertEqual(field.value as? String, text)
+    }
+
+    /// Audits the form as it opens, then with each of `sections` at the top of the screen: the authors have what every
+    /// list has, and the ISBN's section has the rest, a check, a hint and a language. Contrast is judged on its own
+    /// first: together, the audit judges it while the form moves under the changing text size. That change also pushes
+    /// the rows further down off the screen, which the audit reports as text that doesn't scale, so only the top half
+    /// counts for that. Text that the navigation bar or the form's end hides in part has no contrast to judge, so only
+    /// text wholly between them counts. The other scroll positions show it whole.
+    private func auditMetadataEditor(sections: [String]) throws {
+        let height = element("titleField").frame.height
+        func auditScreen() throws {
+            let top = app.navigationBars.firstMatch.frame.maxY
+            // The form ends above the home indicator, 20 to 34 points tall.
+            let shown = CGRect(x: 0, y: top, width: app.frame.width, height: app.frame.maxY - 34 - top)
+            try audit(.contrast, contrastWithin: shown)
+            try audit(.all.subtracting(.contrast), scalingAbove: app.frame.midY)
+        }
+        try auditScreen()
+        XCTAssertTrue(eventually { abs(self.element("titleField").frame.height - height) < 2 },
+                      "A field did not follow the text size back")
+        for section in sections {
+            scrollDown(toTop: section)
+            try auditScreen()
+        }
+    }
+
+    /// Scrolls the form down to bring the element just under the navigation bar.
+    private func scrollDown(toTop identifier: String) {
+        let (top, bottom) = (app.navigationBars.firstMatch.frame.maxY + 90, app.frame.maxY - 80)
+        for _ in 0..<20 {
+            let distance = min(element(identifier).frame.minY - top, bottom - top)
+            if distance <= 12 { break }
+            drag(from: bottom, to: bottom - distance)
+        }
+        XCTAssertLessThan(element(identifier).frame.minY, bottom, "Never reached \(identifier)")
+    }
+
+    /// Scrolls the form by a drag in its margin: one that starts on a focused text field moves its cursor instead.
+    private func drag(from y: CGFloat, to end: CGFloat) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let x = app.frame.maxX - 8
+        origin.withOffset(CGVector(dx: x, dy: y))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: x, dy: end)), withVelocity: .slow,
+                   thenHoldForDuration: 0.2)
+    }
+
     private var importSummary: XCUIElement { app.descendants(matching: .any)["importSummary"] }
 
     /// The import status row of the file named `name`.
@@ -508,10 +889,17 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(prompt.waitForNonExistence(timeout: Self.timeout))
     }
 
+    /// Empties the field. A tap can leave the cursor inside the text, which a slow simulator does more often, and then
+    /// deleting stops short; so it taps the field's right end, deletes, and again until nothing is left.
     private func clear(_ field: XCUIElement) {
-        field.tap()
-        let text = field.value as? String ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        for _ in 0..<3 {
+            let text = field.value as? String ?? ""
+            if text.isEmpty || text == field.placeholderValue { return }
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        }
+        let left = field.value as? String ?? ""
+        XCTAssertTrue(left.isEmpty || left == field.placeholderValue, "The field still holds \(left)")
     }
 
     /// Audits the seeded Library as a grid, then as a list. At the largest text sizes only the first Work or two fit on
@@ -524,17 +912,21 @@ final class LibraryFlowTests: XCTestCase {
         try audit()
     }
 
-    /// Every audit issue fails the test except two from UIKit's own controls. At the largest text sizes the audit reports
-    /// the search field's prompt as clipped although the field grows to show it whole. And it reports a navigation
+    /// Every audit issue fails the test except three from UIKit's own controls. At the largest text sizes the audit reports
+    /// the search field's prompt as clipped although the field grows to show it whole. It reports a navigation
     /// bar's text button (a sheet's Done) as not scaling with Dynamic Type, which bar buttons never do: they show the
-    /// Large Content Viewer on a long press instead.
-    private func audit() throws {
-        try app.performAccessibilityAudit { [app] issue in
+    /// Large Content Viewer on a long press instead. And it reports the contrast of a disabled button, which is meant to
+    /// look dimmed and which accessibility guidelines exempt.
+    private func audit(_ types: XCUIAccessibilityAuditType = .all, scalingAbove limit: CGFloat = .infinity,
+                       contrastWithin shown: CGRect = .infinite) throws {
+        try app.performAccessibilityAudit(for: types) { [app] issue in
             guard let element = issue.element, let app else { return false }
             switch issue.auditType {
+            case .contrast:
+                return element.elementType == .button && !element.isEnabled || !shown.contains(element.frame)
             case .textClipped: return element.elementType == .searchField
             case .dynamicType:
-                return element.elementType == .button
+                return element.frame.minY > limit || element.elementType == .button
                     && app.navigationBars.buttons.matching(NSPredicate(format: "label == %@", element.label)).firstMatch.exists
             default: return false
             }

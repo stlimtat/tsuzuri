@@ -1,0 +1,155 @@
+import ComicStructure
+import EPUBCore
+import Foundation
+import Persistence
+
+/// A book Work as stored, with its EPUB open. Editing changes `document`; `BookFile.save` writes it.
+struct OpenBook: Sendable {
+    let work: Work
+    var document: EPUBDocument
+}
+
+/// Why a book could not be opened, changed or saved, as the screen explains it.
+enum BookProblem: LocalizedError, Equatable, Sendable {
+    /// Neither this device nor iCloud has the EPUB, or iCloud can't be reached.
+    case fileUnavailable
+    case damaged
+    /// The Work is no longer in the Library, as when another device deleted it.
+    case deleted
+    /// Another version of the Work, from another device or another window, replaced the one being edited.
+    case changedElsewhere
+    case uniqueIdentifierRemoved
+    case obfuscatedFontsNeedUUID
+    case invalidCover
+    /// The EPUB's package document is too broken to edit.
+    case notEditable
+    /// The changed book could not be written, as when the device is out of space.
+    case notSaved
+
+    /// Why EPUBCore refused a metadata edit.
+    init(refusal error: EPUBError) {
+        switch error {
+        case .uniqueIdentifierRemoved: self = .uniqueIdentifierRemoved
+        case .obfuscatedFontsNeedUUID: self = .obfuscatedFontsNeedUUID
+        case .invalidCover: self = .invalidCover
+        case .archive, .drmProtected, .missingContainer, .missingPackage, .malformedXML, .invalidPackage,
+             .unsupportedVersion, .destinationIsSource:
+            self = .notEditable
+        }
+    }
+
+    /// What went wrong, and what the user can do.
+    var explanation: String {
+        switch self {
+        case .fileUnavailable:
+            String(localized: "This Work’s EPUB isn’t on this device and couldn’t be downloaded from iCloud. Check your connection, then try again.")
+        case .damaged:
+            String(localized: "Tsuzuri couldn’t open this Work’s EPUB. The file is damaged.")
+        case .deleted:
+            String(localized: "This Work is no longer in your Library. It may have been deleted on another device.")
+        case .changedElsewhere:
+            String(localized: "This Work changed while you were editing it, so it now shows the latest version. Your unsaved edits were discarded.")
+        case .uniqueIdentifierRemoved:
+            String(localized: "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.")
+        case .obfuscatedFontsNeedUUID:
+            String(localized: "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.")
+        case .invalidCover:
+            String(localized: "This picture can’t be used as a cover. Choose another one.")
+        case .notEditable:
+            String(localized: "Tsuzuri can’t change this EPUB’s metadata, because the part of the file that holds it is damaged.")
+        case .notSaved:
+            String(localized: "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.")
+        }
+    }
+
+    var headline: String {
+        switch self {
+        case .changedElsewhere: String(localized: "This Work Changed")
+        case .deleted: String(localized: "Not in Your Library")
+        default: String(localized: "Something went wrong")
+        }
+    }
+
+    var errorDescription: String? { explanation }
+}
+
+/// Opens a book Work's EPUB from the Library and writes it back: files in the Library are immutable, so a save stores
+/// new ones, points the Work at them and then removes those they replace.
+enum BookFile {
+    /// The book Work with this ID as `store` holds it now, with its EPUB open, downloaded if needed.
+    static func open(_ id: Work.ID, in store: any LibraryStore) async throws -> OpenBook {
+        guard let work = try await store.works(kind: nil).first(where: { $0.id == id }) else { throw BookProblem.deleted }
+        guard let source = work.sources.first else { throw BookProblem.fileUnavailable }
+        let file = try await store.fileURL(for: source.fileRef)
+        do { return OpenBook(work: work, document: try EPUBDocument(contentsOf: file)) } catch { throw BookProblem.damaged }
+    }
+
+    /// Saves the book's document and what the Work record takes from it: its name, source language, authors, series and
+    /// cover. Refuses to overwrite a version of the Work that `book` was not opened from. Returns the book as saved.
+    static func save(_ book: OpenBook, in store: any LibraryStore, at now: Date) async throws(BookProblem) -> OpenBook {
+        let works: [Work]
+        do { works = try await store.works(kind: nil) } catch { throw .notSaved }
+        guard let current = works.first(where: { $0.id == book.work.id }) else { throw .deleted }
+        guard current == book.work else { throw .changedElsewhere }
+
+        let directory = URL.temporaryDirectory.appending(path: "Save-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var added: Set<FileRef> = []
+        let saved: OpenBook
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appending(path: "saved.epub")
+            try book.document.save(to: file)
+            let epub = try await store.store(file: file, kind: .source)
+            added.insert(epub)
+            let document = try EPUBDocument(contentsOf: try await store.fileURL(for: epub))
+            let cover = try await BookImporter.storeCover(of: document, in: store)
+            if let cover { added.insert(cover) }
+
+            var work = book.work
+            // Later than the version it replaces even if this device's clock is behind: last-writer-wins must not bring
+            // back a record whose files this save removes.
+            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.001))
+            work.title = document.metadata.title ?? work.title
+            work.sourceLanguage = BookImporter.sourceLanguage(from: document.metadata.languages)
+            work.book = BookSummary(document.metadata, cover: cover)
+            work.sources[0].fileRef = epub
+            work.sources[0].byteSize = try BookImporter.size(of: file)
+            work.sources[0].updatedAt = work.updatedAt
+            try await store.save(work)
+            saved = OpenBook(work: work, document: document)
+        } catch {
+            await remove(added, unlessNamedBy: book.work.id, in: store)
+            throw .notSaved
+        }
+
+        // The store drops a save of a Work deleted elsewhere without an error, so only a read shows whether it was kept.
+        if let works = try? await store.works(kind: nil), !works.contains(where: { $0.id == book.work.id }) {
+            await remove(added, unlessNamedBy: book.work.id, in: store)
+            throw .deleted
+        }
+        await remove(book.work.bookFiles, unlessNamedBy: book.work.id, in: store)
+        return saved
+    }
+
+    /// Removes the files that the stored Work doesn't name. When the Library can't be read it removes none: a file left
+    /// behind is better than a Work without its EPUB.
+    private static func remove(_ files: Set<FileRef>, unlessNamedBy id: Work.ID, in store: any LibraryStore) async {
+        guard let works = try? await store.works(kind: nil) else { return }
+        let named = works.first { $0.id == id }?.bookFiles ?? []
+        for ref in files.subtracting(named) { try? await store.removeFile(ref) }
+    }
+}
+
+extension Work {
+    /// The files a book Work names.
+    fileprivate var bookFiles: Set<FileRef> { Set(sources.map(\.fileRef) + [book?.cover].compactMap { $0 }) }
+}
+
+extension BookSummary {
+    /// What the Library shows of a book, from its EPUB's metadata and the stored thumbnail of its cover.
+    init(_ metadata: BookMetadata, cover: FileRef?) {
+        self.init(authors: metadata.authors.map(\.name),
+                  series: metadata.series.map { BookSeries(name: $0.name, number: $0.number) }, cover: cover)
+    }
+}

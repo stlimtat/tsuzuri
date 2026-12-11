@@ -19,6 +19,8 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var deleting: Work?
     @State private var viewing: PageFile?
+    /// The book whose details are showing.
+    @State private var viewingBook: Work.ID?
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
@@ -93,6 +95,7 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
+            .navigationDestination(item: $viewingBook) { BookDetailView(id: $0, model: model) }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
             .sheet(isPresented: $showingAbout) { AboutSheet() }
@@ -271,14 +274,19 @@ struct LibraryView: View {
         try? FileManager.default.removeItem(at: file)
     }
 
-    /// Comics open at their first Page. Books have nothing to open until the book screen exists.
+    /// Comics open at their first Page and books at their details. A Work with no Page or EPUB has nothing to open.
     private func opener(for work: Work) -> (() -> Void)? {
-        guard work.kind == .comic, !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
-        return {
-            run {
-                let page = try await model.firstPageFile(of: work.id)
-                model.markOpened(work.id)
-                viewing = PageFile(url: page)
+        switch work.kind {
+        case .book:
+            return work.sources.isEmpty ? nil : { viewingBook = work.id }
+        case .comic:
+            guard !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
+            return {
+                run {
+                    let page = try await model.firstPageFile(of: work.id)
+                    model.markOpened(work.id)
+                    viewing = PageFile(url: page)
+                }
             }
         }
     }

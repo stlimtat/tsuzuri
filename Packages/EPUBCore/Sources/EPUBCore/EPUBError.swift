@@ -22,6 +22,9 @@ public enum EPUBError: Error, Equatable, Sendable {
     case destinationIsSource
     /// New metadata leaves out the identifier the package names as its unique identifier, which every EPUB needs.
     case uniqueIdentifierRemoved
+    /// New metadata leaves a book whose fonts use Adobe's obfuscation without a UUID identifier, which their key is
+    /// derived from, so no reader could show those fonts again.
+    case obfuscatedFontsNeedUUID
     /// A new cover names no image in the manifest and the archive, or is empty image data or data of a media type EPUB
     /// does not allow for images (JPEG, PNG, GIF, WebP and SVG).
     case invalidCover

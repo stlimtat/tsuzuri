@@ -1,5 +1,6 @@
 import ComicStructure
 import CoreGraphics
+import EPUBCore
 import Foundation
 import Persistence
 import Testing
@@ -8,6 +9,24 @@ import Testing
 func epubFixture(_ name: String) -> URL {
     goldenPage.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "epub/\(name).epub")
+}
+
+extension EPUBDocument {
+    /// This document with `change` made to its metadata.
+    func editing(_ change: (inout BookMetadata) -> Void) throws -> EPUBDocument {
+        var document = self
+        var metadata = document.metadata
+        change(&metadata)
+        try document.replaceMetadata(with: metadata)
+        return document
+    }
+
+    /// Saves the document as a new file in the temporary directory.
+    func savedToTemporaryFile() throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).epub")
+        try save(to: file)
+        return file
+    }
 }
 
 let epubFixtureNames: [String] = {
@@ -308,36 +327,91 @@ actor FailingSaveStore: LibraryStore {
     nonisolated var syncStatus: AsyncStream<SyncStatus> { local.syncStatus }
 }
 
-/// A Library that holds each save until the test lets it finish, so a test can look at an import in progress.
-actor GatedSaveStore: LibraryStore {
-    let local: LocalLibraryStore
+/// Holds one caller until the test lets it go, so a test can look at what that caller is in the middle of.
+actor Gate {
     private var waiting: CheckedContinuation<Void, Never>?
     private var held: CheckedContinuation<Void, Never>?
-    init(local: LocalLibraryStore) { self.local = local }
 
-    /// Returns once a save is being held.
-    func waitForSave() async {
-        if held != nil { return }
-        await withCheckedContinuation { waiting = $0 }
-    }
-
-    func letSaveFinish() {
-        held?.resume()
-        held = nil
-    }
-
-    func save(_ work: Work) async throws {
+    /// Waits until the test calls `release`.
+    func hold() async {
         await withCheckedContinuation { continuation in
             held = continuation
             waiting?.resume()
             waiting = nil
         }
+    }
+
+    /// Returns once a caller is being held.
+    func waitForHeld() async {
+        if held != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
+
+/// A Library that holds each save, or only those of the Work `holding` names, until the test lets it finish, so a test
+/// can look at a change in progress.
+actor GatedSaveStore: LibraryStore {
+    let local: LocalLibraryStore
+    let holding: Work.ID?
+    private let gate = Gate()
+    init(local: LocalLibraryStore, holding: Work.ID? = nil) {
+        self.local = local
+        self.holding = holding
+    }
+
+    /// Returns once a save is being held.
+    func waitForSave() async { await gate.waitForHeld() }
+
+    func letSaveFinish() async { await gate.release() }
+
+    func save(_ work: Work) async throws {
+        if holding == nil || holding == work.id { await gate.hold() }
         try await local.save(work)
     }
 
     func works(kind: WorkKind?) async throws -> [Work] { try await local.works(kind: kind) }
     func delete(_ workID: Work.ID) async throws { try await local.delete(workID) }
     func fileURL(for ref: FileRef) async throws -> URL { try await local.fileURL(for: ref) }
+    func isDownloaded(_ ref: FileRef) async throws -> Bool { try await local.isDownloaded(ref) }
+    func store(file: URL, kind: FileKind) async throws -> FileRef { try await local.store(file: file, kind: kind) }
+    func evictLocalCopy(_ ref: FileRef) async throws { try await local.evictLocalCopy(ref) }
+    func removeFile(_ ref: FileRef) async throws { try await local.removeFile(ref) }
+    nonisolated var syncStatus: AsyncStream<SyncStatus> { local.syncStatus }
+}
+
+/// A Library that, once asked to, holds the next file read until the test lets it finish, so a test can change the
+/// Library while something is reading it. It counts the file reads.
+actor GatedReadStore: LibraryStore {
+    let local: LocalLibraryStore
+    private let gate = Gate()
+    private var holding = false
+    private(set) var reads = 0
+    init(local: LocalLibraryStore) { self.local = local }
+
+    func holdNextRead() { holding = true }
+
+    /// Returns once a read is being held.
+    func waitForHeldRead() async { await gate.waitForHeld() }
+
+    func letReadFinish() async { await gate.release() }
+
+    func fileURL(for ref: FileRef) async throws -> URL {
+        reads += 1
+        if holding {
+            holding = false
+            await gate.hold()
+        }
+        return try await local.fileURL(for: ref)
+    }
+
+    func works(kind: WorkKind?) async throws -> [Work] { try await local.works(kind: kind) }
+    func save(_ work: Work) async throws { try await local.save(work) }
+    func delete(_ workID: Work.ID) async throws { try await local.delete(workID) }
     func isDownloaded(_ ref: FileRef) async throws -> Bool { try await local.isDownloaded(ref) }
     func store(file: URL, kind: FileKind) async throws -> FileRef { try await local.store(file: file, kind: kind) }
     func evictLocalCopy(_ ref: FileRef) async throws { try await local.evictLocalCopy(ref) }

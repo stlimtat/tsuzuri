@@ -1,4 +1,5 @@
 import ComicStructure
+import EPUBCore
 import Foundation
 import ImageIO
 import Observation
@@ -63,17 +64,81 @@ final class LibraryModel {
         await measureStorage()
     }
 
-    /// Sets the Work's title (trimmed) and `updatedAt`, then saves it; a blank name changes nothing.
+    /// The Work with this ID as the Library lists it now.
+    func work(_ id: Work.ID) -> Work? { works.first { $0.id == id } }
+
+    /// Sets the Work's title (trimmed) and `updatedAt`, then saves it; a blank name changes nothing. A book's EPUB is the
+    /// source of truth for its name, so it is written too.
     func rename(_ id: Work.ID, to name: String, at now: Date = Date()) async throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         guard var work = try await store.works(kind: nil).first(where: { $0.id == id }) else {
             throw PersistenceError.notFound(id.uuidString)
         }
+        if work.kind == .book && !work.sources.isEmpty {
+            // Opened in turn too, so a rename started during another save renames what that save wrote.
+            _ = try await oneChangeAtATime(to: id) { () throws(BookProblem) in
+                var book = try await self.openNow(id)
+                var metadata = book.document.metadata
+                metadata.title = name
+                do throws(EPUBError) { try book.document.replaceMetadata(with: metadata) } catch { throw BookProblem(refusal: error) }
+                return try await self.saveNow(book, at: now)
+            }
+            return
+        }
         work.title = name
         work.updatedAt = now
         try await store.save(work)
         try await reload()
+    }
+
+    /// The book Work with its EPUB open, once the changes already started on it are written. When the EPUB is gone
+    /// because another device replaced it, which this device hasn't heard of yet, syncs and opens the one the Work names
+    /// then.
+    func openBook(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
+        await bookChanges[id]?.value
+        return try await openNow(id)
+    }
+
+    private func openNow(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
+        do {
+            do { return try await BookFile.open(id, in: store) } catch is PersistenceError {
+                try? await sync?()
+                try? await reload()
+                return try await BookFile.open(id, in: store)
+            }
+        } catch {
+            throw error as? BookProblem ?? .fileUnavailable
+        }
+    }
+
+    /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
+    func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
+        try await oneChangeAtATime(to: book.work.id) { () throws(BookProblem) in try await self.saveNow(book, at: now) }
+    }
+
+    private func saveNow(_ book: OpenBook, at now: Date) async throws(BookProblem) -> OpenBook {
+        let saved = try await BookFile.save(book, in: store, at: now)
+        try? await reload()
+        return saved
+    }
+
+    /// Each book's last change started. A change waits for the one before it on the same Work, so two never check and
+    /// write it at once: the later would overwrite the earlier and leave its new files unnamed. Other Works don't wait.
+    private var bookChanges: [Work.ID: Task<Void, Never>] = [:]
+
+    private func oneChangeAtATime<T: Sendable>(
+        to id: Work.ID, _ change: @escaping @MainActor () async throws(BookProblem) -> T
+    ) async throws(BookProblem) -> T {
+        let previous = bookChanges[id]
+        let task = Task { @MainActor () -> Result<T, BookProblem> in
+            await previous?.value
+            do throws(BookProblem) { return .success(try await change()) } catch { return .failure(error) }
+        }
+        let last = Task { _ = await task.value }
+        bookChanges[id] = last
+        defer { if bookChanges[id] == last { bookChanges[id] = nil } }
+        return try await task.value.get()
     }
 
     /// Deletes the Work and every file it references, here, on the user's other devices and in iCloud.
@@ -124,7 +189,7 @@ final class LibraryModel {
 
     /// The comic Work's first Page image, downloaded from iCloud if this device lacks it.
     func firstPageFile(of id: Work.ID) async throws -> URL {
-        guard let page = works.first(where: { $0.id == id })?.chapters.first?.pages.first else {
+        guard let page = work(id)?.chapters.first?.pages.first else {
             throw PersistenceError.notFound(id.uuidString)
         }
         return try await store.fileURL(for: page.imageRef)

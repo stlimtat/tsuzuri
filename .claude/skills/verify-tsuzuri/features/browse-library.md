@@ -35,5 +35,5 @@ Preconditions:
 
 - The seed fills only an empty Library. Seeding a Library that has Works adds nothing.
 - Covers are VoiceOver-hidden pictures, so XCUITest cannot tell a cover from a placeholder. Prove covers with a screenshot.
-- Tapping a book does nothing until the book screen ships. Only comics count as recently opened today.
+- The seeded books have no EPUB, so tapping them opens nothing. An imported book opens its details and then counts as recently opened.
 - The grid and list remember their setting per Library: a new `Verify-<run>` starts in the grid.

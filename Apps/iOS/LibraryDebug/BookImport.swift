@@ -1,7 +1,6 @@
 import ComicStructure
 import EPUBCore
 import Foundation
-import ImageIO
 import Persistence
 import UniformTypeIdentifiers
 
@@ -24,7 +23,7 @@ enum ImportRefusal: Error, Equatable, Sendable {
         case .archive, .missingContainer, .missingPackage, .malformedXML, .invalidPackage, .destinationIsSource:
             self = .damaged
         // Only metadata edits raise these, and an import makes none.
-        case .uniqueIdentifierRemoved, .invalidCover:
+        case .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID, .invalidCover:
             self = .damaged
         }
     }
@@ -106,33 +105,24 @@ struct ImportSummary: Equatable, Sendable {
 enum BookImporter {
     /// The longest side of the cover thumbnail the Library shows, in pixels.
     static let coverPixelSize = 1024
-    /// Covers with more pixels than this are left out rather than decoded, against decompression bombs.
-    static let maxCoverPixels = 50_000_000
 
     /// Opens the EPUB at `source` (refusing DRM-protected and damaged files), stores it and its cover thumbnail in
     /// `store`, and saves a new book Work named and described by the EPUB's own metadata. On a refusal nothing is
     /// left in the Library.
     static func importEPUB(from source: URL, into store: any LibraryStore, at now: Date) async throws(ImportRefusal) -> Work {
-        let file = try copy(source)
+        guard let file = ChosenFile.copy(source, as: "copy.epub") else { throw .unreadable }
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let document: EPUBDocument
         do { document = try EPUBDocument(contentsOf: file) } catch { throw ImportRefusal(error) }
-        let cover = document.coverItem.flatMap { try? document.data(for: $0) }.flatMap(coverThumbnail)
 
         var stored: [FileRef] = []
         do {
             let epub = try await store.store(file: file, kind: .source)
             stored.append(epub)
-            var coverRef: FileRef?
-            if let cover {
-                let coverFile = file.deletingLastPathComponent().appending(path: "cover.jpg")
-                try cover.write(to: coverFile)
-                let ref = try await store.store(file: coverFile, kind: .cover)
-                stored.append(ref)
-                coverRef = ref
-            }
+            let cover = try await storeCover(of: document, in: store)
+            stored += [cover].compactMap { $0 }
             let work = work(from: document, named: source.lastPathComponent, epub: epub, byteSize: try size(of: file),
-                            cover: coverRef, at: now)
+                            cover: cover, at: now)
             try await store.save(work)
             return work
         } catch {
@@ -141,28 +131,17 @@ enum BookImporter {
         }
     }
 
-    /// A copy of `source` in a new directory of the app's own, read under the file's security scope (a file from the
-    /// Files picker) with file coordination (so a file only in iCloud Drive downloads first). Importing from the copy
-    /// means the file opened is the file stored, whatever happens to the original meanwhile.
-    private static func copy(_ source: URL) throws(ImportRefusal) -> URL {
-        let directory = URL.temporaryDirectory.appending(path: "Import-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let copy = directory.appending(path: "copy.epub")
-        let scoped = source.startAccessingSecurityScopedResource()
-        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        var coordinationError: NSError?
-        var copied = false
-        NSFileCoordinator().coordinate(readingItemAt: source, options: .withoutChanges, error: &coordinationError) { url in
-            copied = (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil
-                && (try? FileManager.default.copyItem(at: url, to: copy)) != nil
-        }
-        guard copied, coordinationError == nil else {
-            try? FileManager.default.removeItem(at: directory)
-            throw .unreadable
-        }
-        return copy
+    /// Stores the Library's thumbnail of the EPUB's cover, or nothing when it has no cover the system decodes.
+    static func storeCover(of document: EPUBDocument, in store: any LibraryStore) async throws -> FileRef? {
+        guard let cover = document.coverItem.flatMap({ try? document.data(for: $0) })
+            .flatMap({ Picture.jpeg($0, maxPixelSize: coverPixelSize) }) else { return nil }
+        let file = URL.temporaryDirectory.appending(path: "Cover-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try cover.write(to: file)
+        return try await store.store(file: file, kind: .cover)
     }
 
-    private static func size(of file: URL) throws -> Int64 {
+    static func size(of file: URL) throws -> Int64 {
         Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
@@ -184,30 +163,6 @@ enum BookImporter {
             sourceLanguage: sourceLanguage(from: metadata.languages),
             sources: [Source(createdAt: now, fileName: fileName, contentType: UTType.epub.identifier, byteSize: byteSize,
                              fileRef: epub)],
-            book: BookSummary(authors: metadata.authors.map(\.name),
-                              series: metadata.series.map { BookSeries(name: $0.name, number: $0.number) },
-                              cover: cover))
-    }
-
-    /// The cover re-encoded as a JPEG at most `coverPixelSize` on its longest side, or nil when it is not an image the
-    /// system decodes. Re-encoding means only pixels, never the EPUB's own image bytes, reach the Library.
-    static func coverThumbnail(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, Double(width) * Double(height) <= Double(maxCoverPixels)
-        else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: coverPixelSize,
-        ]
-        let jpeg = NSMutableData()
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? jpeg as Data : nil
+            book: BookSummary(metadata, cover: cover))
     }
 }
