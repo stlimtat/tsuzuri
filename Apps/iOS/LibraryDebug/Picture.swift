@@ -1,4 +1,5 @@
 import CoreGraphics
+import EPUBCore
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -17,6 +18,13 @@ enum Picture {
         else { return nil }
         CGImageDestinationAddImage(destination, picture, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? jpeg as Data : nil
+    }
+
+    /// The cover's picture scaled to fit `maxPixelSize`, decoded off the main actor; nil for one that isn't a picture
+    /// the system decodes.
+    static func decoded(_ cover: BookMetadata.CoverImage?, maxPixelSize: Int) async -> CGImage? {
+        guard case .image(let data, _)? = cover else { return nil }
+        return await Task.detached { picture(data, maxPixelSize: maxPixelSize) }.value
     }
 
     /// The picture scaled to fit `maxPixelSize`, or nil when the system can't decode it or it has more than

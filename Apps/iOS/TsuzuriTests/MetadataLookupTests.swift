@@ -15,6 +15,28 @@ import Testing
         identifiers: [.init(value: "urn:uuid:5c0e"), .init(value: "urn:isbn:978-1-86197-271-2", scheme: "ISBN")],
         publisher: "Spencer Blackett", languages: ["en"])
 
+    /// A transport that answers nothing until its task is cancelled.
+    private struct Unanswered: HTTPTransport {
+        func get(_ request: HTTPRequest) async throws -> HTTPResponse {
+            try await Task.sleep(for: .seconds(600))
+            throw URLError(.timedOut)
+        }
+    }
+
+    /// Fails its first request as a dropped connection, then answers as `transport` does.
+    private final class FailsFirst: HTTPTransport, @unchecked Sendable {
+        private let transport: any HTTPTransport
+        private let lock = NSLock()
+        private var failed = false
+        init(_ transport: any HTTPTransport) { self.transport = transport }
+
+        func get(_ request: HTTPRequest) async throws -> HTTPResponse {
+            let fails = lock.withLock { defer { failed = true }; return !failed }
+            if fails { throw URLError(.networkConnectionLost) }
+            return try await transport.get(request)
+        }
+    }
+
     // MARK: The query
 
     @Test func theQueryStartsFromTheBooksISBNNameAndFirstAuthor() {
@@ -81,6 +103,67 @@ import Testing
         #expect(finder.phase == .failed(error))
     }
 
+    @Test func aCancelledLookupGoesBackToWhereItStarted() async {
+        let finder = MetadataFinder(lookup: BookLookup(transport: Unanswered()), metadata: book)
+        let finding = Task { await finder.findByISBN() }
+        while finder.phase != .searching { await Task.yield() }
+
+        finding.cancel()
+        await finding.value
+
+        #expect(finder.phase == .idle)
+    }
+
+    @Test func aJapaneseISBNThatOpenBDFailsComesFromOpenLibraryWithAWarning() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-japanese-hit.json"), metadata: BookMetadata())
+        finder.isbnText = "9784101010137"
+
+        await finder.findByISBN()
+
+        guard case .found(let candidates, .catalogFailed(.openBD)?) = finder.phase else {
+            Issue.record("\(finder.phase)"); return
+        }
+        #expect(candidates.first?.metadata.title == "Kokoro.")
+    }
+
+    @Test func openingWithAValidISBNFindsByItAtOnce() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "openlibrary-work.json"), metadata: book)
+
+        await finder.start()
+
+        guard case .found = finder.phase else { Issue.record("\(finder.phase)"); return }
+    }
+
+    @Test func openingWithoutAValidISBNWaitsForTheUser() async {
+        let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json"), metadata: BookMetadata(title: "Kokoro"))
+
+        await finder.start()
+
+        #expect(finder.phase == .idle)
+    }
+
+    @Test(arguments: [
+        (LookupError.noMatch, "No Match", "No catalog knows this ISBN, name or author. Check what you typed, or search another way."),
+        (.offline, "You’re Offline", "Connect to the internet, then try again."),
+        (.catalogUnavailable(.openLibrary), "Open Library Didn’t Answer", "Try again later."),
+        (.malformedResponse(.openBD), "openBD Didn’t Answer", "Try again later."),
+        (.rateLimited(.openLibrary), "Open Library Is Busy", "Wait a minute, then try again."),
+    ])
+    func eachFailureSaysWhatHappenedAndWhatToTry(_ error: LookupError, _ headline: String, _ explanation: String) {
+        #expect(error.headline == headline)
+        #expect(error.explanation == explanation)
+    }
+
+    @Test func aCoverThatCouldNotBeFetchedIsTriedAgain() async throws {
+        let transport = FailsFirst(StubCatalog(names: ["p01-vertical-grid.png"], in: [StubCatalogTests.page.deletingLastPathComponent()]))
+        let finder = MetadataFinder(lookup: BookLookup(transport: transport), metadata: book)
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "X"), catalog: .openLibrary,
+                                          coverURL: URL(string: "https://covers.openlibrary.org/b/id/1-L.jpg"), year: nil)
+
+        #expect(await finder.cover(of: candidate) == nil)
+        guard case .image? = await finder.cover(of: candidate) else { Issue.record("No cover the second time"); return }
+    }
+
     @Test func aCandidatesCoverIsFetchedOnceAsJPEG() async throws {
         let finder = MetadataFinder(lookup: lookup("openlibrary-isbn-hit.json", "p01-vertical-grid.png"), metadata: book)
         await finder.findByISBN()
@@ -110,6 +193,39 @@ import Testing
             languages: ["en"], description: "Holmes and Watson.", subjects: ["Detectives"]),
         catalog: .openLibrary, coverURL: nil, year: 2001)
     private let foundCover = BookMetadata.CoverImage.image(Data([0xFF, 0xD8]), mediaType: "image/jpeg")
+
+    @Test func aFoundSortTitleIsReviewedAndTakenWithItsTitle() throws {
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "こころ", sortTitle: "ココロ"), catalog: .openBD,
+                                          coverURL: nil, year: nil)
+        var review = MetadataReview(current: book, candidate: candidate, foundCover: nil)
+        #expect(review.rows.map(\.field) == [.title, .sortTitle])
+        review.setTaken(.title, true)
+        review.setTaken(.sortTitle, true)
+
+        let applied = review.applied(to: BookMetadata(title: "Kokoro", sortTitle: "Kokoro"))
+
+        #expect(applied.title == "こころ" && applied.sortTitle == "ココロ")
+    }
+
+    @Test func takingANewTitleWithoutASortTitleDropsTheOldOne() {
+        var review = MetadataReview(current: book, candidate: found, foundCover: nil)
+        review.setTaken(.title, true)
+
+        let applied = review.applied(to: BookMetadata(title: "The Sign of the Four", sortTitle: "Sign of the Four, The"))
+
+        #expect(applied.title == "The Sign of Four")
+        #expect(applied.sortTitle == nil, "The old sort title belonged to the old title")
+    }
+
+    @Test func aSortTitleTheUserKeepsStays() {
+        let candidate = MetadataCandidate(metadata: BookMetadata(title: "こころ", sortTitle: "ココロ"), catalog: .openBD,
+                                          coverURL: nil, year: nil)
+        var review = MetadataReview(current: book, candidate: candidate, foundCover: nil)
+        review.setTaken(.title, true)
+        review.setTaken(.sortTitle, false)
+
+        #expect(review.applied(to: BookMetadata(title: "Kokoro", sortTitle: "Kokoro")).sortTitle == "Kokoro")
+    }
 
     @Test func theReviewListsWhatTheCandidateFoundAgainstTheBook() {
         let review = MetadataReview(current: book, candidate: found, foundCover: foundCover)

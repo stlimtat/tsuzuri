@@ -1,3 +1,4 @@
+import AVFoundation
 import BookLookup
 import EPUBCore
 import SwiftUI
@@ -23,6 +24,12 @@ struct FindMetadataView: View {
         NavigationStack {
             ScrollViewReader { page in
                 FormPage {
+                    // First, so whichever way the user searches, they read what leaves the device before it does.
+                    Text("Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.")
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .accessibilityIdentifier("lookupPrivacy")
                     isbnSection
                     nameSection
                     results.id(Self.results)
@@ -30,7 +37,10 @@ struct FindMetadataView: View {
                 .scrollDismissesKeyboard(.interactively)
                 // At the larger text sizes the result is below the screen's edge, where it would go unseen.
                 .onChange(of: finder.phase) {
-                    if finder.phase != .idle { withAnimation { page.scrollTo(Self.results, anchor: .top) } }
+                    switch finder.phase {
+                    case .found, .failed: page.scrollTo(Self.results, anchor: .top)
+                    case .idle, .searching: break
+                    }
                 }
             }
             .navigationTitle("Find Metadata")
@@ -45,6 +55,7 @@ struct FindMetadataView: View {
                     MetadataReviewView(editor: editor, finder: finder, candidate: candidates[index]) { dismiss() }
                 }
             }
+            .task { await finder.start() }
             .sheet(isPresented: $readingBarcode) {
                 BarcodeReader { isbn in
                     readingBarcode = false
@@ -82,9 +93,6 @@ struct FindMetadataView: View {
             Button("Search by Name and Author", systemImage: "magnifyingglass") { Task { await finder.search() } }
                 .disabled(!finder.canSearch)
                 .accessibilityIdentifier("searchByName")
-            Text("Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.")
-                .font(.footnote)
-                .accessibilityIdentifier("lookupPrivacy")
         }
     }
 
@@ -140,22 +148,13 @@ private struct LookupField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FieldLabel(label).accessibilityHidden(true)
-            TextField(label, text: singleLine, prompt: Text(verbatim: ""), axis: .vertical)
+            TextField(label, text: $text.singleLine { focused = false; submit() }, prompt: Text(verbatim: ""), axis: .vertical)
                 .focused($focused)
                 .submitLabel(.search)
                 .accessibilityLabel(Text(label))
                 .accessibilityIdentifier(identifier)
                 // A wrapping field keeps its height when the text size goes down, unless it is made anew.
                 .id(dynamicTypeSize)
-        }
-    }
-
-    private var singleLine: Binding<String> {
-        Binding { text } set: { new in
-            guard new.contains(where: \.isNewline) else { return text = new }
-            text = new.split(whereSeparator: \.isNewline).joined(separator: " ")
-            focused = false
-            submit()
         }
     }
 }
@@ -194,9 +193,7 @@ private struct CandidateRow: View {
         }
         .accessibilityElement(children: .combine)
         .task(id: candidate.coverURL) {
-            guard case .image(let data, _)? = await finder.cover(of: candidate) else { return }
-            let size = Int(Self.coverHeight * displayScale)
-            cover = await Task.detached { Picture.picture(data, maxPixelSize: size) }.value
+            cover = await Picture.decoded(finder.cover(of: candidate), maxPixelSize: Int(Self.coverHeight * displayScale))
         }
     }
 }
@@ -295,9 +292,7 @@ private struct ReviewCovers: View {
         .task {
             let size = Int(Self.height * displayScale)
             current = await editor.coverPicture(maxPixelSize: size)
-            if case .image(let data, _)? = found {
-                foundPicture = await Task.detached { Picture.picture(data, maxPixelSize: size) }.value
-            }
+            foundPicture = await Picture.decoded(found, maxPixelSize: size)
         }
     }
 
@@ -324,6 +319,7 @@ extension MetadataReview.Field {
         switch self {
         case .cover: "Cover"
         case .title: "Title"
+        case .sortTitle: "Sort Title"
         case .authors: "Authors"
         case .isbn: "ISBN"
         case .publisher: "Publisher"
@@ -336,38 +332,6 @@ extension MetadataReview.Field {
     }
 }
 
-extension LookupError {
-    var headline: String {
-        switch self {
-        case .noMatch: String(localized: "No Match")
-        case .offline: String(localized: "You’re Offline")
-        case .catalogUnavailable(let catalog), .malformedResponse(let catalog):
-            String(localized: "\(catalog.name) Didn’t Answer", comment: "A lookup failed: the catalog's name.")
-        case .rateLimited(let catalog):
-            String(localized: "\(catalog.name) Is Busy", comment: "A lookup was refused for asking too often: the catalog's name.")
-        }
-    }
-
-    var explanation: String {
-        switch self {
-        case .noMatch: String(localized: "No catalog knows this ISBN, name or author. Check what you typed, or search another way.")
-        case .offline: String(localized: "Connect to the internet, then try again.")
-        case .catalogUnavailable, .malformedResponse: String(localized: "Try again later.")
-        case .rateLimited: String(localized: "Wait a minute, then try again.")
-        }
-    }
-}
-
-extension Catalog {
-    /// The catalog's own name, which isn't translated.
-    var name: String {
-        switch self {
-        case .openLibrary: "Open Library"
-        case .openBD: "openBD"
-        }
-    }
-}
-
 /// The camera, reading the EAN-13 barcode that prints a book's ISBN. Only on devices whose camera VisionKit can read
 /// with; the Find metadata sheet hides it elsewhere.
 private struct BarcodeReader: View {
@@ -375,12 +339,17 @@ private struct BarcodeReader: View {
 
     let read: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    /// Whether the user has been asked for the camera, which VisionKit leaves to the app.
+    @State private var asked = AVCaptureDevice.authorizationStatus(for: .video) != .notDetermined
+    @State private var failed = false
 
     var body: some View {
         NavigationStack {
             Group {
-                if DataScannerViewController.isAvailable {
-                    Camera(read: read).ignoresSafeArea()
+                if !asked {
+                    ProgressView()
+                } else if DataScannerViewController.isAvailable && !failed {
+                    Camera(read: read) { failed = true }.ignoresSafeArea()
                 } else {
                     ContentUnavailableView("The Camera Isn’t Available", systemImage: "camera",
                                            description: Text("Allow Tsuzuri to use the camera in Settings, or type the ISBN."))
@@ -389,18 +358,25 @@ private struct BarcodeReader: View {
             .navigationTitle("Read Barcode")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task {
+                guard !asked else { return }
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+                asked = true
+            }
         }
     }
 
     private struct Camera: UIViewControllerRepresentable {
         let read: (String) -> Void
+        /// The camera wouldn't start.
+        let failed: () -> Void
 
         func makeUIViewController(context: Context) -> DataScannerViewController {
             let reader = DataScannerViewController(
                 recognizedDataTypes: [.barcode(symbologies: [.ean13])], qualityLevel: .balanced,
                 isHighlightingEnabled: true)
             reader.delegate = context.coordinator
-            try? reader.startScanning()
+            do { try reader.startScanning() } catch { Task { @MainActor in failed() } }
             return reader
         }
 

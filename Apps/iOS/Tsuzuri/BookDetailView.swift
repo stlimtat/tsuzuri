@@ -405,21 +405,14 @@ private struct MetadataTextField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FieldLabel(label).accessibilityHidden(true)
-            TextField(label, text: isMultiline ? $text : singleLine, prompt: Text(verbatim: ""), axis: .vertical)
+            TextField(label, text: isMultiline ? $text : $text.singleLine { if focus.wrappedValue == field { focus.wrappedValue = nil } },
+                      prompt: Text(verbatim: ""), axis: .vertical)
                 .focused(focus, equals: field)
                 .accessibilityLabel(Text(label))
                 .accessibilityIdentifier(field.identifier)
                 // A wrapping field keeps its height when the text size goes down, unless it is made anew.
                 .id(dynamicTypeSize)
             if let hint { Text(hint).font(.footnote) }
-        }
-    }
-
-    private var singleLine: Binding<String> {
-        Binding { text } set: { new in
-            guard new.contains(where: \.isNewline) else { return text = new }
-            text = new.split(whereSeparator: \.isNewline).joined(separator: " ")
-            if focus.wrappedValue == field { focus.wrappedValue = nil }
         }
     }
 }

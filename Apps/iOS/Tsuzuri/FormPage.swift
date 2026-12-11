@@ -97,3 +97,15 @@ struct ProblemLabel: View {
             .font(.subheadline)
     }
 }
+
+extension Binding<String> {
+    /// The text on one line: a Return, or text pasted over several lines, joins it with spaces and then calls `onReturn`.
+    /// A wrapping field bound to it shows a long text whole yet stays a single line.
+    func singleLine(onReturn: @escaping () -> Void) -> Binding<String> {
+        Binding { wrappedValue } set: { new in
+            guard new.contains(where: \.isNewline) else { return wrappedValue = new }
+            wrappedValue = new.split(whereSeparator: \.isNewline).joined(separator: " ")
+            onReturn()
+        }
+    }
+}

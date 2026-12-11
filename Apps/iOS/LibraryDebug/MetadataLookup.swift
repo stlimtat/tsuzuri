@@ -21,7 +21,7 @@ final class MetadataFinder {
     private(set) var phase = Phase.idle
 
     private let lookup: BookLookup
-    /// Each cover fetched so far, by its URL; nil for one that couldn't be.
+    /// Each cover fetched so far, by its URL; nil for one whose picture couldn't be read.
     private var covers: [URL: BookMetadata.CoverImage?] = [:]
 
     /// Starts from the book's first ISBN, its name and its first author.
@@ -39,6 +39,11 @@ final class MetadataFinder {
 
     var canFindByISBN: Bool { isbnCheck == .valid && phase != .searching }
     var canSearch: Bool { !(title + author).allSatisfy(\.isWhitespace) && phase != .searching }
+
+    /// Where the sheet starts: with a valid ISBN, the common case, it finds by that at once.
+    func start() async {
+        if isbnCheck == .valid && phase == .idle { await findByISBN() }
+    }
 
     func findByISBN() async {
         guard canFindByISBN, let isbn = ISBN(isbnText) else { return }
@@ -58,10 +63,18 @@ final class MetadataFinder {
     func cover(of candidate: MetadataCandidate) async -> BookMetadata.CoverImage? {
         guard let url = candidate.coverURL else { return nil }
         if let cover = covers[url] { return cover }
-        let cover = try? await lookup.fetchCover(candidate)
-        // A cancelled fetch says nothing about the cover, so the next ask tries again.
-        if !Task.isCancelled { covers[url] = cover }
-        return cover
+        do {
+            let cover = try await lookup.fetchCover(candidate)
+            covers[url] = cover
+            return cover
+        } catch LookupError.malformedResponse {
+            // The catalog sent something that isn't a picture, and will again.
+            covers[url] = .some(nil)
+            return nil
+        } catch {
+            // Offline, a catalog that didn't answer, or a cancelled fetch: the next ask tries again.
+            return nil
+        }
     }
 
     private func find(_ query: @Sendable (BookLookup) async throws -> ([MetadataCandidate], LookupWarning?)) async {
@@ -80,7 +93,7 @@ final class MetadataFinder {
 /// One candidate's fields against the book's, each taken or not, and the metadata that taking them gives.
 struct MetadataReview: Equatable {
     enum Field: CaseIterable, Sendable {
-        case cover, title, authors, isbn, publisher, date, languages, description, subjects, contributors
+        case cover, title, sortTitle, authors, isbn, publisher, date, languages, description, subjects, contributors
     }
 
     struct Row: Identifiable, Equatable {
@@ -133,7 +146,11 @@ struct MetadataReview: Equatable {
         for row in rows where row.isTaken {
             switch row.field {
             case .cover: metadata.cover = foundCover
-            case .title: metadata.title = found.title
+            case .title:
+                metadata.title = found.title
+                // The book's sort title was for its old title. A found one has its own row, which the user decides.
+                if !rows.contains(where: { $0.field == .sortTitle }) { metadata.sortTitle = nil }
+            case .sortTitle: metadata.sortTitle = found.sortTitle
             case .authors: metadata.authors = found.authors
             case .isbn:
                 guard let isbn = found.identifiers.first(where: \.isISBN)?.isbnText else { break }
@@ -157,6 +174,7 @@ struct MetadataReview: Equatable {
         let text: String = switch field {
         case .cover: ""
         case .title: metadata.title ?? ""
+        case .sortTitle: metadata.sortTitle ?? ""
         case .authors: metadata.authors.map(\.name).joined(separator: ", ")
         case .isbn: metadata.identifiers.first(where: \.isISBN)?.isbnText ?? ""
         case .publisher: metadata.publisher ?? ""
@@ -167,5 +185,39 @@ struct MetadataReview: Equatable {
         case .contributors: metadata.contributors.map(\.name).joined(separator: ", ")
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension LookupError {
+    /// What happened, as an alert's or a message's headline.
+    var headline: String {
+        switch self {
+        case .noMatch: String(localized: "No Match")
+        case .offline: String(localized: "You’re Offline")
+        case .catalogUnavailable(let catalog), .malformedResponse(let catalog):
+            String(localized: "\(catalog.name) Didn’t Answer", comment: "A lookup failed: the catalog's name.")
+        case .rateLimited(let catalog):
+            String(localized: "\(catalog.name) Is Busy", comment: "A lookup was refused for asking too often: the catalog's name.")
+        }
+    }
+
+    /// What to try next.
+    var explanation: String {
+        switch self {
+        case .noMatch: String(localized: "No catalog knows this ISBN, name or author. Check what you typed, or search another way.")
+        case .offline: String(localized: "Connect to the internet, then try again.")
+        case .catalogUnavailable, .malformedResponse: String(localized: "Try again later.")
+        case .rateLimited: String(localized: "Wait a minute, then try again.")
+        }
+    }
+}
+
+extension Catalog {
+    /// The catalog's own name, which isn't translated.
+    var name: String {
+        switch self {
+        case .openLibrary: "Open Library"
+        case .openBD: "openBD"
+        }
     }
 }
