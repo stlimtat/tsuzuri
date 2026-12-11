@@ -526,14 +526,14 @@ final class LibraryFlowTests: XCTestCase {
     /// What a lookup of `epub2-reflowable.epub`'s ISBN finds: Open Library's recorded record, its work and a cover.
     private static let isbnHit = ["openlibrary-isbn-hit.json", "openlibrary-work.json", "p01-vertical-grid.png"]
 
-    func testFindingByISBNAppliesOnlyTheTakenFieldsAsOneUndoableEdit() {
+    func testFindingByISBNAppliesOnlyTheTakenFieldsAsOneUndoableEditThatSaves() {
         app = launchApp(imports: ["epub2-reflowable.epub"], catalog: Self.isbnHit)
         openImportedBook("A Study in Scarlet")
         openFindMetadata()
         XCTAssertEqual(value(of: "lookupISBN"), "9781861972712", "The lookup starts from the book's ISBN")
         XCTAssertTrue(element("lookupPrivacy").label.contains("Open Library"), element("lookupPrivacy").label)
 
-        element("findByISBN").tap()
+        // Opening the sheet finds by the book's ISBN, with no other tap.
         let candidate = element("candidate")
         XCTAssertTrue(candidate.waitForExistence(timeout: Self.timeout), "No candidate")
         for part in ["Pride and Prejudice", "Jane Austen", "Penguin Books · 2003"] {
@@ -559,13 +559,28 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.value(of: "publisherField") == "Ward Lock & Co" }, value(of: "publisherField"))
         XCTAssertEqual(value(of: "titleField"), "A Study in Scarlet", "One undo takes back the whole apply")
         XCTAssertFalse(app.buttons["undoEdit"].isEnabled)
+
+        // Redone and saved, the taken fields are the EPUB's after a relaunch, and the rest are as they were.
+        app.buttons["redoEdit"].tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Pride and Prejudice" }, value(of: "titleField"))
+        saveAndWait()
+        leaveBook()
+        XCTAssertTrue(waitForRow(named: "Pride and Prejudice"))
+        app.terminate()
+        app = launchApp()
+        XCTAssertTrue(waitForRow(named: "Pride and Prejudice"))
+        workRow.tap()
+        XCTAssertTrue(eventually { self.value(of: "titleField") == "Pride and Prejudice" }, value(of: "titleField"))
+        XCTAssertEqual(value(of: "publisherField"), "Penguin Books")
+        XCTAssertEqual(value(of: "authorNameField"), "Arthur Conan Doyle")
+        XCTAssertEqual(value(of: "dateField"), "1887-11")
+        XCTAssertEqual(value(of: "isbnField"), "9781861972712")
     }
 
     func testANoMatchSaysSoPlainly() {
         app = launchApp(imports: ["epub2-reflowable.epub"], catalog: ["openlibrary-isbn-no-match.json"])
         openImportedBook("A Study in Scarlet")
         openFindMetadata()
-        element("findByISBN").tap()
         let message = element("lookupMessage")
         XCTAssertTrue(message.waitForExistence(timeout: Self.timeout), "No message")
         XCTAssertTrue(message.label.contains("No Match"), message.label)
@@ -858,8 +873,10 @@ final class LibraryFlowTests: XCTestCase {
             try audit(atForcedTextSize ? .all.subtracting(.dynamicType) : .all, scalingAbove: sheet.midY,
                       contrastWithin: sheet.insetBy(dx: -1, dy: -1))
         }
-        // The sheet finds by the book's ISBN as it opens, then scrolls to the match.
+        // The sheet finds by the book's ISBN as it opens. A search the user starts scrolls to its match.
         XCTAssertTrue(element("candidate").waitForExistence(timeout: Self.timeout), "No candidate")
+        XCTAssertTrue(element("lookupPrivacy").isHittable, "The sheet's own search scrolled what is sent away")
+        element("findByISBN").tap()
         XCTAssertTrue(eventually { self.element("candidate").isHittable }, "The match is off the screen")
         // The audit scrolls a page itself to reach what is off the screen, and then judges contrast with the frames
         // from before. From the top, where the details form's audits start too, the two agree.
