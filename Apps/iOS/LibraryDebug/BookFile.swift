@@ -25,6 +25,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case notEditable
     /// The changed book could not be written, as when the device is out of space.
     case notSaved
+    /// The copy to share could not be written, as when the device is out of space.
+    case notShared
 
     /// Why EPUBCore refused a metadata edit.
     init(refusal error: EPUBError) {
@@ -59,6 +61,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
             String(localized: "Tsuzuri can’t change this EPUB’s metadata, because the part of the file that holds it is damaged.")
         case .notSaved:
             String(localized: "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.")
+        case .notShared:
+            String(localized: "Tsuzuri couldn’t make a copy of this Work to share. Make sure this device has enough free storage, then try again.")
         }
     }
 

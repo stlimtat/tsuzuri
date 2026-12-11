@@ -112,6 +112,21 @@ final class LibraryModel {
         }
     }
 
+    /// A temporary copy of the book Work's saved EPUB to share, once the changes already started on it are written.
+    /// When the EPUB is gone because another device replaced it, syncs and copies the one the Work names then.
+    func shareCopy(of id: Work.ID) async throws(BookProblem) -> URL {
+        await bookChanges[id]?.value
+        do {
+            do { return try await BookShare.copy(id, in: store) } catch is PersistenceError {
+                try? await sync?()
+                try? await reload()
+                return try await BookShare.copy(id, in: store)
+            }
+        } catch {
+            throw error as? BookProblem ?? .fileUnavailable
+        }
+    }
+
     /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
     func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
         try await oneChangeAtATime(to: book.work.id) { () throws(BookProblem) in try await self.saveNow(book, at: now) }
