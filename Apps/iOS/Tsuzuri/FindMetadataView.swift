@@ -14,6 +14,8 @@ struct FindMetadataView: View {
     @State private var readingBarcode = false
     @Environment(\.dismiss) private var dismiss
     private static let results = "results"
+    /// The search under way is one the user started, so its result is scrolled into view.
+    @State private var revealsResult = false
 
     init(editor: BookEditor, lookup: BookLookup) {
         self.editor = editor
@@ -24,7 +26,7 @@ struct FindMetadataView: View {
         NavigationStack {
             ScrollViewReader { page in
                 FormPage {
-                    // First, so whichever way the user searches, they read what leaves the device before it does.
+                    // First, so the sheet opens on what leaves the device, which every way of searching shares.
                     Text("Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.")
                         .font(.footnote)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -35,10 +37,14 @@ struct FindMetadataView: View {
                     results.id(Self.results)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                // At the larger text sizes the result is below the screen's edge, where it would go unseen.
+                // At the larger text sizes the result of a search the user starts is below the screen's edge. The one
+                // the sheet starts as it opens stays put, so the line above about what is sent stays in view.
                 .onChange(of: finder.phase) {
+                    guard revealsResult else { return }
                     switch finder.phase {
-                    case .found, .failed: page.scrollTo(Self.results, anchor: .top)
+                    case .found, .failed:
+                        page.scrollTo(Self.results, anchor: .top)
+                        revealsResult = false
                     case .idle, .searching: break
                     }
                 }
@@ -60,22 +66,28 @@ struct FindMetadataView: View {
                 BarcodeReader { isbn in
                     readingBarcode = false
                     finder.isbnText = isbn
-                    Task { await finder.findByISBN() }
+                    find { await finder.findByISBN() }
                 }
             }
         }
     }
 
+    /// Starts a search the user asked for.
+    private func find(_ search: @escaping () async -> Void) {
+        revealsResult = true
+        Task { await search() }
+    }
+
     private var isbnSection: some View {
         FormSection("ISBN") {
-            LookupField("ISBN", text: $finder.isbnText, identifier: "lookupISBN") { Task { await finder.findByISBN() } }
+            LookupField("ISBN", text: $finder.isbnText, identifier: "lookupISBN") { find { await finder.findByISBN() } }
                 .keyboardType(.numbersAndPunctuation)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
             if finder.isbnCheck == .invalid {
                 ProblemLabel(text: Text("This isn’t a valid ISBN.")).accessibilityIdentifier("lookupISBNProblem")
             }
-            Button("Find by ISBN", systemImage: "magnifyingglass") { Task { await finder.findByISBN() } }
+            Button("Find by ISBN", systemImage: "magnifyingglass") { find { await finder.findByISBN() } }
                 .disabled(!finder.canFindByISBN)
                 .accessibilityIdentifier("findByISBN")
             if BarcodeReader.isSupported {
@@ -88,9 +100,9 @@ struct FindMetadataView: View {
 
     private var nameSection: some View {
         FormSection("Name and Author") {
-            LookupField("Title", text: $finder.title, identifier: "lookupTitle") { Task { await finder.search() } }
-            LookupField("Author", text: $finder.author, identifier: "lookupAuthor") { Task { await finder.search() } }
-            Button("Search by Name and Author", systemImage: "magnifyingglass") { Task { await finder.search() } }
+            LookupField("Title", text: $finder.title, identifier: "lookupTitle") { find { await finder.search() } }
+            LookupField("Author", text: $finder.author, identifier: "lookupAuthor") { find { await finder.search() } }
+            Button("Search by Name and Author", systemImage: "magnifyingglass") { find { await finder.search() } }
                 .disabled(!finder.canSearch)
                 .accessibilityIdentifier("searchByName")
         }
