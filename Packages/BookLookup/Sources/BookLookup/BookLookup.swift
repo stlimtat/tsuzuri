@@ -108,6 +108,13 @@ public struct MetadataCandidate: Sendable, Equatable {
     /// An https URL on the catalog's own cover host. `BookLookup.fetchCover(_:)` fetches it.
     public let coverURL: URL?
     public let year: Int?
+
+    public init(metadata: BookMetadata, catalog: Catalog, coverURL: URL?, year: Int?) {
+        self.metadata = metadata
+        self.catalog = catalog
+        self.coverURL = coverURL
+        self.year = year
+    }
 }
 
 public struct LookupResult: Sendable, Equatable {

@@ -45,7 +45,7 @@ import Testing
             var environment = [LibraryLaunch.libraryDirectoryKey: "run-1"]
             environment[LibraryLaunch.seedKey] = value
             let launch = LibraryLaunch(arguments: ["-TsuzuriUITesting"], environment: environment, temporaryDirectory: temporary)
-            guard case .uiTesting(_, let seeded, _) = launch else { return false }
+            guard case .uiTesting(_, let seeded, _, _) = launch else { return false }
             return seeded
         }
 
@@ -75,5 +75,15 @@ import Testing
         let launch = LibraryLaunch(arguments: ["Tsuzuri"], environment: [LibraryLaunch.seedKey: "1"], temporaryDirectory: temporary)
 
         #expect(launch == .live)
+    }
+
+    @Test func uiTestingNamesTheRecordedCatalogResponses() {
+        let launch = LibraryLaunch(arguments: ["-TsuzuriUITesting"],
+                                   environment: [LibraryLaunch.libraryDirectoryKey: "run-1",
+                                                 LibraryLaunch.catalogKey: "openlibrary-isbn-hit.json, openlibrary-work.json,"],
+                                   temporaryDirectory: temporary)
+
+        #expect(launch == .uiTesting(root: temporary.appending(path: "run-1", directoryHint: .isDirectory), seeded: false,
+                                     imports: [], catalog: ["openlibrary-isbn-hit.json", "openlibrary-work.json"]))
     }
 }

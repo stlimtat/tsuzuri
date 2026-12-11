@@ -21,6 +21,8 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>TsuzuriSupportEmail</key>
+	<string>$(TSUZURI_SUPPORT_EMAIL)</string>
 	<key>TsuzuriCommit</key>
 	<string>$(TSUZURI_COMMIT)</string>
 </dict>
