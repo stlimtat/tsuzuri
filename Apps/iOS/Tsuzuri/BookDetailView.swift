@@ -35,7 +35,7 @@ struct BookDetailView: View {
             case .opening:
                 ProgressView()
             case .editing:
-                MetadataForm(editor: editor, lookup: lookup, focus: $focus) { guide = GuidePresentation(then: nil) }
+                MetadataForm(editor: editor, lookup: lookup, focus: $focus, share: share) { guide = GuidePresentation(then: nil) }
                     .disabled(editor.isSaving)
             case .unavailable(let problem):
                 ContentUnavailableView {
@@ -130,9 +130,6 @@ struct BookDetailView: View {
         }
         if editor.state == .editing {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Share", systemImage: "square.and.arrow.up", action: share)
-                    .disabled(!editor.canShare)
-                    .accessibilityIdentifier("shareWork")
                 Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
                     .disabled(!editor.canUndo)
                     .keyboardShortcut("z")
@@ -165,6 +162,7 @@ private struct MetadataForm: View {
     let focus: FocusState<MetadataField?>.Binding
     @State private var choosingLanguage: LanguageSlot?
     @State private var findingMetadata = false
+    let share: () -> Void
     let showGuide: () -> Void
 
     var body: some View {
@@ -175,6 +173,10 @@ private struct MetadataForm: View {
                     findingMetadata = true
                 }
                 .accessibilityIdentifier("findMetadata")
+                // In the form, not the navigation bar, which on an iPhone has no room left beside the title.
+                Button("Share EPUB", systemImage: "square.and.arrow.up", action: share)
+                    .disabled(!editor.canShare)
+                    .accessibilityIdentifier("shareWork")
             }
             CoverSection(editor: editor)
             titles
