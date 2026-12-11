@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Renders docs/assets/logo.svg as the 1024x1024 App Store icon: a square, opaque tile (iOS rounds the corners).
-# macOS built-ins only (qlmanage, swift). Usage: scripts/render-app-icon.sh; commit the PNG it writes.
+# macOS built-ins only (qlmanage, swift). Usage: scripts/render-app-icon.sh; commit the PNGs it writes.
+# Then remakes the labelled icons (BETA for TestFlight, DEV for Debug builds) from it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,3 +36,4 @@ CGImageDestinationAddImage(dest, flat, nil)
 guard CGImageDestinationFinalize(dest) else { fatalError("could not write \(args[2])") }
 SWIFT
 echo "Wrote $out"
+swift scripts/make-icon-labels.swift
