@@ -101,11 +101,17 @@ final class LibraryModel {
     }
 
     private func openNow(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
+        try await syncingIfReplaced { try await BookFile.open(id, in: self.store) }
+    }
+
+    /// What `read` returns, read again after a sync when the file it needs is gone because another device replaced it,
+    /// which this device hasn't heard of yet.
+    private func syncingIfReplaced<T>(_ read: () async throws -> T) async throws(BookProblem) -> T {
         do {
-            do { return try await BookFile.open(id, in: store) } catch is PersistenceError {
+            do { return try await read() } catch is PersistenceError {
                 try? await sync?()
                 try? await reload()
-                return try await BookFile.open(id, in: store)
+                return try await read()
             }
         } catch {
             throw error as? BookProblem ?? .fileUnavailable
@@ -116,15 +122,7 @@ final class LibraryModel {
     /// When the EPUB is gone because another device replaced it, syncs and copies the one the Work names then.
     func shareCopy(of id: Work.ID) async throws(BookProblem) -> URL {
         await bookChanges[id]?.value
-        do {
-            do { return try await BookShare.copy(id, in: store) } catch is PersistenceError {
-                try? await sync?()
-                try? await reload()
-                return try await BookShare.copy(id, in: store)
-            }
-        } catch {
-            throw error as? BookProblem ?? .fileUnavailable
-        }
+        return try await syncingIfReplaced { try await BookShare.copy(id, in: self.store) }
     }
 
     /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.

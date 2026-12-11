@@ -8,9 +8,7 @@ enum BookShare {
     /// A new copy of the saved EPUB of the book Work with this ID, in a directory of its own under the temporary
     /// directory, so a later share never overwrites a copy another app may still be reading.
     static func copy(_ id: Work.ID, in store: any LibraryStore) async throws -> URL {
-        guard let work = try await store.works(kind: nil).first(where: { $0.id == id }) else { throw BookProblem.deleted }
-        guard let source = work.sources.first else { throw BookProblem.fileUnavailable }
-        let file = try await store.fileURL(for: source.fileRef)
+        let (work, file) = try await BookFile.savedEPUB(id, in: store)
         let directory = URL.temporaryDirectory.appending(path: "Share-\(UUID().uuidString)", directoryHint: .isDirectory)
         let copy = directory.appending(path: fileName(forTitle: work.title))
         do {

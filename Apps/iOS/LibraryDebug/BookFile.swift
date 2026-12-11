@@ -82,10 +82,15 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
 enum BookFile {
     /// The book Work with this ID as `store` holds it now, with its EPUB open, downloaded if needed.
     static func open(_ id: Work.ID, in store: any LibraryStore) async throws -> OpenBook {
+        let (work, file) = try await savedEPUB(id, in: store)
+        do { return OpenBook(work: work, document: try EPUBDocument(contentsOf: file)) } catch { throw BookProblem.damaged }
+    }
+
+    /// The book Work with this ID as `store` holds it now, and its saved EPUB, downloaded if needed.
+    static func savedEPUB(_ id: Work.ID, in store: any LibraryStore) async throws -> (Work, URL) {
         guard let work = try await store.works(kind: nil).first(where: { $0.id == id }) else { throw BookProblem.deleted }
         guard let source = work.sources.first else { throw BookProblem.fileUnavailable }
-        let file = try await store.fileURL(for: source.fileRef)
-        do { return OpenBook(work: work, document: try EPUBDocument(contentsOf: file)) } catch { throw BookProblem.damaged }
+        return (work, try await store.fileURL(for: source.fileRef))
     }
 
     /// Saves the book's document and what the Work record takes from it: its name, source language, authors, series and
