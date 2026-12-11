@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ Didn’t Answer": {
+      "comment": "A lookup failed: the catalog's name."
+    },
+    "%@ Is Busy": {
+      "comment": "A lookup was refused for asking too often: the catalog's name."
+    },
     "%@ on this device": {
       "comment": "How much space the Library takes on this device, e.g. 24 kB on this device."
     },
@@ -53,7 +59,6 @@
     "Add Author": {},
     "Add Contributor": {},
     "Add Language": {},
-    "Add at least one language.": {},
     "Add Sample Work": {
       "localizations": {
         "en": {
@@ -65,11 +70,14 @@
       }
     },
     "Add Subject": {},
+    "Add at least one language.": {},
     "Added to your Library as “%@”": {
       "comment": "Import status: the file became the Work named here."
     },
     "Afterword": {},
     "All Works": {},
+    "Allow Tsuzuri to use the camera in Settings, or type the ISBN.": {},
+    "Apply": {},
     "Artist": {},
     "Author": {},
     "Authors": {},
@@ -95,7 +103,6 @@
         }
       }
     },
-    "This Work Changed": {},
     "Checking iCloud": {
       "comment": "Sync status: the Library hasn't heard from iCloud yet."
     },
@@ -104,9 +111,11 @@
     "Choose from Photos": {},
     "Comics": {},
     "Compiler": {},
+    "Connect to the internet, then try again.": {},
     "Contributors": {},
     "Cover": {},
     "Cover Designer": {},
+    "Current": {},
     "Date": {},
     "Delete": {
       "localizations": {
@@ -144,6 +153,9 @@
       }
     },
     "Editor": {},
+    "Find Metadata": {},
+    "Find by ISBN": {},
+    "Found": {},
     "Grid": {},
     "Hide": {},
     "ISBN": {},
@@ -168,8 +180,10 @@
     "Introduction": {},
     "Keep Editing": {},
     "Language": {},
+    "Languages": {},
     "Library": {},
     "List": {},
+    "Matches": {},
     "Move Down": {},
     "Move Up": {},
     "Name": {
@@ -182,11 +196,14 @@
         }
       }
     },
+    "Name and Author": {},
     "Name or author": {},
     "Narrator": {},
     "No Books": {},
     "No Comics": {},
     "No Cover": {},
+    "No Match": {},
+    "No catalog knows this ISBN, name or author. Check what you typed, or search another way.": {},
     "None": {},
     "Not in Your Library": {},
     "Number": {},
@@ -213,6 +230,7 @@
     },
     "Photographer": {},
     "Publisher": {},
+    "Read Barcode": {},
     "Recently Added": {},
     "Recently Opened": {},
     "Redo": {},
@@ -237,6 +255,7 @@
         }
       }
     },
+    "Review": {},
     "Role": {},
     "Sample Work": {
       "localizations": {
@@ -258,6 +277,8 @@
         }
       }
     },
+    "Search by Name and Author": {},
+    "Searching…": {},
     "Series": {},
     "Show": {},
     "Show All Works": {},
@@ -305,6 +326,7 @@
         }
       }
     },
+    "The Camera Isn’t Available": {},
     "The Library could not be opened.": {
       "localizations": {
         "en": {
@@ -320,12 +342,14 @@
     "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.": {},
     "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.": {},
     "This Work Can’t Be Opened": {},
+    "This Work Changed": {},
     "This Work changed while you were editing it, so it now shows the latest version. Your unsaved edits were discarded.": {},
     "This Work is no longer in your Library. It may have been deleted on another device.": {},
     "This Work’s EPUB isn’t on this device and couldn’t be downloaded from iCloud. Check your connection, then try again.": {},
     "This field can’t be blank.": {},
     "This file is damaged or isn’t an EPUB, so Tsuzuri can’t open it. Try downloading it again.": {},
     "This isn’t a number. Enter one such as 2 or 2.5.": {},
+    "This isn’t a valid ISBN.": {},
     "This isn’t a valid ISBN. Check each digit.": {},
     "This picture can’t be used as a cover. Choose another one.": {},
     "This removes the Work and its files from this device, your other devices and iCloud.": {
@@ -341,15 +365,19 @@
     "Title": {},
     "Translator": {},
     "Try Again": {},
+    "Try again later.": {},
+    "Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.": {},
     "Tsuzuri can’t change this EPUB’s metadata, because the part of the file that holds it is damaged.": {},
     "Tsuzuri couldn’t add this EPUB to your Library. Make sure this device has enough free storage, then try again.": {},
     "Tsuzuri couldn’t open this Work’s EPUB. The file is damaged.": {},
     "Tsuzuri couldn’t read this file. Try importing it again.": {},
     "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.": {},
+    "Unchanged": {},
     "Undo": {},
     "Valid ISBN": {},
     "View As": {},
     "View Options": {},
+    "Wait a minute, then try again.": {},
     "Waiting": {
       "comment": "Import status: the file is waiting its turn."
     },
@@ -370,6 +398,7 @@
         }
       }
     },
+    "You’re Offline": {},
     "iCloud": {},
     "iCloud full": {
       "comment": "Sync status: the user's iCloud storage is full.",
@@ -403,7 +432,8 @@
           }
         }
       }
-    }
+    },
+    "openBD didn’t answer, so these come from Open Library.": {}
   },
   "version": "1.0"
 }

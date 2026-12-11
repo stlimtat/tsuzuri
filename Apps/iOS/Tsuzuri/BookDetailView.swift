@@ -27,7 +27,7 @@ struct BookDetailView: View {
             case .opening:
                 ProgressView()
             case .editing:
-                MetadataForm(editor: editor, focus: $focus)
+                MetadataForm(editor: editor, lookup: lookup, focus: $focus)
                     .disabled(editor.isSaving)
             case .unavailable(let problem):
                 ContentUnavailableView {
@@ -99,12 +99,21 @@ struct BookDetailView: View {
 
 private struct MetadataForm: View {
     let editor: BookEditor
+    let lookup: BookLookup
     let focus: FocusState<MetadataField?>.Binding
     @State private var choosingLanguage: LanguageSlot?
+    @State private var findingMetadata = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
+                FormSection {
+                    Button("Find Metadata", systemImage: "magnifyingglass") {
+                        focus.wrappedValue = nil
+                        findingMetadata = true
+                    }
+                    .accessibilityIdentifier("findMetadata")
+                }
                 CoverSection(editor: editor)
                 titles
                 authors
@@ -126,6 +135,7 @@ private struct MetadataForm: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .labelStyle(FormLabelStyle())
+        .sheet(isPresented: $findingMetadata) { FindMetadataView(editor: editor, lookup: lookup) }
         .sheet(item: $choosingLanguage) { slot in
             LanguagePicker { tag in
                 editor.edit {
