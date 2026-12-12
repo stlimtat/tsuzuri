@@ -28,4 +28,12 @@ public enum EPUBError: Error, Equatable, Sendable {
     /// A new cover names no image in the manifest and the archive, or is empty image data or data of a media type EPUB
     /// does not allow for images (JPEG, PNG, GIF, WebP and SVG).
     case invalidCover
+    /// Only the package document and files its manifest lists can be replaced: never `mimetype` or a file under
+    /// `META-INF/`.
+    case entryNotEditable(String)
+    /// The package document doesn't read as a package, so nothing that rewrites it can run. The position is the
+    /// package's save problem.
+    case packageMalformed(line: Int, column: Int)
+    /// Saving would write a book reading systems reject. Nothing was written.
+    case saveBlocked([SaveProblem])
 }

@@ -103,6 +103,55 @@ enum XML {
         return Document(root: element, isUTF8: encoding == nil || encoding == "UTF-8" || encoding == "UTF8")
     }
 
+    /// Where libxml2 first finds `data` not well-formed, or with `namespaces` not namespace-well-formed (a prefix
+    /// nothing binds), with its message; nil when it is. UTF-16 is read from its byte-order mark. Parsed with the same options as `parse`, so no DTD or external entity is loaded.
+    static func wellFormednessError(_ data: Data, namespaces: Bool) -> (line: Int, column: Int, message: String)? {
+        _ = parserInitialized
+        guard let context = xmlNewParserCtxt() else { return (1, 1, "libxml2 could not start") }
+        defer { xmlFreeParserCtxt(context) }
+        // libxml2 goes on after its first error, and its last error is often a consequence far below the cause. Fatal
+        // errors break well-formedness and namespace errors namespace well-formedness; an undeclared entity under an
+        // external DOCTYPE is a plain error that breaks neither.
+        let first = FirstError(namespaces: namespaces)
+        context.pointee._private = Unmanaged.passUnretained(first).toOpaque()
+        context.pointee.sax.pointee.serror = { userData, error in
+            guard let error, let context = userData?.assumingMemoryBound(to: xmlParserCtxt.self),
+                  let box = context.pointee._private else { return }
+            let first = Unmanaged<FirstError>.fromOpaque(box).takeUnretainedValue()
+            // The XML_NS_ERR codes break namespace well-formedness; XML_WAR_NS codes, such as a namespace name that
+            // isn't a valid URI, don't, though libxml2 may report them as errors.
+            let namespaceErrors = Int32(XML_NS_ERR_XML_NAMESPACE.rawValue)...Int32(XML_NS_ERR_COLON.rawValue)
+            let isNamespaceError = namespaceErrors.contains(error.pointee.code)
+            guard first.value == nil, error.pointee.level == XML_ERR_FATAL || (first.namespaces && isNamespaceError) else { return }
+            let message = error.pointee.message.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+            first.value = (max(1, Int(error.pointee.line)), max(1, Int(error.pointee.int2)), message ?? "not well-formed")
+        }
+        let document = withExtendedLifetime(first) {
+            data.withUnsafeBytes { buffer in
+                xmlCtxtReadMemory(context, buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), nil, nil, options)
+            }
+        }
+        if let document {
+            xmlFreeDoc(document)
+            if context.pointee.wellFormed != 0 && (!namespaces || context.pointee.nsWellFormed != 0) { return nil }
+        }
+        return first.value ?? (1, 1, "not well-formed")
+    }
+
+    private final class FirstError {
+        let namespaces: Bool
+        var value: (line: Int, column: Int, message: String)?
+        init(namespaces: Bool) { self.namespaces = namespaces }
+    }
+
+    /// The 1-based line and column, in characters, of the byte at `offset`.
+    static func position(of offset: Int, in data: Data) -> (line: Int, column: Int) {
+        let before = [UInt8](data.prefix(offset))
+        let line = before.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+        let lineStart = before.lastIndex(of: 0x0A).map { $0 + 1 } ?? 0
+        return (line, String(decoding: before[lineStart...], as: UTF8.self).unicodeScalars.count + 1)
+    }
+
     /// UTF-16 and UTF-32 files start with a byte-order mark or a zero byte.
     private static func isASCIICompatible(_ bytes: [UInt8]) -> Bool {
         let start = bytes.prefix(4)

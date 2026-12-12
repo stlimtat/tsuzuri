@@ -35,7 +35,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .obfuscatedFontsNeedUUID: self = .obfuscatedFontsNeedUUID
         case .invalidCover: self = .invalidCover
         case .archive, .drmProtected, .missingContainer, .missingPackage, .malformedXML, .invalidPackage,
-             .unsupportedVersion, .destinationIsSource:
+             .unsupportedVersion, .destinationIsSource, .entryNotEditable, .packageMalformed, .saveBlocked:
             self = .notEditable
         }
     }

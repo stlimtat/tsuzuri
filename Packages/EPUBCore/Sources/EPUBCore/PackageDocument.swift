@@ -107,6 +107,29 @@ struct PackageDocument: Sendable {
         return elements.identifiers.first { $0.element.attribute("id") == id }?.value.value
     }
 
+    /// The manifest's `<item>` elements whose href names an entry the archive, as `entries` lists it, lacks.
+    func itemsWithoutEntries(_ entries: Set<String>) -> [(element: XML.Element, path: String)] {
+        let directory = path.split(separator: "/").dropLast().joined(separator: "/")
+        return (root.child("manifest")?.children ?? []).compactMap { item in
+            guard item.isOPF("item"), item.attribute("id") != nil,
+                  let path = item.attribute("href").flatMap({ resolve($0, from: directory) }),
+                  !entries.contains(path) else { return nil }
+            return (item, path)
+        }
+    }
+
+    /// The spine's `<itemref>` elements whose idref names no manifest item.
+    var unknownItemrefs: [(element: XML.Element, idref: String)] {
+        let ids = Set(manifest.map(\.id))
+        return (root.child("spine")?.children ?? []).compactMap { itemref in
+            guard itemref.isOPF("itemref") else { return nil }
+            let idref = itemref.attribute("idref") ?? ""
+            return ids.contains(idref) ? nil : (itemref, idref)
+        }
+    }
+
+    var summary: Package { Package(version: version, manifest: manifest, spine: spine, coverItem: coverItem) }
+
     /// The guide reference types that may point to the cover image.
     static let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]
 
