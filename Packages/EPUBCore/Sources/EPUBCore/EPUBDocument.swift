@@ -182,7 +182,7 @@ public struct EPUBDocument: Sendable {
             problems.append(problem(.obfuscatedFontsLostKey, at: package.root, in: package, message))
         }
         guard revision.package != opened else { return problems }
-        if let problem = SaveProblem(notWellFormed: revision.package, at: packagePath) { return problems + [problem] }
+        if let problem = SaveProblem(notWellFormed: revision.package, at: packagePath, isPackage: true) { return problems + [problem] }
         let package = (try? PackageDocument(path: packagePath, bytes: revision.package)) ?? base
         for (element, path) in package.itemsWithoutEntries(Set(entries)) where !openedProblems.contains("item:\(path)") {
             problems.append(problem(.missingFile, at: element, in: package, "The package lists \(path), which the book lacks."))
@@ -310,7 +310,7 @@ public struct EPUBDocument: Sendable {
 
     /// Why package bytes don't read as a package: libxml2's first well-formedness error, or else the package itself.
     private static func problem(reading data: Data, at path: String, _ error: EPUBError) -> SaveProblem {
-        if let problem = SaveProblem(notWellFormed: data, at: path) { return problem }
+        if let problem = SaveProblem(notWellFormed: data, at: path, isPackage: true) { return problem }
         let message = switch error {
         case let .invalidPackage(reason): "This isn’t a package document: \(reason)."
         case let .unsupportedVersion(version): "The package declares EPUB version \(version)."

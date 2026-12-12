@@ -318,6 +318,17 @@ import Testing
         #expect(problem.message.contains("epub"))
     }
 
+    /// EPUB 2 packages often write `opf:` attributes without declaring the prefix, and EPUBCore reads them as OPF
+    /// attributes, so a package edit never blocks a save on that.
+    @Test func anUnboundPrefixInThePackageDoesNotBlockTheSave() throws {
+        let source = try book(files: ["one.xhtml": "<p>One</p>"], metadata: #"<dc:creator opf:role="aut">Ann</dc:creator>"#)
+        var document = try EPUBDocument(contentsOf: source)
+        var metadata = document.metadata
+        metadata.title = "Retitled"
+        try document.replaceMetadata(with: metadata)
+        #expect(document.saveProblems() == [])
+    }
+
     @Test func anEditedNCXIsChecked() throws {
         var document = try Fixtures.open("epub2-minimal")
         try document.replaceContents(of: "OEBPS/toc.ncx", with: Data("<ncx>\n<navMap>\n</ncx>".utf8))
@@ -501,8 +512,8 @@ import Testing
     // MARK: Helpers
 
     /// A minimal EPUB 3 whose reading order is `files`, in name order, each with the given markup. The manifest also
-    /// lists `unpacked`, which the archive lacks.
-    func book(files: [String: String], unpacked: [String] = []) throws -> URL {
+    /// lists `unpacked`, which the archive lacks, and the metadata ends with `metadata`.
+    func book(files: [String: String], unpacked: [String] = [], metadata: String = "") throws -> URL {
         let names = files.keys.sorted()
         let items = (names + unpacked).enumerated()
             .map { "<item id=\"c\($0)\" href=\"\($1)\" media-type=\"application/xhtml+xml\"/>" }
@@ -513,7 +524,7 @@ import Testing
               <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
                 <dc:identifier id="uid">urn:uuid:5c0e4a0e-1d1a-4f57-8f1c-0000000000ff</dc:identifier>
                 <dc:title>Test</dc:title>
-                <dc:language>en</dc:language>
+                <dc:language>en</dc:language>\(metadata)
               </metadata>
               <manifest>\(items.joined())</manifest>
               <spine>\(itemrefs.joined())</spine>

@@ -35,9 +35,11 @@ public struct SaveProblem: Sendable, Hashable {
 }
 
 extension SaveProblem {
-    /// Where libxml2 first finds `data` not well-formed, or nil when it is well-formed.
-    init?(notWellFormed data: Data, at path: String) {
-        guard let error = XML.wellFormednessError(data) else { return nil }
+    /// Where libxml2 first finds `data` not well-formed, or nil when it is well-formed. A content document must also
+    /// be namespace-well-formed, since reading systems read XHTML with namespaces; a package document need not,
+    /// since EPUB 2 packages often write `opf:` attributes without declaring the prefix and EPUBCore reads them.
+    init?(notWellFormed data: Data, at path: String, isPackage: Bool = false) {
+        guard let error = XML.wellFormednessError(data, namespaces: !isPackage) else { return nil }
         self.init(kind: .notWellFormed, path: path, line: error.line, column: error.column, message: error.message)
     }
 }
