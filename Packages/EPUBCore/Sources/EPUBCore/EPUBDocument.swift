@@ -19,6 +19,8 @@ public struct EPUBDocument: Sendable {
     public var spine: Spine { current.spine }
     /// Like `manifest`.
     public var coverItem: ManifestItem? { current.coverItem }
+    /// Like `manifest`.
+    public var navigation: Navigation { current.navigation }
 
     /// The entry paths in archive order, followed by entries the working copy added.
     public var entries: [String] {
@@ -151,6 +153,11 @@ public struct EPUBDocument: Sendable {
             self.package = .malformed(Self.problem(reading: data, at: path, error), lastGood: current)
             return
         }
+        try adopt(package)
+    }
+
+    /// Makes `package`, which read as one, the package document, rekeying obfuscated fonts for its identifiers.
+    mutating func adopt(_ package: PackageDocument) throws(EPUBError) {
         let (rekeyings, lacking) = rekeyings(to: package)
         // All or none, so a read that fails partway leaves no font with a key `fontKeys` doesn't record.
         var rekeyed: [String: Data] = [:]
@@ -159,7 +166,7 @@ public struct EPUBDocument: Sendable {
         updateFontKeys(for: package)
         fontsLackingKey = lacking
         base = package
-        revision = PackageRevision(package: data)
+        revision = PackageRevision(package: package.bytes)
         malformedBytes = nil
         metadata = package.metadata
         self.package = .parsed(package.summary)

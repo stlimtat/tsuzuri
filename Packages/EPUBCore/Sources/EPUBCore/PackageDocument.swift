@@ -128,7 +128,17 @@ struct PackageDocument: Sendable {
         }
     }
 
-    var summary: Package { Package(version: version, manifest: manifest, spine: spine, coverItem: coverItem) }
+    var summary: Package {
+        Package(version: version, manifest: manifest, spine: spine, coverItem: coverItem, navigation: navigation)
+    }
+
+    var navigation: Navigation {
+        let toc = root.child("spine")?.attribute("toc")
+        let ncx = manifest.first { $0.id == toc && $0.mediaType == Self.ncxType } ?? manifest.first { $0.mediaType == Self.ncxType }
+        return Navigation(document: manifest.first { $0.properties.contains("nav") }, ncx: ncx)
+    }
+
+    static let ncxType = "application/x-dtbncx+xml"
 
     /// The guide reference types that may point to the cover image.
     static let coverTypes: Set = ["cover", "other.ms-coverimage-standard", "other.ms-coverimage"]

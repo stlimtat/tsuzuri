@@ -24,7 +24,7 @@ enum ImportRefusal: Error, Equatable, Sendable {
             self = .damaged
         // Only edits raise these, and an import makes none.
         case .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID, .invalidCover, .entryNotEditable, .packageMalformed,
-             .saveBlocked:
+             .saveBlocked, .notInSpine, .spinePositionOutOfRange, .invalidFileName, .lastSpineItem, .navigationDocument:
             self = .damaged
         }
     }

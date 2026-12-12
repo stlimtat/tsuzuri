@@ -9,9 +9,10 @@ import Testing
         .appending(path: "Sources")
 
     /// Networking APIs, libxml2's own HTTP/FTP and file loaders, and URL literals other than the XML namespace and
-    /// algorithm identifiers EPUB uses.
+    /// algorithm identifiers EPUB uses, and the XHTML 1.1 DTD's system identifier, which new files name and libxml2
+    /// never loads.
     static var networking: Regex<Substring> {
-        /URLSession|URLRequest|import\s+Network|NWConnection|NWPathMonitor|CFNetwork|CFStream|Socket|xmlNano|xmlIOHTTP|xmlIOFTP|xmlReadFile|xmlCtxtReadFile|xmlParseFile|xmlReadIO|xmlLoadExternalEntity|https?:\/\/(?!www\.idpf\.org\/|purl\.org\/dc\/|ns\.adobe\.com\/|id\.loc\.gov\/)/
+        /URLSession|URLRequest|import\s+Network|NWConnection|NWPathMonitor|CFNetwork|CFStream|Socket|xmlNano|xmlIOHTTP|xmlIOFTP|xmlReadFile|xmlCtxtReadFile|xmlParseFile|xmlReadIO|xmlLoadExternalEntity|https?:\/\/(?!www\.idpf\.org\/|purl\.org\/dc\/|ns\.adobe\.com\/|id\.loc\.gov\/|www\.w3\.org\/1999\/xhtml"|www\.w3\.org\/TR\/xhtml11\/DTD\/xhtml11\.dtd")/
     }
 
     /// Parser options that would substitute entities, load or apply DTDs, follow XIncludes or lift size limits.
