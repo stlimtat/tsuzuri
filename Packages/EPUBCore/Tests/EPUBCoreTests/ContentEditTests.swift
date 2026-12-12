@@ -284,8 +284,8 @@ import Testing
         #expect(problem.message.contains("mismatch"))
     }
 
-    /// An undeclared entity under an external DOCTYPE, or an unbound prefix, is an error libxml2 reports without the
-    /// file failing to be well-formed, so it never stands in for the error that does.
+    /// An undeclared entity under an external DOCTYPE is an error libxml2 reports without the file failing to be
+    /// well-formed, so it never stands in for the error that does.
     @Test func anErrorThatKeepsTheFileWellFormedIsNotReported() throws {
         var document = try Fixtures.open("epub2-minimal")
         let broken = """
@@ -294,7 +294,7 @@ import Testing
             <html xmlns="http://www.w3.org/1999/xhtml">
             <head><title>Two</title></head>
             <body>
-            <p>&nbsp;<epub:x>ns</epub:x></p>
+            <p>&nbsp;</p>
             <p>two <b>bold</p>
             </body>
             </html>
@@ -303,6 +303,19 @@ import Testing
         #expect(document.saveProblems().map(\.line) == [7])
         try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(broken.replacingOccurrences(of: "<b>bold", with: "bold").utf8))
         #expect(document.saveProblems() == [])
+    }
+
+    /// Reading systems read XHTML with namespaces, so a prefix nothing binds blocks the save.
+    @Test func anUnboundPrefixBlocksTheSave() throws {
+        var document = try Fixtures.open("epub3-minimal")
+        let unbound = """
+            <html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head>
+            <body><p><epub:switch>x</epub:switch></p></body></html>
+            """
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(unbound.utf8))
+        let problem = try #require(document.saveProblems().first)
+        #expect(problem.line == 2)
+        #expect(problem.message.contains("epub"))
     }
 
     @Test func anEditedNCXIsChecked() throws {
@@ -404,6 +417,39 @@ import Testing
         #expect(problem.kind == .obfuscatedFontsLostKey)
         #expect(problem.message.contains("unique identifier"))
         #expect(!problem.message.contains("UUID"))
+    }
+
+    /// The message names what the fonts that lost their key need: here the IDPF font's unique identifier, though the
+    /// book's Adobe font still has its UUID.
+    @Test func theLostKeyMessageNamesWhatTheFontsThatLostItNeed() throws {
+        let url = try Fonts.book([Fonts.uuid], fonts: [("a.otf", .idpf), ("b.otf", .adobe)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        try replacingPackage(&document) { $0.replacingOccurrences(of: " unique-identifier=\"id0\"", with: "") }
+        let problem = try #require(document.saveProblems().first)
+        #expect(problem.message.contains("unique identifier"))
+        #expect(!problem.message.contains("UUID"))
+    }
+
+    /// The source is read for fonts the working copy hasn't replaced, so a source that went away fails the edit,
+    /// which must leave every font as it was for a retry. Fonts are rekeyed in no set order, so the book has several
+    /// replaced fonts beside the one read from the source, under several sets of names.
+    @Test(arguments: ["a", "b", "c", "d", "e", "f"])
+    func aPackageEditThatFailsPartwayRekeysNoFont(_ prefix: String) throws {
+        let fonts = (0..<6).map { ("\(prefix)\($0).otf", Fonts.Scheme.idpf) }
+        let url = try Fonts.book([Fonts.uuid], fonts: fonts, key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        for (path, _) in fonts.dropLast() { try document.replaceContents(of: path, with: try document.contents(of: path)) }
+        let opf = try text(document, document.packagePath).replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn)
+        let away = url.deletingLastPathComponent().appending(path: "away.epub")
+        try FileManager.default.moveItem(at: url, to: away)
+        #expect(throws: EPUBError.self) { try document.replaceContents(of: document.packagePath, with: Data(opf.utf8)) }
+        try FileManager.default.moveItem(at: away, to: url)
+
+        try document.replaceContents(of: document.packagePath, with: Data(opf.utf8))
+        let saved = try ArchiveReader(contentsOf: save(document))
+        for (path, _) in fonts {
+            #expect(try Fonts.Scheme.idpf.apply(Fonts.isbn, to: saved.data(for: path)) == Fonts.font, "\(path)")
+        }
     }
 
     /// A font the book gave no key was never obfuscated with one a reader could undo, so no key ever touches it.

@@ -47,7 +47,7 @@ public struct EPUBDocument: Sendable {
     /// rekeyed, since readers can show it as it is.
     private var fontKeys: [String: [UInt8]] = [:]
     /// The package as saving writes it gives no key to fonts that have one: those keep theirs, and the save is blocked.
-    private var fontsLackKey = false
+    private var fontsLackingKey: Set<String> = []
 
     /// Opens the EPUB at `url`, refusing DRM-protected books. Every archive entry is read once under `limits` first,
     /// so a hostile archive fails here rather than on a later read.
@@ -110,15 +110,15 @@ public struct EPUBDocument: Sendable {
         if case let .malformed(problem, _) = package { throw .packageMalformed(line: problem.line, column: problem.column) }
         let metadata = metadata.normalized()
         var revision = try base.revision(for: metadata, paths: Set(order))
-        var lacksKey = fontsLackKey
+        var lacking = fontsLackingKey
         if !fontKeys.isEmpty {
             let revised = revision.package == base.bytes ? base : try PackageDocument(path: packagePath, bytes: revision.package)
-            (revision.fonts, lacksKey) = rekeyings(to: revised)
+            (revision.fonts, lacking) = rekeyings(to: revised)
             // A form edit that takes the key away is refused; one made while package bytes keep it away is not.
-            if lacksKey && !fontsLackKey { throw .obfuscatedFontsNeedUUID }
+            if !lacking.isSubset(of: fontsLackingKey) { throw .obfuscatedFontsNeedUUID }
         }
         self.revision = revision
-        fontsLackKey = lacksKey
+        fontsLackingKey = lacking
         defer { self.metadata = metadata }
         return self.metadata
     }
@@ -147,12 +147,13 @@ public struct EPUBDocument: Sendable {
             self.package = .malformed(Self.problem(reading: data, at: path, error), lastGood: current)
             return
         }
-        let (rekeyings, lacksKey) = rekeyings(to: package)
-        for (font, rekey) in rekeyings {
-            replaced[font] = rekey(try currentBytes(of: font))
-        }
+        let (rekeyings, lacking) = rekeyings(to: package)
+        // All or none, so a read that fails partway leaves no font with a key `fontKeys` doesn't record.
+        var rekeyed: [String: Data] = [:]
+        for (font, rekey) in rekeyings { rekeyed[font] = rekey(try currentBytes(of: font)) }
+        replaced.merge(rekeyed) { $1 }
         updateFontKeys(for: package)
-        fontsLackKey = lacksKey
+        fontsLackingKey = lacking
         base = package
         revision = PackageRevision(package: data)
         malformedBytes = nil
@@ -172,8 +173,8 @@ public struct EPUBDocument: Sendable {
             if let problem = SaveProblem(notWellFormed: bytes, at: path) { problems.append(problem) }
         }
         if case let .malformed(problem, _) = package { return problems + [problem] }
-        if fontsLackKey {
-            let adobe = fontKeys.keys.contains { obfuscatedFonts[$0] == .adobe }
+        if !fontsLackingKey.isEmpty {
+            let adobe = fontsLackingKey.contains { obfuscatedFonts[$0] == .adobe }
             let message = adobe
                 ? "This book’s fonts are obfuscated with a key made from a UUID identifier, and the package no longer has one."
                 : "This book’s fonts are obfuscated with a key made from the package’s unique identifier, which it no longer names."
@@ -276,17 +277,17 @@ public struct EPUBDocument: Sendable {
     }
 
     /// What rekeys each font that has a key to the key `package` gives it, and whether `package` gives none to some.
-    private func rekeyings(to package: PackageDocument) -> (rekeyings: [String: FontRekeying], lacksKey: Bool) {
+    private func rekeyings(to package: PackageDocument) -> (rekeyings: [String: FontRekeying], lacking: Set<String>) {
         var rekeyings: [String: FontRekeying] = [:]
-        var lacksKey = false
+        var lacking: Set<String> = []
         for (path, key) in fontKeys {
             guard let obfuscation = obfuscatedFonts[path], let new = obfuscation.key(for: package) else {
-                lacksKey = true
+                lacking.insert(path)
                 continue
             }
             rekeyings[path] = obfuscation.rekeying(from: key, to: new)
         }
-        return (rekeyings, lacksKey)
+        return (rekeyings, lacking)
     }
 
     /// After the fonts were rekeyed for `package`: a font `package` gives no key keeps its own.
