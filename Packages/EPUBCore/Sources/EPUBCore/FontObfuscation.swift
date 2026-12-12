@@ -17,7 +17,7 @@ enum FontObfuscation: String, Sendable {
 
     /// The key a reader of `package` derives: for IDPF the SHA-1 of the unique identifier without its white space, for
     /// Adobe the bytes of the UUID it holds, else those of the package's first UUID. Nil when there is none.
-    private func key(for package: PackageDocument) -> [UInt8]? {
+    func key(for package: PackageDocument) -> [UInt8]? {
         switch self {
         case .idpf:
             guard let identifier = package.uniqueIdentifier else { return nil }
@@ -37,12 +37,9 @@ enum FontObfuscation: String, Sendable {
         return stride(from: 0, to: digits.count, by: 2).map { digits[$0] << 4 | digits[$0 + 1] }
     }
 
-    /// What turns a font obfuscated for `old` into the same font obfuscated for `new`, or nil when the key stays the
-    /// same or `old` never had one.
-    func rekeying(from old: PackageDocument, to new: PackageDocument) throws(EPUBError) -> FontRekeying? {
-        guard let oldKey = key(for: old) else { return nil }
-        guard let newKey = key(for: new) else { throw .obfuscatedFontsNeedUUID }
-        return oldKey == newKey ? nil : FontRekeying(mask: zip(oldKey, newKey).map(^), length: obfuscatedLength)
+    /// What turns a font obfuscated with `old` into the same font obfuscated with `new`, or nil when they are the same.
+    func rekeying(from old: [UInt8], to new: [UInt8]) -> FontRekeying? {
+        old == new ? nil : FontRekeying(mask: zip(old, new).map(^), length: obfuscatedLength)
     }
 }
 

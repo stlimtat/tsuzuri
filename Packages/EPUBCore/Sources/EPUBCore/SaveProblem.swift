@@ -11,9 +11,9 @@ public struct SaveProblem: Sendable, Hashable {
         case unknownSpineItem
         /// The package document is well-formed but is no longer a package EPUBCore can read.
         case packageUnreadable
-        /// The package no longer has the UUID identifier that the book's Adobe-obfuscated fonts are keyed with, so no
-        /// reading system could show them.
-        case obfuscatedFontsNeedUUID
+        /// The package no longer gives the key the book's obfuscated fonts are obfuscated with: the unique identifier
+        /// for IDPF obfuscation, a UUID identifier for Adobe's. No reading system could show them.
+        case obfuscatedFontsLostKey
     }
 
     public let kind: Kind

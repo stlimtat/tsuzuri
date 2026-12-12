@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// M3's working copy: an entry's bytes replaced, the package read again from new OPF bytes, and the save check that
-/// blocks a book other readers would reject.
+/// blocks a book reading systems would reject.
 @Suite struct ContentEditTests {
     static let file = Data("""
         <?xml version="1.0" encoding="UTF-8"?>
@@ -284,6 +284,27 @@ import Testing
         #expect(problem.message.contains("mismatch"))
     }
 
+    /// An undeclared entity under an external DOCTYPE, or an unbound prefix, is an error libxml2 reports without the
+    /// file failing to be well-formed, so it never stands in for the error that does.
+    @Test func anErrorThatKeepsTheFileWellFormedIsNotReported() throws {
+        var document = try Fixtures.open("epub2-minimal")
+        let broken = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><title>Two</title></head>
+            <body>
+            <p>&nbsp;<epub:x>ns</epub:x></p>
+            <p>two <b>bold</p>
+            </body>
+            </html>
+            """
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(broken.utf8))
+        #expect(document.saveProblems().map(\.line) == [7])
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(broken.replacingOccurrences(of: "<b>bold", with: "bold").utf8))
+        #expect(document.saveProblems() == [])
+    }
+
     @Test func anEditedNCXIsChecked() throws {
         var document = try Fixtures.open("epub2-minimal")
         try document.replaceContents(of: "OEBPS/toc.ncx", with: Data("<ncx>\n<navMap>\n</ncx>".utf8))
@@ -335,23 +356,84 @@ import Testing
         #expect(try scheme.apply(identifier, to: font) == Fonts.font)
     }
 
+    func replacingPackage(_ document: inout EPUBDocument, _ change: (String) -> String) throws {
+        let opf = change(try text(document, document.packagePath))
+        try document.replaceContents(of: document.packagePath, with: Data(opf.utf8))
+    }
+
     @Test func anAdobeObfuscatedBookCannotLoseItsOnlyUUIDInThePackage() throws {
         let url = try Fonts.book([Fonts.uuid, "urn:isbn:9781861972712"], fonts: [("serif.otf", .adobe)], key: Fonts.uuid)
         var document = try EPUBDocument(contentsOf: url)
-        let opened = try text(document, document.packagePath)
-        try document.replaceContents(of: document.packagePath, with: Data(opened.replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn).utf8))
+        try replacingPackage(&document) { $0.replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn) }
         let problem = try #require(document.saveProblems().first)
-        #expect(problem.kind == .obfuscatedFontsNeedUUID)
+        #expect(problem.kind == .obfuscatedFontsLostKey)
         #expect(problem.path == "content.opf")
+        #expect(problem.message.contains("UUID"))
         try expectBlocked(document, problem)
+
+        // The form may still edit, since the key went with the package bytes, and Save stays blocked.
         var metadata = document.metadata
         metadata.title = "Retitled"
-        #expect(throws: EPUBError.obfuscatedFontsNeedUUID) { try document.replaceMetadata(with: metadata) }
+        try document.replaceMetadata(with: metadata)
+        #expect(document.saveProblems().map(\.kind) == [.obfuscatedFontsLostKey])
 
-        try document.replaceContents(of: document.packagePath, with: Data(opened.replacingOccurrences(of: Fonts.uuid, with: Fonts.otherUUID).utf8))
+        try replacingPackage(&document) { $0.replacingOccurrences(of: Fonts.isbn, with: Fonts.otherUUID) }
         #expect(document.saveProblems() == [])
-        let font = try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf")
-        #expect(try Fonts.Scheme.adobe.apply(Fonts.otherUUID, to: font) == Fonts.font)
+        let saved = try ArchiveReader(contentsOf: save(document))
+        #expect(try Fonts.Scheme.adobe.apply(Fonts.otherUUID, to: saved.data(for: "serif.otf")) == Fonts.font)
+        #expect(try EPUBDocument(contentsOf: save(document)).metadata.title == "Retitled")
+    }
+
+    @Test func aFormEditCanGiveTheKeyBack() throws {
+        let url = try Fonts.book([Fonts.uuid, "urn:isbn:9781861972712"], fonts: [("serif.otf", .adobe)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        try replacingPackage(&document) { $0.replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn) }
+        var metadata = document.metadata
+        metadata.identifiers[0].value = Fonts.otherUUID
+        try document.replaceMetadata(with: metadata)
+        #expect(document.saveProblems() == [])
+        let saved = try ArchiveReader(contentsOf: save(document))
+        #expect(try Fonts.Scheme.adobe.apply(Fonts.otherUUID, to: saved.data(for: "serif.otf")) == Fonts.font)
+    }
+
+    @Test func anIDPFBookThatNoLongerNamesItsUniqueIdentifierIsBlocked() throws {
+        let url = try Fonts.book([Fonts.uuid], fonts: [("serif.otf", .idpf)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        try replacingPackage(&document) { $0.replacingOccurrences(of: " unique-identifier=\"id0\"", with: "") }
+        let problem = try #require(document.saveProblems().first)
+        #expect(problem.kind == .obfuscatedFontsLostKey)
+        #expect(problem.message.contains("unique identifier"))
+        #expect(!problem.message.contains("UUID"))
+    }
+
+    /// A font the book gave no key was never obfuscated with one a reader could undo, so no key ever touches it.
+    @Test func aFontWithoutAKeyIsLeftAloneThroughPackageEdits() throws {
+        let url = try Fonts.book([Fonts.isbn], fonts: [("serif.otf", .adobe)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        let opened = try text(document, document.packagePath)
+        try replacingPackage(&document) { _ in opened.replacingOccurrences(of: Fonts.isbn, with: Fonts.uuid) }
+        try replacingPackage(&document) { _ in opened.replacingOccurrences(of: Fonts.isbn, with: Fonts.otherUUID) }
+        #expect(document.saveProblems() == [])
+        let source = try ArchiveReader(contentsOf: url).data(for: "serif.otf")
+        #expect(try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf") == source)
+
+        try replacingPackage(&document) { _ in opened }
+        #expect(document.saveProblems() == [])
+        #expect(try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf") == source)
+    }
+
+    /// Each font takes the key its own scheme gives: losing the only UUID leaves the Adobe font as it was while the
+    /// IDPF font follows the new unique identifier, and putting a UUID back keys both again.
+    @Test func eachFontFollowsItsOwnSchemeThroughPackageEdits() throws {
+        let url = try Fonts.book([Fonts.uuid], fonts: [("a.otf", .idpf), ("b.otf", .adobe)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        try replacingPackage(&document) { $0.replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn) }
+        #expect(document.saveProblems().map(\.kind) == [.obfuscatedFontsLostKey])
+        try replacingPackage(&document) { $0.replacingOccurrences(of: Fonts.isbn, with: Fonts.uuid) }
+        #expect(document.saveProblems() == [])
+        let saved = try ArchiveReader(contentsOf: save(document))
+        #expect(try Fonts.Scheme.idpf.apply(Fonts.uuid, to: saved.data(for: "a.otf")) == Fonts.font)
+        #expect(try Fonts.Scheme.adobe.apply(Fonts.uuid, to: saved.data(for: "b.otf")) == Fonts.font)
     }
 
     // MARK: Value semantics

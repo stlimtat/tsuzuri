@@ -109,11 +109,12 @@ enum XML {
         _ = parserInitialized
         guard let context = xmlNewParserCtxt() else { return (1, 1, "libxml2 could not start") }
         defer { xmlFreeParserCtxt(context) }
-        // libxml2 goes on after its first error, and its last error is often a consequence far below the cause.
+        // libxml2 goes on after its first error, and its last error is often a consequence far below the cause. Only
+        // fatal errors break well-formedness: an undeclared entity under an external DOCTYPE is a plain error.
         let first = FirstError()
         context.pointee._private = Unmanaged.passUnretained(first).toOpaque()
         context.pointee.sax.pointee.serror = { userData, error in
-            guard let error, error.pointee.level.rawValue >= XML_ERR_ERROR.rawValue,
+            guard let error, error.pointee.level == XML_ERR_FATAL,
                   let context = userData?.assumingMemoryBound(to: xmlParserCtxt.self),
                   let box = context.pointee._private else { return }
             let first = Unmanaged<FirstError>.fromOpaque(box).takeUnretainedValue()

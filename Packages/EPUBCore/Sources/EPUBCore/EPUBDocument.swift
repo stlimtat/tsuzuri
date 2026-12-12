@@ -43,10 +43,11 @@ public struct EPUBDocument: Sendable {
     private var replaced: [String: Data] = [:]
     /// The compression of entries the working copy added.
     private var addedMethods: [String: CompressionMethod] = [:]
-    /// The package whose key the obfuscated fonts' current bytes carry: `base`, unless new package bytes took away
-    /// the UUID that keys Adobe-obfuscated fonts, which then keep their key and block the save.
-    private var fontsKeyedFor: PackageDocument
-    private var fontsLackKey: Bool { fontsKeyedFor.bytes != base.bytes }
+    /// The key each obfuscated font's bytes carry, for fonts that have one. A font whose book gave it no key is never
+    /// rekeyed, since readers can show it as it is.
+    private var fontKeys: [String: [UInt8]] = [:]
+    /// The package as saving writes it gives no key to fonts that have one: those keep theirs, and the save is blocked.
+    private var fontsLackKey = false
 
     /// Opens the EPUB at `url`, refusing DRM-protected books. Every archive entry is read once under `limits` first,
     /// so a hostile archive fails here rather than on a later read.
@@ -79,7 +80,9 @@ public struct EPUBDocument: Sendable {
         self.opened = package.bytes
         self.openedProblems = Self.packageProblems(package, entries: paths)
         self.base = package
-        self.fontsKeyedFor = package
+        for (path, obfuscation) in obfuscatedFonts where paths.contains(path) {
+            fontKeys[path] = obfuscation.key(for: package)
+        }
         self.revision = PackageRevision(package: package.bytes)
         self.order = archive.entries.map(\.path)
     }
@@ -89,7 +92,7 @@ public struct EPUBDocument: Sendable {
     /// An entry's current bytes.
     public func contents(of path: String) throws(EPUBError) -> Data {
         guard entries.contains(path) else { throw .archive(.entryNotFound(path)) }
-        return try current(path) { () throws(EPUBError) in try archive.read(path) }
+        return try currentBytes(of: path)
     }
 
     public func data(for item: ManifestItem) throws(EPUBError) -> Data {
@@ -105,17 +108,25 @@ public struct EPUBDocument: Sendable {
     @discardableResult
     public mutating func replaceMetadata(with metadata: BookMetadata) throws(EPUBError) -> BookMetadata {
         if case let .malformed(problem, _) = package { throw .packageMalformed(line: problem.line, column: problem.column) }
-        if fontsLackKey { throw .obfuscatedFontsNeedUUID }
         let metadata = metadata.normalized()
-        revision = try base.revision(for: metadata, paths: Set(order), obfuscatedFonts: obfuscatedFonts)
+        var revision = try base.revision(for: metadata, paths: Set(order))
+        var lacksKey = fontsLackKey
+        if !fontKeys.isEmpty {
+            let revised = revision.package == base.bytes ? base : try PackageDocument(path: packagePath, bytes: revision.package)
+            (revision.fonts, lacksKey) = rekeyings(to: revised)
+            // A form edit that takes the key away is refused; one made while package bytes keep it away is not.
+            if lacksKey && !fontsLackKey { throw .obfuscatedFontsNeedUUID }
+        }
+        self.revision = revision
+        fontsLackKey = lacksKey
         defer { self.metadata = metadata }
         return self.metadata
     }
 
-    /// Replaces an entry's bytes. New package document bytes are read again: when they read as a package they become
-    /// `package` and `metadata`, and obfuscated fonts take the key their identifiers give, and otherwise `package` is
-    /// malformed until they do. Refuses `mimetype`, entries under
-    /// `META-INF/` and entries the manifest doesn't list.
+    /// Replaces an entry's bytes, refusing `mimetype`, entries under `META-INF/` and entries the manifest doesn't
+    /// list. New package document bytes are read again: when they read as a package they become `package` and
+    /// `metadata`, and obfuscated fonts take the key the new identifiers give; otherwise `package` is malformed until
+    /// they do.
     public mutating func replaceContents(of path: String, with data: Data) throws(EPUBError) {
         let listed = current.manifest.contains { $0.path == path }
         guard path == packagePath || (listed && path != "mimetype" && !path.hasPrefix("META-INF/")) else {
@@ -130,18 +141,23 @@ public struct EPUBDocument: Sendable {
             replaced[path] = data
             return
         }
-        do {
-            let package = try PackageDocument(path: path, bytes: data)
-            try rekeyFonts(for: package)
-            base = package
-            revision = PackageRevision(package: data)
-            malformedBytes = nil
-            metadata = package.metadata
-            self.package = .parsed(package.summary)
-        } catch {
+        let package: PackageDocument
+        do { package = try PackageDocument(path: path, bytes: data) } catch {
             malformedBytes = data
             self.package = .malformed(Self.problem(reading: data, at: path, error), lastGood: current)
+            return
         }
+        let (rekeyings, lacksKey) = rekeyings(to: package)
+        for (font, rekey) in rekeyings {
+            replaced[font] = rekey(try currentBytes(of: font))
+        }
+        updateFontKeys(for: package)
+        fontsLackKey = lacksKey
+        base = package
+        revision = PackageRevision(package: data)
+        malformedBytes = nil
+        metadata = package.metadata
+        self.package = .parsed(package.summary)
     }
 
     // MARK: Saving
@@ -157,8 +173,12 @@ public struct EPUBDocument: Sendable {
         }
         if case let .malformed(problem, _) = package { return problems + [problem] }
         if fontsLackKey {
-            problems.append(problem(.obfuscatedFontsNeedUUID, at: base.root, in: base,
-                                    "This book’s fonts are obfuscated with a key made from a UUID identifier, and the package no longer has one."))
+            let adobe = fontKeys.keys.contains { obfuscatedFonts[$0] == .adobe }
+            let message = adobe
+                ? "This book’s fonts are obfuscated with a key made from a UUID identifier, and the package no longer has one."
+                : "This book’s fonts are obfuscated with a key made from the package’s unique identifier, which it no longer names."
+            let package = (try? PackageDocument(path: packagePath, bytes: revision.package)) ?? base
+            problems.append(problem(.obfuscatedFontsLostKey, at: package.root, in: package, message))
         }
         guard revision.package != opened else { return problems }
         if let problem = SaveProblem(notWellFormed: revision.package, at: packagePath) { return problems + [problem] }
@@ -231,13 +251,17 @@ public struct EPUBDocument: Sendable {
         return revision.fonts[path].map { $0(bytes) } ?? bytes
     }
 
+    private func currentBytes(of path: String) throws(EPUBError) -> Data {
+        try current(path) { () throws(EPUBError) in try archive.read(path) }
+    }
+
     /// Makes the metadata edits since the package bytes were last given part of the working copy, so that bytes given
     /// after them replace theirs: the revised package becomes the base, a new cover image an entry, rekeyed fonts
     /// replaced bytes.
     private mutating func settleMetadata() throws(EPUBError) {
         guard revision.package != base.bytes || revision.cover != nil || !revision.fonts.isEmpty else { return }
         for path in revision.fonts.keys {
-            replaced[path] = try current(path) { () throws(EPUBError) in try archive.read(path) }
+            replaced[path] = try currentBytes(of: path)
         }
         if let cover = revision.cover {
             if !order.contains(cover.path) {
@@ -247,21 +271,29 @@ public struct EPUBDocument: Sendable {
             replaced[cover.path] = cover.contents
         }
         base = try PackageDocument(path: packagePath, bytes: revision.package)
-        fontsKeyedFor = base
+        updateFontKeys(for: base)
         revision = PackageRevision(package: base.bytes)
     }
 
-    /// Rekeys the obfuscated fonts from the key they carry to the one `package` gives, all or none: when `package`
-    /// gives none, the fonts keep theirs and `fontsLackKey` blocks the save until new bytes give one again.
-    private mutating func rekeyFonts(for package: PackageDocument) throws(EPUBError) {
-        var rekeyed: [String: Data] = [:]
-        for (path, obfuscation) in obfuscatedFonts where order.contains(path) {
-            let rekey: FontRekeying?
-            do { rekey = try obfuscation.rekeying(from: fontsKeyedFor, to: package) } catch { return }
-            if let rekey { rekeyed[path] = rekey(try current(path) { () throws(EPUBError) in try archive.read(path) }) }
+    /// What rekeys each font that has a key to the key `package` gives it, and whether `package` gives none to some.
+    private func rekeyings(to package: PackageDocument) -> (rekeyings: [String: FontRekeying], lacksKey: Bool) {
+        var rekeyings: [String: FontRekeying] = [:]
+        var lacksKey = false
+        for (path, key) in fontKeys {
+            guard let obfuscation = obfuscatedFonts[path], let new = obfuscation.key(for: package) else {
+                lacksKey = true
+                continue
+            }
+            rekeyings[path] = obfuscation.rekeying(from: key, to: new)
         }
-        replaced.merge(rekeyed) { $1 }
-        fontsKeyedFor = package
+        return (rekeyings, lacksKey)
+    }
+
+    /// After the fonts were rekeyed for `package`: a font `package` gives no key keeps its own.
+    private mutating func updateFontKeys(for package: PackageDocument) {
+        for path in fontKeys.keys {
+            if let key = obfuscatedFonts[path]?.key(for: package) { fontKeys[path] = key }
+        }
     }
 
     /// The package's missing files and unknown itemrefs, as keys for `openedProblems`.
