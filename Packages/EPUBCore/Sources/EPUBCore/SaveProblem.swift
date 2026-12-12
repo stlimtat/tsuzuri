@@ -1,4 +1,6 @@
-/// Something in the working copy that would make a book other readers reject, so saving it is blocked.
+import Foundation
+
+/// Something in the working copy that would make a book reading systems reject, so saving it is blocked.
 public struct SaveProblem: Sendable, Hashable {
     public enum Kind: Sendable, Hashable {
         /// An edited XHTML, OPF, NCX or nav file is not well-formed XML.
@@ -9,6 +11,9 @@ public struct SaveProblem: Sendable, Hashable {
         case unknownSpineItem
         /// The package document is well-formed but is no longer a package EPUBCore can read.
         case packageUnreadable
+        /// The package no longer has the UUID identifier that the book's Adobe-obfuscated fonts are keyed with, so no
+        /// reading system could show them.
+        case obfuscatedFontsNeedUUID
     }
 
     public let kind: Kind
@@ -29,24 +34,10 @@ public struct SaveProblem: Sendable, Hashable {
     }
 }
 
-/// What EPUBCore reads from a package document.
-public struct Package: Sendable, Hashable {
-    public let version: EPUBVersion
-    public let manifest: [ManifestItem]
-    public let spine: Spine
-    public let coverItem: ManifestItem?
-
-    public init(version: EPUBVersion, manifest: [ManifestItem], spine: Spine, coverItem: ManifestItem?) {
-        self.version = version
-        self.manifest = manifest
-        self.spine = spine
-        self.coverItem = coverItem
+extension SaveProblem {
+    /// Where libxml2 first finds `data` not well-formed, or nil when it is well-formed.
+    init?(notWellFormed data: Data, at path: String) {
+        guard let error = XML.wellFormednessError(data) else { return nil }
+        self.init(kind: .notWellFormed, path: path, line: error.line, column: error.column, message: error.message)
     }
-}
-
-/// The working copy accepts any bytes for its package document, since the editor commits text while the user types.
-public enum PackageState: Sendable, Hashable {
-    case parsed(Package)
-    /// The package document's bytes don't read as a package. What EPUBCore reads stays as it last did.
-    case malformed(SaveProblem, lastGood: Package)
 }

@@ -34,6 +34,6 @@ public enum EPUBError: Error, Equatable, Sendable {
     /// The package document doesn't read as a package, so nothing that rewrites it can run. The position is the
     /// package's save problem.
     case packageMalformed(line: Int, column: Int)
-    /// Saving would write a book other readers reject. Nothing was written.
+    /// Saving would write a book reading systems reject. Nothing was written.
     case saveBlocked([SaveProblem])
 }

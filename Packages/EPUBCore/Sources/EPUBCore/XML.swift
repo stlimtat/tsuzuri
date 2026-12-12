@@ -109,16 +109,32 @@ enum XML {
         _ = parserInitialized
         guard let context = xmlNewParserCtxt() else { return (1, 1, "libxml2 could not start") }
         defer { xmlFreeParserCtxt(context) }
-        let document = data.withUnsafeBytes { buffer in
-            xmlCtxtReadMemory(context, buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), nil, nil, options)
+        // libxml2 goes on after its first error, and its last error is often a consequence far below the cause.
+        let first = FirstError()
+        context.pointee._private = Unmanaged.passUnretained(first).toOpaque()
+        context.pointee.sax.pointee.serror = { userData, error in
+            guard let error, error.pointee.level.rawValue >= XML_ERR_ERROR.rawValue,
+                  let context = userData?.assumingMemoryBound(to: xmlParserCtxt.self),
+                  let box = context.pointee._private else { return }
+            let first = Unmanaged<FirstError>.fromOpaque(box).takeUnretainedValue()
+            guard first.value == nil else { return }
+            let message = error.pointee.message.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+            first.value = (max(1, Int(error.pointee.line)), max(1, Int(error.pointee.int2)), message ?? "not well-formed")
+        }
+        let document = withExtendedLifetime(first) {
+            data.withUnsafeBytes { buffer in
+                xmlCtxtReadMemory(context, buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), nil, nil, options)
+            }
         }
         if let document {
             xmlFreeDoc(document)
             if context.pointee.wellFormed != 0 { return nil }
         }
-        guard let error = xmlCtxtGetLastError(context) else { return (1, 1, "not well-formed") }
-        let message = error.pointee.message.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (max(1, Int(error.pointee.line)), max(1, Int(error.pointee.int2)), message ?? "not well-formed")
+        return first.value ?? (1, 1, "not well-formed")
+    }
+
+    private final class FirstError {
+        var value: (line: Int, column: Int, message: String)?
     }
 
     /// The 1-based line and column, in characters, of the byte at `offset`.

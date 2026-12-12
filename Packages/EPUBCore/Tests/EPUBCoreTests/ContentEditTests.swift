@@ -6,7 +6,7 @@ import Testing
 /// M3's working copy: an entry's bytes replaced, the package read again from new OPF bytes, and the save check that
 /// blocks a book other readers would reject.
 @Suite struct ContentEditTests {
-    static let chapter = Data("""
+    static let file = Data("""
         <?xml version="1.0" encoding="UTF-8"?>
         <html xmlns="http://www.w3.org/1999/xhtml"><head><title>New</title></head><body><p>Edited.</p></body></html>
         """.utf8)
@@ -36,9 +36,6 @@ import Testing
         for path in document.entries {
             #expect(try document.contents(of: path) == source.data(for: path), "\(path)")
         }
-        #expect(document.package == .parsed(Package(
-            version: document.version, manifest: document.manifest, spine: document.spine,
-            coverItem: document.coverItem)))
     }
 
     @Test func contentsOfAnEntryTheBookLacksIsRefused() throws {
@@ -53,14 +50,14 @@ import Testing
     func replacingAFileChangesOnlyThatEntry(_ name: String) throws {
         var document = try Fixtures.open(name)
         let path = try firstFile(document)
-        try document.replaceContents(of: path, with: Self.chapter)
-        #expect(try document.contents(of: path) == Self.chapter)
+        try document.replaceContents(of: path, with: Self.file)
+        #expect(try document.contents(of: path) == Self.file)
 
         let source = try ArchiveReader(contentsOf: Fixtures.url(name))
         let saved = try ArchiveReader(contentsOf: save(document))
         #expect(saved.entries.map(\.path) == ["mimetype"] + source.entries.map(\.path).filter { $0 != "mimetype" })
         for entry in source.entries where entry.path != "mimetype" {
-            let expected = entry.path == path ? Self.chapter : try source.data(for: entry.path)
+            let expected = entry.path == path ? Self.file : try source.data(for: entry.path)
             #expect(try saved.data(for: entry.path) == expected, "\(entry.path)")
         }
     }
@@ -101,18 +98,18 @@ import Testing
         var metadata = document.metadata
         metadata.title = "Rashōmon"
         try document.replaceMetadata(with: metadata)
-        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Self.chapter)
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Self.file)
 
         let saved = try save(document)
         #expect(try EPUBDocument(contentsOf: saved).metadata.title == "Rashōmon")
-        #expect(try ArchiveReader(contentsOf: saved).data(for: "OEBPS/chapter.xhtml") == Self.chapter)
+        #expect(try ArchiveReader(contentsOf: saved).data(for: "OEBPS/chapter.xhtml") == Self.file)
     }
 
     @Test(arguments: ["mimetype", "META-INF/container.xml", "OEBPS/unlisted.xhtml"])
     func entriesOutsideTheManifestAreRefused(_ path: String) throws {
         var document = try Fixtures.open("epub3-minimal")
         #expect(throws: EPUBError.entryNotEditable(path)) {
-            try document.replaceContents(of: path, with: Self.chapter)
+            try document.replaceContents(of: path, with: Self.file)
         }
     }
 
@@ -214,21 +211,21 @@ import Testing
     }
 
     @Test func aMalformedFileNobodyEditedDoesNotBlockTheSave() throws {
-        let source = try book(chapters: [
+        let source = try book(files: [
             "one.xhtml": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Broken</body></html>",
             "two.xhtml": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Fine</p></body></html>",
         ])
         var document = try EPUBDocument(contentsOf: source)
-        try document.replaceContents(of: "two.xhtml", with: Self.chapter)
+        try document.replaceContents(of: "two.xhtml", with: Self.file)
         #expect(document.saveProblems() == [])
         let saved = try ArchiveReader(contentsOf: save(document))
-        #expect(try saved.data(for: "two.xhtml") == Self.chapter)
+        #expect(try saved.data(for: "two.xhtml") == Self.file)
     }
 
     /// The fixture lists a remote item, an item above the root and an itemref naming no item.
     @Test func problemsTheBookArrivedWithDoNotBlockTheSave() throws {
         var document = try Fixtures.open("epub2-opf-in-subfolder")
-        try document.replaceContents(of: try firstFile(document), with: Self.chapter)
+        try document.replaceContents(of: try firstFile(document), with: Self.file)
         var metadata = document.metadata
         metadata.title = "Moby-Dick; or, The Whale"
         try document.replaceMetadata(with: metadata)
@@ -237,9 +234,9 @@ import Testing
     }
 
     @Test func aFileTheBookArrivedWithoutDoesNotBlockTheSave() throws {
-        let source = try book(chapters: ["one.xhtml": "<p>One</p>"], unpacked: ["lost.xhtml"])
+        let source = try book(files: ["one.xhtml": "<p>One</p>"], unpacked: ["lost.xhtml"])
         var document = try EPUBDocument(contentsOf: source)
-        try document.replaceContents(of: "one.xhtml", with: Self.chapter)
+        try document.replaceContents(of: "one.xhtml", with: Self.file)
         var metadata = document.metadata
         metadata.title = "Found"
         try document.replaceMetadata(with: metadata)
@@ -261,23 +258,113 @@ import Testing
     }
 
     @Test func aFileEditedBackToItsBytesIsNotChecked() throws {
-        let source = try book(chapters: ["one.xhtml": "<p>Broken"])
+        let source = try book(files: ["one.xhtml": "<p>Broken"])
         var document = try EPUBDocument(contentsOf: source)
         try document.replaceContents(of: "one.xhtml", with: Data("<p>Broken".utf8))
         #expect(document.saveProblems() == [])
     }
 
+    @Test func theFirstErrorIsTheOneReported() throws {
+        var document = try Fixtures.open("epub3-minimal")
+        let broken = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><title>Two</title></head>
+            <body>
+            <p>one</p>
+
+            <p>two <b>bold</p>
+            <p>three</p>
+            </body>
+            </html>
+            """
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(broken.utf8))
+        let problem = try #require(document.saveProblems().first)
+        #expect(problem.line == 7)
+        #expect(problem.message.contains("mismatch"))
+    }
+
+    @Test func anEditedNCXIsChecked() throws {
+        var document = try Fixtures.open("epub2-minimal")
+        try document.replaceContents(of: "OEBPS/toc.ncx", with: Data("<ncx>\n<navMap>\n</ncx>".utf8))
+        #expect(document.saveProblems().map(\.path) == ["OEBPS/toc.ncx"])
+    }
+
+    @Test func aMalformedPackageDoesNotHideOtherProblems() throws {
+        var document = try Fixtures.open("epub3-minimal")
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data("<p>".utf8))
+        try document.replaceContents(of: document.packagePath, with: Data("<package>".utf8))
+        #expect(document.saveProblems().map(\.path) == ["OEBPS/chapter.xhtml", "OEBPS/content.opf"])
+    }
+
+    @Test func aFileTheManifestListsIsAddedWhenTheBookLacksIt() throws {
+        let source = try book(files: ["one.xhtml": "<p>One</p>"], unpacked: ["lost.xhtml"])
+        var document = try EPUBDocument(contentsOf: source)
+        try document.replaceContents(of: "lost.xhtml", with: Self.file)
+        #expect(document.entries.last == "lost.xhtml")
+        let saved = try ArchiveReader(contentsOf: save(document))
+        #expect(saved.entries.last?.path == "lost.xhtml")
+        #expect(saved.entries.last?.method == .deflated)
+        #expect(try saved.data(for: "lost.xhtml") == Self.file)
+    }
+
+    // MARK: Obfuscated fonts
+
+    typealias Fonts = FontObfuscationTests
+
+    @Test(arguments: [(Fonts.Scheme.idpf, Fonts.isbn), (.adobe, Fonts.otherUUID)])
+    func aFileEditAfterAnIdentifierChangeKeepsTheFontsRekeyed(_ scheme: Fonts.Scheme, _ identifier: String) throws {
+        let url = try Fonts.book([Fonts.uuid, Fonts.otherUUID], fonts: [("serif.otf", scheme)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        var metadata = document.metadata
+        metadata.identifiers[0].value = scheme == .idpf ? identifier : Fonts.isbn
+        try document.replaceMetadata(with: metadata)
+        try document.replaceContents(of: "p.xhtml", with: Self.file)
+        let font = try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf")
+        #expect(try scheme.apply(identifier, to: font) == Fonts.font)
+    }
+
+    @Test(arguments: [(Fonts.Scheme.idpf, Fonts.isbn), (.adobe, Fonts.otherUUID)])
+    func anIdentifierChangedInThePackageRekeysTheFonts(_ scheme: Fonts.Scheme, _ identifier: String) throws {
+        let url = try Fonts.book([Fonts.uuid, Fonts.otherUUID], fonts: [("serif.otf", scheme)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        let opf = try text(document, document.packagePath).replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn)
+        try document.replaceContents(of: document.packagePath, with: Data(opf.utf8))
+        #expect(document.saveProblems() == [])
+        let font = try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf")
+        #expect(try scheme.apply(identifier, to: font) == Fonts.font)
+    }
+
+    @Test func anAdobeObfuscatedBookCannotLoseItsOnlyUUIDInThePackage() throws {
+        let url = try Fonts.book([Fonts.uuid, "urn:isbn:9781861972712"], fonts: [("serif.otf", .adobe)], key: Fonts.uuid)
+        var document = try EPUBDocument(contentsOf: url)
+        let opened = try text(document, document.packagePath)
+        try document.replaceContents(of: document.packagePath, with: Data(opened.replacingOccurrences(of: Fonts.uuid, with: Fonts.isbn).utf8))
+        let problem = try #require(document.saveProblems().first)
+        #expect(problem.kind == .obfuscatedFontsNeedUUID)
+        #expect(problem.path == "content.opf")
+        try expectBlocked(document, problem)
+        var metadata = document.metadata
+        metadata.title = "Retitled"
+        #expect(throws: EPUBError.obfuscatedFontsNeedUUID) { try document.replaceMetadata(with: metadata) }
+
+        try document.replaceContents(of: document.packagePath, with: Data(opened.replacingOccurrences(of: Fonts.uuid, with: Fonts.otherUUID).utf8))
+        #expect(document.saveProblems() == [])
+        let font = try ArchiveReader(contentsOf: save(document)).data(for: "serif.otf")
+        #expect(try Fonts.Scheme.adobe.apply(Fonts.otherUUID, to: font) == Fonts.font)
+    }
+
     // MARK: Value semantics
 
     @Test func savingAnEarlierValueGivesTheEarlierBytes() throws {
-        let original = try Fixtures.open("epub3-reflowable")
-        var edited = original
-        try edited.replaceContents(of: try firstFile(edited), with: Self.chapter)
+        let opened = try Fixtures.open("epub3-reflowable")
+        var edited = opened
+        try edited.replaceContents(of: try firstFile(edited), with: Self.file)
         let opf = try text(edited, edited.packagePath).replacingOccurrences(of: "<spine", with: "<spine ")
         try edited.replaceContents(of: edited.packagePath, with: Data(opf.utf8))
 
         let source = try ArchiveReader(contentsOf: Fixtures.url("epub3-reflowable"))
-        let saved = try ArchiveReader(contentsOf: save(original))
+        let saved = try ArchiveReader(contentsOf: save(opened))
         for entry in source.entries where entry.path != "mimetype" {
             #expect(try saved.data(for: entry.path) == source.data(for: entry.path), "\(entry.path)")
         }
@@ -285,10 +372,10 @@ import Testing
 
     // MARK: Helpers
 
-    /// A minimal EPUB 3 whose reading order is `chapters`, in name order, each with the given markup. The manifest also
+    /// A minimal EPUB 3 whose reading order is `files`, in name order, each with the given markup. The manifest also
     /// lists `unpacked`, which the archive lacks.
-    func book(chapters: [String: String], unpacked: [String] = []) throws -> URL {
-        let names = chapters.keys.sorted()
+    func book(files: [String: String], unpacked: [String] = []) throws -> URL {
+        let names = files.keys.sorted()
         let items = (names + unpacked).enumerated()
             .map { "<item id=\"c\($0)\" href=\"\($1)\" media-type=\"application/xhtml+xml\"/>" }
         let itemrefs = names.indices.map { "<itemref idref=\"c\($0)\"/>" }
@@ -315,7 +402,7 @@ import Testing
             ArchiveItem(path: "mimetype", contents: Data("application/epub+zip".utf8), method: .stored),
             ArchiveItem(path: "META-INF/container.xml", contents: Data(container.utf8), method: .deflated),
             ArchiveItem(path: "content.opf", contents: Data(opf.utf8), method: .deflated),
-        ] + names.map { ArchiveItem(path: $0, contents: Data(chapters[$0]!.utf8), method: .deflated) }, to: url)
+        ] + names.map { ArchiveItem(path: $0, contents: Data(files[$0]!.utf8), method: .deflated) }, to: url)
         return url
     }
 }
