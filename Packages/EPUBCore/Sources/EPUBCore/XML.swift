@@ -103,6 +103,32 @@ enum XML {
         return Document(root: element, isUTF8: encoding == nil || encoding == "UTF-8" || encoding == "UTF8")
     }
 
+    /// Where libxml2 first finds `data` not well-formed, with its message; nil when it is well-formed. UTF-16 is read
+    /// from its byte-order mark. Parsed with the same options as `parse`, so no DTD or external entity is loaded.
+    static func wellFormednessError(_ data: Data) -> (line: Int, column: Int, message: String)? {
+        _ = parserInitialized
+        guard let context = xmlNewParserCtxt() else { return (1, 1, "libxml2 could not start") }
+        defer { xmlFreeParserCtxt(context) }
+        let document = data.withUnsafeBytes { buffer in
+            xmlCtxtReadMemory(context, buffer.bindMemory(to: CChar.self).baseAddress, Int32(buffer.count), nil, nil, options)
+        }
+        if let document {
+            xmlFreeDoc(document)
+            if context.pointee.wellFormed != 0 { return nil }
+        }
+        guard let error = xmlCtxtGetLastError(context) else { return (1, 1, "not well-formed") }
+        let message = error.pointee.message.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (max(1, Int(error.pointee.line)), max(1, Int(error.pointee.int2)), message ?? "not well-formed")
+    }
+
+    /// The 1-based line and column, in characters, of the byte at `offset`.
+    static func position(of offset: Int, in data: Data) -> (line: Int, column: Int) {
+        let before = [UInt8](data.prefix(offset))
+        let line = before.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+        let lineStart = before.lastIndex(of: 0x0A).map { $0 + 1 } ?? 0
+        return (line, String(decoding: before[lineStart...], as: UTF8.self).unicodeScalars.count + 1)
+    }
+
     /// UTF-16 and UTF-32 files start with a byte-order mark or a zero byte.
     private static func isASCIICompatible(_ bytes: [UInt8]) -> Bool {
         let start = bytes.prefix(4)
