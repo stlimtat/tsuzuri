@@ -118,8 +118,11 @@ enum XML {
             guard let error, let context = userData?.assumingMemoryBound(to: xmlParserCtxt.self),
                   let box = context.pointee._private else { return }
             let first = Unmanaged<FirstError>.fromOpaque(box).takeUnretainedValue()
-            let isNamespace = error.pointee.domain == Int32(XML_FROM_NAMESPACE.rawValue)
-            guard first.value == nil, error.pointee.level == XML_ERR_FATAL || (first.namespaces && isNamespace) else { return }
+            // The XML_NS_ERR codes break namespace well-formedness; XML_WAR_NS codes, such as a namespace name that
+            // isn't a valid URI, don't, though libxml2 may report them as errors.
+            let namespaceErrors = Int32(XML_NS_ERR_XML_NAMESPACE.rawValue)...Int32(XML_NS_ERR_COLON.rawValue)
+            let isNamespaceError = namespaceErrors.contains(error.pointee.code)
+            guard first.value == nil, error.pointee.level == XML_ERR_FATAL || (first.namespaces && isNamespaceError) else { return }
             let message = error.pointee.message.map { String(cString: $0) }?.trimmingCharacters(in: .whitespacesAndNewlines)
             first.value = (max(1, Int(error.pointee.line)), max(1, Int(error.pointee.int2)), message ?? "not well-formed")
         }

@@ -318,6 +318,14 @@ import Testing
         #expect(problem.message.contains("epub"))
     }
 
+    /// A namespace warning, such as a namespace name that isn't a valid URI, never stands in for the error.
+    @Test func aNamespaceWarningIsNotReported() throws {
+        var document = try Fixtures.open("epub3-minimal")
+        let broken = "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:a=\"%% bad uri\">\n<body>\n<p>x<b>y</p>\n</body></html>"
+        try document.replaceContents(of: "OEBPS/chapter.xhtml", with: Data(broken.utf8))
+        #expect(document.saveProblems().map(\.line) == [3])
+    }
+
     /// EPUB 2 packages often write `opf:` attributes without declaring the prefix, and EPUBCore reads them as OPF
     /// attributes, so a package edit never blocks a save on that.
     @Test func anUnboundPrefixInThePackageDoesNotBlockTheSave() throws {
