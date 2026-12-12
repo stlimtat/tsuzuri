@@ -207,6 +207,27 @@ import Testing
         let rewritten = text(try document.contents(of: "broken.xhtml"))
         #expect(rewritten == broken.replacingOccurrences(of: "'one.xhtml#p2'", with: "'first.xhtml#p2'")
             .replacingOccurrences(of: "\"one.xhtml\"", with: "\"first.xhtml\""))
+        // The neighbour arrived malformed and only its links changed, so it doesn't block the save.
+        #expect(document.saveProblems() == [])
+        _ = try save(document)
+
+        // Once the user edits it, it is checked again.
+        try document.replaceContents(of: "broken.xhtml", with: Data((rewritten + " ").utf8))
+        #expect(document.saveProblems().map(\.path) == ["broken.xhtml"])
+    }
+
+    @Test func aWellFormedNeighbourIsStillCheckedAfterARename() throws {
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"]))
+        try document.replaceContents(of: "two.xhtml", with: Data(#"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="one.xhtml">x</a><p></body></html>"#.utf8))
+        try document.renameSpineItem(document.spine.items[0], to: "first")
+        #expect(document.saveProblems().map(\.path) == ["two.xhtml"])
+    }
+
+    @Test func aReferenceInAnHrefIsReadBeforeItIsRewritten() throws {
+        let page = #"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="o&#x6E;e.xhtml#d">a</a> <a href="one.xhtml&#x23;h">b</a> <a href="one.xhtml?a=1&amp;b=2">c</a></body></html>"#
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], contents: ["two": page]))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(text(try document.contents(of: "two.xhtml")) == #"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="new.xhtml#d">a</a> <a href="new.xhtml#h">b</a> <a href="new.xhtml?a=1&amp;b=2">c</a></body></html>"#)
     }
 
     @Test(arguments: [(bom: true, bigEndian: false), (bom: false, bigEndian: false), (bom: true, bigEndian: true), (bom: false, bigEndian: true)])
@@ -280,6 +301,13 @@ import Testing
         ("a:b", .disallowedCharacter(":")),
         ("a?b", .disallowedCharacter("?")),
         ("a\u{7}b", .disallowedCharacter("\u{7}")),
+        ("a\u{85}b", .disallowedCharacter("\u{85}")),
+        ("a\u{E000}b", .disallowedCharacter("\u{E000}")),
+        ("a\(scalar(0xFDD0))b", .disallowedCharacter(Character(scalar(0xFDD0)))),
+        ("a\(scalar(0xFFFE))b", .disallowedCharacter(Character(scalar(0xFFFE)))),
+        ("a\u{FFF9}b", .disallowedCharacter("\u{FFF9}")),
+        ("a\u{E0041}b", .disallowedCharacter("\u{E0041}")),
+        ("a\u{10FFFD}b", .disallowedCharacter("\u{10FFFD}")),
         ("name.", .endsWithDot),
         (String(repeating: "あ", count: 84) + "ab", .tooLong),
         ("Other", .taken),
@@ -410,6 +438,9 @@ import Testing
         try expectUnchanged(Fixtures.url("epub3-reflowable"), save(opened), except: [], "earlier value")
     }
 }
+
+/// A scalar Swift literals can't spell, such as a noncharacter.
+func scalar(_ value: UInt32) -> String { String(Character(Unicode.Scalar(value)!)) }
 
 /// Whether Foundation's XML parser reads `text`.
 func XMLWellFormed(_ text: String) -> Bool { (try? XMLDocument(data: Data(text.utf8))) != nil }

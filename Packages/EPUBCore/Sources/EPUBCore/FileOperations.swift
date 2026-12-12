@@ -119,6 +119,7 @@ extension EPUBDocument {
             copy.sources[new] = copy.sources.removeValue(forKey: old)
             copy.replaced[new] = copy.replaced.removeValue(forKey: old)
             copy.addedMethods[new] = copy.addedMethods.removeValue(forKey: old)
+            if copy.inheritedMalformed.remove(old) != nil { copy.inheritedMalformed.insert(new) }
         }
         let target = old.precomposedStringWithCanonicalMapping
         let encoded = Self.percentEncoded(newName)
@@ -127,15 +128,18 @@ extension EPUBDocument {
             let base = self.directory(of: holder)
             var replacements: [(range: Range<Int>, text: String)] = []
             for attribute in scanner.tags.flatMap(\.attributes) where Self.linkAttributes.contains(attribute.name) {
-                guard resolve(attribute.value, from: base) == target,
-                      let value = replacingLastSegment(of: attribute.raw, with: encoded) else { continue }
-                replacements.append((attribute.valueRange, value))
+                guard resolve(attribute.value, from: base) == target else { continue }
+                // A value without references is rewritten as written; one with them is read first, so a `#` a
+                // reference spells isn't taken for a fragment.
+                let raw = !attribute.raw.contains("&")
+                guard let value = replacingLastSegment(of: raw ? attribute.raw : attribute.value, with: encoded) else { continue }
+                replacements.append((attribute.valueRange, raw ? value : Self.escapeAttribute(value)))
             }
             return replacements.isEmpty ? nil : scanner.replacing(replacements)
         }
         for holder in copy.linkHolders(renaming: (old, new)) {
             guard let bytes = try? copy.currentBytes(of: holder), let rewritten = rewrite(bytes, holder: holder) else { continue }
-            copy.replaced[holder] = rewritten
+            copy.replaceLinks(of: holder, before: bytes, with: rewritten)
         }
         let package = rewrite(copy.base.bytes, holder: packagePath) ?? copy.base.bytes
         try copy.adopt(PackageDocument(path: packagePath, bytes: package))
@@ -173,11 +177,12 @@ extension EPUBDocument {
             copy.sources[old] = nil
             copy.replaced[old] = nil
             copy.addedMethods[old] = nil
+            copy.inheritedMalformed.remove(old)
         }
         copy.order.removeAll { $0.precomposedStringWithCanonicalMapping == path }
         for toc in [package.navigation.document, package.navigation.ncx].compactMap({ $0?.path }) where toc != path {
             guard let bytes = try? copy.currentBytes(of: toc), let edited = TableOfContents.removing(path, from: bytes, at: toc) else { continue }
-            copy.replaced[toc] = edited
+            copy.replaceLinks(of: toc, before: bytes, with: edited)
         }
         var broken: [BrokenLink] = []
         for holder in copy.linkHolders() {
@@ -195,6 +200,13 @@ extension EPUBDocument {
     }
 
     // MARK: Internals
+
+    /// Bytes a file operation gives a file whose links it changed. A file that wasn't well-formed before isn't made
+    /// so by a link change, and it doesn't block a save until the user edits it.
+    private mutating func replaceLinks(of path: String, before: Data, with bytes: Data) {
+        if replaced[path] == nil, SaveProblem(notWellFormed: before, at: path) != nil { inheritedMalformed.insert(path) }
+        replaced[path] = bytes
+    }
 
     static let linkAttributes: Set = ["href", "src", "xlink:href"]
     private static let holderTypes: Set = ["application/xhtml+xml", "image/svg+xml", PackageDocument.ncxType]
@@ -243,13 +255,23 @@ extension EPUBDocument {
 
     private func validate(_ name: String, fileName: String, in directory: String, excluding: String) throws(EPUBError) {
         if name.isEmpty { throw .invalidFileName(.empty) }
-        let disallowed: Set<Character> = ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]
-        if let character = name.first(where: { disallowed.contains($0) || $0.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } }) {
-            throw .invalidFileName(.disallowedCharacter(character))
+        if let scalar = name.unicodeScalars.first(where: Self.isDisallowed) {
+            throw .invalidFileName(.disallowedCharacter(Character(scalar)))
         }
         if name.hasSuffix(".") { throw .invalidFileName(.endsWithDot) }
         if fileName.utf8.count > 255 { throw .invalidFileName(.tooLong) }
         if isTaken(fileName, in: directory, excluding: excluding) { throw .invalidFileName(.taken) }
+    }
+
+    /// Whether OCF disallows the character in file names: the ASCII it names, controls, private use, tags, specials and
+    /// noncharacters.
+    private static func isDisallowed(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return "/\\:*?\"<>|".unicodeScalars.contains(scalar)
+            || value < 0x20 || (0x7F...0x9F).contains(value)
+            || (0xE000...0xF8FF).contains(value) || value >= 0xF0000
+            || (0xFDD0...0xFDEF).contains(value) || value & 0xFFFE == 0xFFFE
+            || (0xFFF0...0xFFFF).contains(value) || (0xE0000...0xE0FFF).contains(value)
     }
 
     /// The reference with its last path segment replaced, keeping any directories before it and its query and fragment.
@@ -316,6 +338,10 @@ extension EPUBDocument {
             """
         }
         return Data(text.utf8)
+    }
+
+    private static func escapeAttribute(_ value: String) -> String {
+        escape(value).replacingOccurrences(of: "'", with: "&apos;")
     }
 
     private static func escape(_ value: String) -> String {

@@ -48,6 +48,9 @@ public struct EPUBDocument: Sendable {
     var replaced: [String: Data] = [:]
     /// The compression of entries the working copy added.
     var addedMethods: [String: CompressionMethod] = [:]
+    /// Files that arrived not well-formed and that only file operations changed, rewriting their links: saving
+    /// doesn't check them until the user replaces their bytes.
+    var inheritedMalformed: Set<String> = []
     /// The key each obfuscated font's bytes carry, for fonts that have one. A font whose book gave it no key is never
     /// rekeyed, since readers can show it as it is.
     private var fontKeys: [String: [UInt8]] = [:]
@@ -140,6 +143,7 @@ public struct EPUBDocument: Sendable {
         }
         try settleMetadata()
         guard path == packagePath else {
+            inheritedMalformed.remove(path)
             if !order.contains(path) {
                 order.append(path)
                 addedMethods[path] = .deflated
@@ -176,10 +180,12 @@ public struct EPUBDocument: Sendable {
 
     /// What blocks a save. Only package documents, XHTML (nav documents included) and NCX files whose bytes differ
     /// from the source are checked for well-formedness, so a book that arrived with a malformed file can still be
-    /// saved; so can one whose package arrived listing missing files or items.
+    /// saved, also once a rename or delete rewrote its links; so can one whose package arrived listing missing files
+    /// or items.
     public func saveProblems() -> [SaveProblem] {
         var problems: [SaveProblem] = []
-        for path in entries where path != packagePath && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
+        for path in entries where path != packagePath && !inheritedMalformed.contains(path)
+            && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
             guard let bytes = replaced[path], bytes != sources[path].flatMap({ try? archive.read($0) }) else { continue }
             if let problem = SaveProblem(notWellFormed: bytes, at: path) { problems.append(problem) }
         }
