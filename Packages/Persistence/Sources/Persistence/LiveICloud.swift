@@ -61,13 +61,14 @@ enum RemoteEntry: Equatable {
     }
 
     /// Reads a fetched CloudKit record. Untrusted: sync verifies the payload before applying it.
-    init(_ ckRecord: CKRecord) throws {
+    /// The payload is left empty when it isn't wanted, or didn't come with the record.
+    init(_ ckRecord: CKRecord, withPayload: Bool = true) throws {
         guard let workID = UUID(uuidString: ckRecord.recordID.recordName) else { throw BadRecordName(name: ckRecord.recordID.recordName) }
         if let deletedAt = ckRecord[Field.deletedAt] as? Date {
             self = .tombstone(Tombstone(workID: workID, deletedAt: deletedAt))
             return
         }
-        let payload = try (ckRecord[Field.payload] as? CKAsset)?.fileURL.map { try Data(contentsOf: $0) }
+        let payload = withPayload ? try (ckRecord[Field.payload] as? CKAsset)?.fileURL.map { try Data(contentsOf: $0) } : nil
         self = .record(WorkRecord(workID: workID, schemaVersion: ckRecord[Field.schemaVersion] as? Int ?? 0,
                                   updatedAt: ckRecord[Field.updatedAt] as? Date ?? .distantPast, payload: payload ?? Data()))
     }
@@ -96,6 +97,9 @@ enum RemoteEntry: Equatable {
 
     /// A fetched record whose name is not a Work ID; sync skips it.
     struct BadRecordName: Error, Equatable { let name: String }
+
+    /// CloudKit says the record has a payload, but didn't bring it.
+    struct PayloadNotDownloaded: Error, Equatable {}
 }
 
 extension RemoteEntry {
@@ -117,18 +121,44 @@ extension RemoteEntry {
 }
 
 extension RemoteEntry {
-    /// Reads the record CloudKit holds, handed over when it refused a save. Fetches it again when its payload didn't come
-    /// with it or is gone from disk since, and throws if it still can't be read: going over it would lose that version.
-    static func reading(_ server: CKRecord, refetch: () async throws -> CKRecord) async throws -> (record: CKRecord, entry: RemoteEntry) {
+    /// A record to save, with the entry it carries.
+    typealias Write = (entry: RemoteEntry, record: CKRecord)
+
+    /// Settles the writes CloudKit refused, each given with the record it holds instead: which to try again, over that
+    /// record, and why the others were left because that record couldn't be read. One of those doesn't stop the rest.
+    static func settle(_ refused: [Write], assetDirectory: URL, refetch: (CKRecord.ID) async throws -> CKRecord,
+                       onConflict: (WorkRecord) async throws -> Bool) async throws -> (retry: [Write], unread: [UUID: any Error]) {
+        var held: [(mine: RemoteEntry, theirs: Write)] = [], unread: [UUID: any Error] = [:]
+        // All read before any is dealt with: that can take minutes, and CloudKit may clear their payload files.
+        for (mine, server) in refused {
+            do { held.append((mine, try await mine.reading(server) { try await refetch(server.recordID) })) } catch {
+                guard CloudKitRecovery(error) == .passOn else { throw error }
+                unread[mine.workID] = error
+            }
+        }
+        var retry: [Write] = []
+        for (mine, theirs) in held where try await mine.goesOver(theirs.entry, onConflict: onConflict) {
+            try mine.write(to: theirs.record, assetDirectory: assetDirectory)
+            retry.append((mine, theirs.record))
+        }
+        return (retry, unread)
+    }
+
+    /// Reads the record CloudKit holds in place of this entry. Fetches it again when its payload didn't come with it or is
+    /// gone from disk since, and throws if CloudKit still doesn't bring it. A record that has none keeps an empty payload:
+    /// there is no version to lose. A delete needs no payload, since it keeps no version.
+    private func reading(_ server: CKRecord, refetch: () async throws -> CKRecord) async throws -> Write {
+        if case .tombstone = self { return (try RemoteEntry(server, withPayload: false), server) }
         if let entry = try? RemoteEntry(server) {
-            guard case .record(let record) = entry, record.payload.isEmpty else { return (server, entry) }
+            guard case .record(let record) = entry, record.payload.isEmpty else { return (entry, server) }
         }
         let fetched = try await refetch()
-        return (fetched, try RemoteEntry(fetched))
+        if let payload = fetched[Field.payload] as? CKAsset, payload.fileURL == nil { throw PayloadNotDownloaded() }
+        return (try RemoteEntry(fetched), fetched)
     }
 
     /// Whether this entry is saved over `held`. A held record is first handed to `onConflict`, which returns false to leave it.
-    func goesOver(_ held: RemoteEntry, onConflict: (WorkRecord) async throws -> Bool) async throws -> Bool {
+    private func goesOver(_ held: RemoteEntry, onConflict: (WorkRecord) async throws -> Bool) async throws -> Bool {
         if case .record = self, case .record(let record) = held, try await !onConflict(record) { return false }
         return replaces(held)
     }

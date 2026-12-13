@@ -48,11 +48,21 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// Makes the next `save` land, then fail as if its reply was lost.
     func failNextSaveAfterItLands() { saveFailure = .afterLanding }
 
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
+    /// Makes the records held for these Works unreadable to a save that meets them.
+    private var unreadable: Set<Work.ID> = []
+    func makeUnreadable(_ ids: Set<Work.ID>) { unreadable = ids }
+
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [Work.ID: any Error] {
+        var unread: [Work.ID: any Error] = [:]
         if let hook = whileUploading { whileUploading = nil; await hook() }
         let failure = saveFailure
         saveFailure = nil
         for record in records {
+            if unreadable.contains(record.workID), case .record? = self.records[record.workID]?.entry {
+                unread[record.workID] = RemoteEntry.PayloadNotDownloaded()
+                continue
+            }
             // Like CloudKit's conditional save: each refusal hands over what the zone holds, until none changed meanwhile.
             var seen: WorkRecord?, goesOn = true
             while goesOn, case .record(let held)? = self.records[record.workID]?.entry, held != seen {
@@ -64,6 +74,7 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
             write(.record(record), for: record.workID)
         }
         if failure != nil { throw ICloudError.accountUnavailable }
+        return unread
     }
 
     /// Runs inside the next `delete`, once the tombstones have landed.
@@ -229,9 +240,10 @@ struct DeviceRecords: RecordSyncBackend {
         try account.check(writes: false)
         return try await shared.fetchChanges(since: token)
     }
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [Work.ID: any Error] {
         try account.check(writes: true)
-        try await shared.save(records, onConflict: onConflict)
+        return try await shared.save(records, onConflict: onConflict)
     }
     func delete(_ tombstones: [Tombstone]) async throws {
         try account.check(writes: false)
@@ -264,7 +276,7 @@ struct DeviceFiles: UbiquitousFileContainer {
 
 extension RecordSyncBackend {
     /// Saves records put there by no device under test.
-    func save(_ records: [WorkRecord]) async throws { try await save(records) { _ in true } }
+    func save(_ records: [WorkRecord]) async throws { _ = try await save(records) { _ in true } }
 }
 
 /// Two devices sharing one iCloud account: each has its own local Library, both share one record database
@@ -290,9 +302,9 @@ struct TwoDevices {
     }
 
     /// A third device on the same iCloud account, with an empty Library.
-    func addDevice() throws -> CloudLibraryStore {
+    func addDevice(root: URL = FileManager.default.temporaryDirectory.appending(path: "Device-\(UUID())")) throws -> CloudLibraryStore {
         let account = FakeAccount()
-        return try CloudLibraryStore(root: FileManager.default.temporaryDirectory.appending(path: "Device-\(UUID())"),
+        return try CloudLibraryStore(root: root,
                                      records: DeviceRecords(shared: records, account: account),
                                      files: DeviceFiles(shared: files, account: account), nameConflictCopy: conflictCopyName)
     }

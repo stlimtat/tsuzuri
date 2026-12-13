@@ -70,7 +70,9 @@ public protocol RecordSyncBackend: Sendable {
     /// Before it replaces, or loses to, a record already held for that Work, calls `onConflict` with the held one: the
     /// last chance to keep that version. When that returns false the held record stays and this one isn't saved; the rest
     /// are. It can be called more than once for a Work, and when it throws so does the save.
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws
+    /// Returns why each record whose held one couldn't be read was left unsaved: going over it would lose that version.
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [UUID: any Error]
     /// Replaces each Work's record with its tombstone, under the same last-writer-wins as `save`; a losing
     /// tombstone is dropped without an error.
     func delete(_ tombstones: [Tombstone]) async throws

@@ -71,6 +71,12 @@ public actor LocalLibraryStore: LibraryStore {
         return works.reduce(refs) { $0.subtracting($1.fileRefs) }
     }
 
+    /// Whether a Work names each of `refs`; `unnamed` says what happens when the Library can't be read.
+    func areNamed(_ refs: Set<FileRef>) -> [FileRef: Bool] {
+        let unnamed = unnamed(refs)
+        return Dictionary(uniqueKeysWithValues: refs.map { ($0, !unnamed.contains($0)) })
+    }
+
     /// Rejects a Work that breaks an invariant, so one bad save can't make the Library unreadable.
     public func save(_ work: Work) async throws { try write(work) }
 

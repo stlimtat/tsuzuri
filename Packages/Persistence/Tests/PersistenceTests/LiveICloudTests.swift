@@ -122,60 +122,105 @@ import Testing
     }
 }
 
-/// Reading the record CloudKit holds when it refuses a save, and deciding whether the save goes over it.
+/// What happens to the writes CloudKit refuses because it holds another record for the same Work.
 @Suite struct CloudKitConflictTests {
     let zone = CKRecordZone.ID(zoneName: "Library")
     let assets = FileManager.default.temporaryDirectory.appending(path: "CloudKitConflictTests-\(UUID())")
     let held = WorkRecord(workID: UUID(), schemaVersion: 1, updatedAt: Date(timeIntervalSince1970: 1_700_000_000), payload: Data("{}".utf8))
 
-    func ckRecord(_ record: WorkRecord) throws -> CKRecord {
+    /// CloudKit's answer when it knows of an asset but didn't download it.
+    final class AssetNotDownloaded: CKAsset, @unchecked Sendable {
+        override var fileURL: URL? { nil }
+    }
+    enum Payload: CaseIterable { case absent, notDownloaded, goneFromDisk }
+
+    func ckRecord(_ record: WorkRecord, payload: Payload? = nil) throws -> CKRecord {
         let ckRecord = CKRecord(recordType: RemoteEntry.recordType, recordID: CKRecord.ID(recordName: record.workID.uuidString, zoneID: zone))
         try RemoteEntry.record(record).write(to: ckRecord, assetDirectory: assets)
+        let file = try #require((ckRecord[RemoteEntry.Field.payload] as? CKAsset)?.fileURL)
+        switch payload {
+        case nil: break
+        case .absent: ckRecord[RemoteEntry.Field.payload] = nil
+        case .notDownloaded: ckRecord[RemoteEntry.Field.payload] = AssetNotDownloaded(fileURL: file)
+        case .goneFromDisk: try FileManager.default.removeItem(at: file)
+        }
         return ckRecord
     }
-    func mine(_ seconds: TimeInterval) -> RemoteEntry {
-        .record(WorkRecord(workID: held.workID, schemaVersion: 1, updatedAt: held.updatedAt + seconds, payload: Data("{}".utf8)))
+    func mine(_ seconds: TimeInterval, over record: WorkRecord? = nil) -> RemoteEntry {
+        let record = record ?? held
+        return .record(WorkRecord(workID: record.workID, schemaVersion: 1, updatedAt: record.updatedAt + seconds, payload: Data("{}".utf8)))
     }
-
-    @Test func aReadableRecordIsNotFetchedAgain() async throws {
-        let (_, entry) = try await RemoteEntry.reading(ckRecord(held)) { Issue.record("fetched again"); throw CancellationError() }
-        #expect(entry == .record(held))
-    }
-
-    /// The error's record came without its payload, or the payload's file is gone from disk since.
-    @Test(arguments: [false, true]) func aRecordWhosePayloadIsMissingIsFetchedAgain(fileGone: Bool) async throws {
-        let refused = try ckRecord(held), fetched = try ckRecord(held)
-        if fileGone {
-            try FileManager.default.removeItem(at: try #require((refused[RemoteEntry.Field.payload] as? CKAsset)?.fileURL))
-        } else {
-            refused[RemoteEntry.Field.payload] = nil
-        }
-
-        let (record, entry) = try await RemoteEntry.reading(refused) { fetched }
-
-        #expect(record === fetched)
-        #expect(entry == .record(held))
-    }
-
-    /// Going over a record nobody read would lose that version without a trace.
-    @Test func aRecordThatStillCannotBeReadFailsTheSave() async throws {
-        let refused = try ckRecord(held)
-        try FileManager.default.removeItem(at: assets)
-        await #expect(throws: (any Error).self) { try await RemoteEntry.reading(refused) { refused } }
-    }
+    func noRefetch(_ id: CKRecord.ID) throws -> CKRecord { Issue.record("fetched again"); throw CancellationError() }
 
     @Test(arguments: [(10.0, true, true), (10, false, false), (-10, true, false), (-10, false, false)])
     func aSaveGoesOverTheHeldRecordOnlyIfItIsLaterAndThatRecordWasDealtWith(_ c: (seconds: Double, kept: Bool, goesOver: Bool)) async throws {
-        let handed = Box<WorkRecord>()
-        let goesOver = try await mine(c.seconds).goesOver(.record(held)) { await handed.set($0); return c.kept }
-        #expect(goesOver == c.goesOver)
+        let server = try ckRecord(held), handed = Box<WorkRecord>()
+        let settled = try await RemoteEntry.settle([(mine(c.seconds), server)], assetDirectory: assets, refetch: noRefetch) {
+            await handed.set($0)
+            return c.kept
+        }
         #expect(await handed.value == held)
+        #expect(settled.unread.isEmpty)
+        #expect(settled.retry.map(\.entry) == (c.goesOver ? [mine(c.seconds)] : []))
+        if c.goesOver {
+            #expect(settled.retry[0].record === server, "the retry must carry the held record's change tag")
+            #expect(try RemoteEntry(server) == mine(c.seconds))
+        }
+    }
+
+    /// The refused record came without its payload, or the payload's file is gone from disk since.
+    @Test(arguments: Payload.allCases) func aRecordWhosePayloadIsMissingIsFetchedAgain(_ payload: Payload) async throws {
+        let fetched = try ckRecord(held), handed = Box<WorkRecord>()
+        let settled = try await RemoteEntry.settle([(mine(10), try ckRecord(held, payload: payload))], assetDirectory: assets,
+                                                   refetch: { _ in fetched }) { await handed.set($0); return true }
+        #expect(await handed.value == held)
+        #expect(settled.retry.first?.record === fetched)
+    }
+
+    /// Going over a version nobody read would lose it without a trace, so that write is left. The other goes on.
+    @Test(arguments: [Payload.notDownloaded, .goneFromDisk]) func aRecordThatCannotBeReadHoldsUpOnlyItsOwnWork(_ payload: Payload) async throws {
+        let other = WorkRecord(workID: UUID(), schemaVersion: 1, updatedAt: held.updatedAt, payload: Data("{}".utf8))
+        let unreadable = try ckRecord(held, payload: payload)
+        let handed = Box<WorkRecord>()
+        let settled = try await RemoteEntry.settle([(mine(10), unreadable), (mine(10, over: other), try ckRecord(other))],
+                                                   assetDirectory: assets, refetch: { _ in unreadable }) { await handed.set($0); return true }
+        #expect(Array(settled.unread.keys) == [held.workID])
+        #expect(settled.retry.map(\.entry) == [mine(10, over: other)])
+        #expect(await handed.value == other)
+    }
+
+    /// Without an account or a network nothing else can be saved either, and sync has its own words for those.
+    @Test func aRefetchThatFailsForEveryRecordFailsTheSave() async throws {
+        await #expect(throws: CKError.self) {
+            try await RemoteEntry.settle([(mine(10), try ckRecord(held, payload: .absent))], assetDirectory: assets,
+                                         refetch: { _ in throw CKError(.networkFailure) }) { _ in true }
+        }
+    }
+
+    /// CloudKit holds no payload at all: there is no version to keep, and waiting for one would be waiting for good.
+    @Test func aRecordThatHasNoPayloadIsReplaced() async throws {
+        let empty = try ckRecord(held, payload: .absent)
+        let settled = try await RemoteEntry.settle([(mine(10), empty)], assetDirectory: assets, refetch: { _ in empty }) { _ in true }
+        #expect(settled.unread.isEmpty)
+        #expect(settled.retry.count == 1)
     }
 
     @Test func aTombstoneIsNotAVersionToKeep() async throws {
-        let gone = RemoteEntry.tombstone(Tombstone(workID: held.workID, deletedAt: held.updatedAt))
-        #expect(try await mine(10).goesOver(gone) { _ in Issue.record("handed a tombstone"); return true })
-        #expect(try await gone.goesOver(.record(held)) { _ in Issue.record("asked about a delete"); return true })
+        let server = CKRecord(recordType: RemoteEntry.recordType, recordID: CKRecord.ID(recordName: held.workID.uuidString, zoneID: zone))
+        try RemoteEntry.tombstone(Tombstone(workID: held.workID, deletedAt: held.updatedAt)).write(to: server, assetDirectory: assets)
+        let settled = try await RemoteEntry.settle([(mine(10), server)], assetDirectory: assets, refetch: noRefetch) { _ in
+            Issue.record("handed a tombstone"); return true
+        }
+        #expect(settled.retry.count == 1)
+    }
+
+    /// A delete keeps no version, so one that can't be read doesn't hold it up.
+    @Test(arguments: [(0.0, true), (-10, false)]) func aDeleteNeedsNoPayload(_ c: (seconds: Double, goesOver: Bool)) async throws {
+        let gone = RemoteEntry.tombstone(Tombstone(workID: held.workID, deletedAt: held.updatedAt + c.seconds))
+        let settled = try await RemoteEntry.settle([(gone, try ckRecord(held, payload: .goneFromDisk))], assetDirectory: assets,
+                                                   refetch: noRefetch) { _ in Issue.record("asked about a delete"); return true }
+        #expect(settled.unread.isEmpty)
+        #expect(settled.retry.count == (c.goesOver ? 1 : 0))
     }
 }
 

@@ -330,7 +330,8 @@ import Testing
     @Test(.timeLimit(.minutes(1)), arguments: 0..<12)
     func copiesMadeFromDifferentHalvesOfAVersionStillOpen(_ run: Int) async throws {
         let scene = try await Scene()
-        let (a, b, c) = (scene.devices.a, scene.devices.b, try scene.devices.addDevice())
+        let rootC = FileManager.default.temporaryDirectory.appending(path: "DeviceC-\(UUID())")
+        let (a, b, c) = (scene.devices.a, scene.devices.b, try scene.devices.addDevice(root: rootC))
         try await c.sync()
         let onA = try await scene.save("from A", over: scene.original, on: a, at: 10)
         try await scene.save("from B", over: scene.original, on: b, at: 20)
@@ -351,6 +352,44 @@ import Testing
         for device in [a, b, c] {
             for ref in try await device.works(kind: nil).flatMap(\.fileRefs) { _ = try await device.fileURL(for: ref) }
         }
+        // The half each had copied before it shared instead isn't left behind.
+        for (device, root) in [(b, scene.devices.rootB), (c, rootC)] { try await expectNoStrayFiles(on: device, at: root) }
+    }
+
+    /// Every file on this device belongs to a Work.
+    func expectNoStrayFiles(on device: CloudLibraryStore, at root: URL) async throws {
+        let named = Set(try await device.works(kind: nil).flatMap(\.fileRefs).map(\.id))
+        let onDisk = try FileManager.default.subpathsOfDirectory(atPath: root.appending(path: "files").path).filter { $0.contains(".") }
+        #expect(Set(onDisk).isSubset(of: named), "\(onDisk)")
+    }
+
+    /// iCloud won't give up the version B's save would replace, so that save waits; B's other saves and deletes don't.
+    @Test(.timeLimit(.minutes(1))) func aVersionICloudWontGiveUpHoldsUpOnlyThatBook() async throws {
+        let scene = try await Scene()
+        let (a, b) = (scene.devices.a, scene.devices.b)
+        let doomed = Work(kind: .book, title: "Doomed", readingDirection: .leftToRight)
+        try await a.save(doomed)
+        try await scene.syncBothTwice()
+        let onB = try await scene.save("from B", over: scene.original, on: b, at: 20)
+        let other = Work(kind: .book, title: "Other", readingDirection: .leftToRight)
+        try await b.save(other)
+        try await b.delete(doomed.id)
+        // A's save lands after B has fetched, so only B's upload meets it.
+        let onA = try await scene.save("from A", over: scene.original, on: a, at: 10)
+        let records = scene.devices.records
+        await records.onUpload {
+            try? await a.sync()
+            await records.makeUnreadable([onA.id])
+        }
+
+        await #expect(throws: RemoteEntry.PayloadNotDownloaded.self) { try await b.sync() }
+        try await a.sync()
+        #expect(Set(try await a.works(kind: nil).map(\.title)) == ["from A", "Other"])
+
+        await scene.devices.records.makeUnreadable([])
+        try await b.delete(other.id)
+        try await scene.syncBothTwice(startingWith: b)
+        try await scene.expectBothKept(winner: onB, loser: onA)
     }
 
     /// B1 loses, and B2 is saved over it while B1's copy is being made: B2 is the version that must be kept, and B1, whose
@@ -439,10 +478,7 @@ import Testing
         for other in others { try await b.delete(other.id) }
         try await scene.syncBothTwice(startingWith: b)
         try await scene.expectBothKept(winner: onB, loser: onA)
-        let copy = try #require(try await b.works(kind: nil).first { $0.id != onB.id })
-        let onDisk = try FileManager.default.subpathsOfDirectory(atPath: scene.devices.rootB.appending(path: "files").path)
-            .filter { $0.contains(".") }
-        #expect(Set(onDisk).isSubset(of: onB.fileRefs.union(copy.fileRefs).map(\.id)), "\(onDisk)")
+        try await expectNoStrayFiles(on: b, at: scene.devices.rootB)
     }
 
     /// A saves again before it hears that B kept its first save as a copy.

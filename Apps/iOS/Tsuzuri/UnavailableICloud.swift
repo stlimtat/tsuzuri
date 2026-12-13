@@ -7,7 +7,8 @@ import Persistence
 /// `CloudLibraryStore` works locally and reports `.offline`. UI test launches use it so they never reach iCloud.
 struct UnavailableICloud: RecordSyncBackend, UbiquitousFileContainer {
     func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges { throw ICloudError.accountUnavailable }
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [UUID: any Error] {
         throw ICloudError.accountUnavailable
     }
     func delete(_ tombstones: [Tombstone]) async throws { throw ICloudError.accountUnavailable }

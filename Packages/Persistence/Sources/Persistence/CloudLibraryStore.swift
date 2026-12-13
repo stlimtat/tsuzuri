@@ -194,9 +194,8 @@ public actor CloudLibraryStore: LibraryStore {
         // While a save or delete waits, iCloud holds the record it replaces, which can still name any of these.
         let removals = outbox.works.isEmpty && outbox.tombstones.isEmpty ? outbox.removals : []
         // A Work can name one of these again, as when another device's version that shares it won: that file stays.
-        let unnamed = await local.unnamed(removals)
-        for ref in removals {
-            if unnamed.contains(ref) { try await files.remove(ref) }
+        for (ref, isNamed) in await local.areNamed(removals) {
+            if !isNamed { try await files.remove(ref) }
             try updateOutbox { _ = $0.removals.remove(ref) }
         }
         if let reason = postponed.values.first { throw reason }
@@ -224,7 +223,8 @@ public actor CloudLibraryStore: LibraryStore {
             // Saved since the files were uploaded, with new ones: it waits for the next sync to upload them first.
             if outbox.files.isDisjoint(with: work.fileRefs) { upload.append(try WorkRecord(work)) } else { sent[id] = nil }
         }
-        try await records.save(upload) { [weak self] held in try await self?.keepBeforeReplacing(held) ?? false }
+        let unread = try await records.save(upload) { [weak self] held in try await self?.keepBeforeReplacing(held) ?? false }
+        postponed.merge(unread) { $1 }
         // A save made while this upload was in flight bumped its generation, so it stays queued for next time.
         try updateOutbox { outbox in
             for (id, generation) in sent where postponed[id] == nil { outbox.dequeue(id, ifStill: generation) }
