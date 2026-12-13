@@ -244,6 +244,16 @@ import Testing
         #expect(text(try document.contents(of: "two.xhtml")) == page(href.hasPrefix("./") ? "./new.xhtml" : "new.xhtml"))
     }
 
+    @Test func aManifestHrefWithALongReferenceKeepsItsDirectory() throws {
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["\u{20BB7}/one", "two"]))
+        let opf = text(try document.contents(of: "content.opf"))
+        try document.replaceContents(of: "content.opf", with: Data(
+            opf.replacingOccurrences(of: "href=\"\u{20BB7}/one", with: "href=\"&#x20BB7;/one").utf8))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(text(try document.contents(of: "content.opf")).contains(#"href="&#x20BB7;/new.xhtml""#))
+        #expect(document.saveProblems() == [])
+    }
+
     @Test func aLatin1FileKeepsItsBytesAroundARewrittenLink() throws {
         let page = { (name: String) in
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>\u{E9}</p><a href=\"\(name).xhtml#\u{E9}&amp;\">a</a></body></html>"
@@ -425,12 +435,13 @@ import Testing
         // In the files it does change, only the removed elements differ.
         let id = item.item.id, file = path.split(separator: "/").last!
         let removed = try Regex(#"\s*<(?:\w+:)?(?:item\b[^>]*\bid="\#(id)"|itemref\b[^>]*\bidref="\#(id)"|reference\b[^>]*\bhref="[^"]*\#(file)(?:#[^"]*)?")[^>]*>"#)
-        let entry = try Regex(#"\s*<li>\s*<a [^>]*href="[^"]*\#(file)(?:#[^"]*)?"[^>]*>[^<]*</a>\s*</li>|\s*<navPoint\b[^>]*>\s*<navLabel>\s*<text>[^<]*</text>\s*</navLabel>\s*<content src="\#(file)(?:#[^"]*)?"\s*/>\s*</navPoint>"#)
+        let entry = try Regex(#"(?:\r?\n[ \t]*)?<li>\s*<a [^>]*href="\#(file)(?:#[^"]*)?"[^>]*>[^<]*</a>\s*</li>|(?:\r?\n[ \t]*)?<navPoint\b[^>]*>\s*<navLabel>\s*<text>[^<]*</text>\s*</navLabel>\s*<content src="\#(file)(?:#[^"]*)?"\s*/>\s*</navPoint>"#)
         let opf = try document.contents(of: document.packagePath)
         #expect(withoutElements(text(opf), removed) == withoutElements(before[document.packagePath]!, removed), "\(name)")
-        for toc in navigation where document.entries.contains(toc) && !toc.hasPrefix("book/") {
-            #expect(try text(document.contents(of: toc)).filter { !$0.isWhitespace }
-                    == before[toc]!.replacing(entry, with: "").filter { !$0.isWhitespace }, "\(name): \(toc)")
+        for toc in navigation where document.entries.contains(toc) {
+            // The NCX in book/ names a file of the same name elsewhere, so it keeps every byte.
+            let expected = toc.hasPrefix("book/") ? before[toc]! : before[toc]!.replacing(entry, with: "")
+            #expect(try text(document.contents(of: toc)) == expected, "\(name): \(toc)")
         }
     }
 
