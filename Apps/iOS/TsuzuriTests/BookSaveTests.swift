@@ -86,6 +86,31 @@ import Testing
         #expect(try await model.openBook(copy.id).document.metadata.title == "The Sign of the Four")
     }
 
+    /// A conflict copy that shares a file is stamped 1 ms before the version it keeps, so a save of it on a device whose
+    /// clock is behind must still land after that version, or the same copy made elsewhere would win over the edit.
+    @Test func aSaveWithASlowClockIsMoreThanAMillisecondLater() async throws {
+        let (store, model, work) = try await library()
+
+        _ = try await model.save(try edited(try await model.openBook(work.id)) { $0.title = "Later" },
+                                 at: work.updatedAt.addingTimeInterval(-3600))
+
+        let saved = try #require(try await store.works(kind: nil).first)
+        #expect(saved.updatedAt.timeIntervalSince(work.updatedAt) > 0.0015)
+    }
+
+    /// #53: "(conflict copy)" lasts until the copy is next saved, also when the EPUB has no title to take its place.
+    @Test func savingACopyOfAnUntitledBookDropsTheSuffix() async throws {
+        let (store, model, work) = try await library()
+        _ = try await model.save(try edited(try await model.openBook(work.id)) { $0.title = nil })
+        var copy = try #require(try await store.works(kind: nil).first)
+        copy.title = "Untitled (conflict copy)"
+        try await store.save(copy)
+
+        _ = try await model.save(try edited(try await model.openBook(copy.id)) { $0.publisher = "Lippincott" })
+
+        #expect(try await store.works(kind: nil).first?.title == "epub3-calibre")
+    }
+
     /// Saves of one book run one at a time, so the later one opens what the earlier one wrote: neither is lost to the
     /// other, and no file is left that the Work doesn't name.
     @Test func renamesStartedTogetherBothLandAndLeaveNoFileBehind() async throws {

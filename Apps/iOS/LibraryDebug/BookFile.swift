@@ -118,9 +118,9 @@ enum BookFile {
 
             var work = book.work
             // Later than the version it replaces even if this device's clock is behind: last-writer-wins must not bring
-            // back a record whose files this save removes.
-            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.001))
-            work.title = document.metadata.title ?? work.title
+            // back a record whose files this save removes. By 2 ms, as a conflict copy can be stamped 1 ms early (ADR 0010).
+            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.002))
+            work.title = BookImporter.name(of: document.metadata, inFileNamed: work.sources[0].fileName)
             work.sourceLanguage = BookImporter.sourceLanguage(from: document.metadata.languages)
             work.book = BookSummary(document.metadata, cover: cover)
             work.sources[0].derivedFrom = work.sources[0].fileRef

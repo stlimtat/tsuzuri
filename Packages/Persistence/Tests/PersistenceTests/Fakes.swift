@@ -66,8 +66,14 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
         if failure != nil { throw ICloudError.accountUnavailable }
     }
 
+    /// Runs inside the next `delete`, once the tombstones have landed.
+    private var whileDeleting: (@Sendable () async -> Void)?
+    func onDelete(_ hook: @escaping @Sendable () async -> Void) { whileDeleting = hook }
+
     func delete(_ tombstones: [Tombstone]) async throws {
+        defer { whileDeleting = nil }
         for tombstone in tombstones { write(.tombstone(tombstone), for: tombstone.workID) }
+        if !tombstones.isEmpty, let hook = whileDeleting { await hook() }
     }
 
     private func write(_ entry: Entry, for id: Work.ID) {
@@ -122,8 +128,13 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
 
     func isUploaded(_ ref: FileRef) async throws -> Bool { files[ref] != nil && !uploading.contains(ref) }
 
+    /// Runs inside the next `remove`, before the file goes.
+    private var whileRemoving: (@Sendable () async -> Void)?
+    func onRemove(_ hook: @escaping @Sendable () async -> Void) { whileRemoving = hook }
+
     func remove(_ ref: FileRef) async throws {
         if refusingRemovals { throw ICloudError.accountUnavailable }
+        if let hook = whileRemoving { whileRemoving = nil; await hook() }
         files[ref] = nil
     }
 

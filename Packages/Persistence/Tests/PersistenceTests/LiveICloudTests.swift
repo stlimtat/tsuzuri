@@ -122,6 +122,63 @@ import Testing
     }
 }
 
+/// Reading the record CloudKit holds when it refuses a save, and deciding whether the save goes over it.
+@Suite struct CloudKitConflictTests {
+    let zone = CKRecordZone.ID(zoneName: "Library")
+    let assets = FileManager.default.temporaryDirectory.appending(path: "CloudKitConflictTests-\(UUID())")
+    let held = WorkRecord(workID: UUID(), schemaVersion: 1, updatedAt: Date(timeIntervalSince1970: 1_700_000_000), payload: Data("{}".utf8))
+
+    func ckRecord(_ record: WorkRecord) throws -> CKRecord {
+        let ckRecord = CKRecord(recordType: RemoteEntry.recordType, recordID: CKRecord.ID(recordName: record.workID.uuidString, zoneID: zone))
+        try RemoteEntry.record(record).write(to: ckRecord, assetDirectory: assets)
+        return ckRecord
+    }
+    func mine(_ seconds: TimeInterval) -> RemoteEntry {
+        .record(WorkRecord(workID: held.workID, schemaVersion: 1, updatedAt: held.updatedAt + seconds, payload: Data("{}".utf8)))
+    }
+
+    @Test func aReadableRecordIsNotFetchedAgain() async throws {
+        let (_, entry) = try await RemoteEntry.reading(ckRecord(held)) { Issue.record("fetched again"); throw CancellationError() }
+        #expect(entry == .record(held))
+    }
+
+    /// The error's record came without its payload, or the payload's file is gone from disk since.
+    @Test(arguments: [false, true]) func aRecordWhosePayloadIsMissingIsFetchedAgain(fileGone: Bool) async throws {
+        let refused = try ckRecord(held), fetched = try ckRecord(held)
+        if fileGone {
+            try FileManager.default.removeItem(at: try #require((refused[RemoteEntry.Field.payload] as? CKAsset)?.fileURL))
+        } else {
+            refused[RemoteEntry.Field.payload] = nil
+        }
+
+        let (record, entry) = try await RemoteEntry.reading(refused) { fetched }
+
+        #expect(record === fetched)
+        #expect(entry == .record(held))
+    }
+
+    /// Going over a record nobody read would lose that version without a trace.
+    @Test func aRecordThatStillCannotBeReadFailsTheSave() async throws {
+        let refused = try ckRecord(held)
+        try FileManager.default.removeItem(at: assets)
+        await #expect(throws: (any Error).self) { try await RemoteEntry.reading(refused) { refused } }
+    }
+
+    @Test(arguments: [(10.0, true, true), (10, false, false), (-10, true, false), (-10, false, false)])
+    func aSaveGoesOverTheHeldRecordOnlyIfItIsLaterAndThatRecordWasDealtWith(_ c: (seconds: Double, kept: Bool, goesOver: Bool)) async throws {
+        let handed = Box<WorkRecord>()
+        let goesOver = try await mine(c.seconds).goesOver(.record(held)) { await handed.set($0); return c.kept }
+        #expect(goesOver == c.goesOver)
+        #expect(await handed.value == held)
+    }
+
+    @Test func aTombstoneIsNotAVersionToKeep() async throws {
+        let gone = RemoteEntry.tombstone(Tombstone(workID: held.workID, deletedAt: held.updatedAt))
+        #expect(try await mine(10).goesOver(gone) { _ in Issue.record("handed a tombstone"); return true })
+        #expect(try await gone.goesOver(.record(held)) { _ in Issue.record("asked about a delete"); return true })
+    }
+}
+
 /// When CloudKit refuses a save because the record changed since this device read it (a third device saved
 /// in between), whole-Work last-writer-wins (ADR 0007) decides whether this device's save goes over it.
 @Suite struct ConflictResolutionTests {

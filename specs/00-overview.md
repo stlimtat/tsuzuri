@@ -149,3 +149,4 @@ The book track (M2–M4) comes before the comic track (M5+) (ADR 0008). M0 Trial
 | 0007 | The Library is one versioned JSON record per Work synced through CloudKit, not SwiftData; whole-Work last-writer-wins and tombstones in M1, per-entity merge before multi-device editing |
 | 0008 | The book track (EPUB core, metadata, content editor, reader) comes before comics in R1; M0 gates M6; per-entity merge moves to before M5 |
 | 0009 | Free keyless public catalog lookups (Open Library, openBD) go straight from the device, amending 0004 |
+| 0010 | Two devices saving the same book before either syncs keep both versions: the losing one becomes a conflict copy, amending 0008 |

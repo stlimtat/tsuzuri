@@ -92,6 +92,7 @@ public actor CloudLibraryStore: LibraryStore {
 
     public func works(kind: WorkKind?) async throws -> [Work] { try await local.works(kind: kind) }
     /// Drops a save of a deleted Work unless it is later than the delete.
+    /// A save of a book must be more than 1 ms later than the version it replaces: see `Work.conflictCopy`.
     public func save(_ work: Work) async throws {
         if let deletedAt = deletions[work.id], work.updatedAt <= deletedAt { return }
         saving.insert(work.id)
@@ -190,8 +191,8 @@ public actor CloudLibraryStore: LibraryStore {
         let tombstones = outbox.tombstones
         try await records.delete(tombstones)
         try updateOutbox { outbox in for tombstone in tombstones { outbox.tombstones.removeAll { $0 == tombstone } } }
-        // While a save waits, the record in iCloud is the one it replaces, which can still name any of these.
-        let removals = outbox.works.isEmpty ? outbox.removals : []
+        // While a save or delete waits, iCloud holds the record it replaces, which can still name any of these.
+        let removals = outbox.works.isEmpty && outbox.tombstones.isEmpty ? outbox.removals : []
         // A Work can name one of these again, as when another device's version that shares it won: that file stays.
         let unnamed = await local.unnamed(removals)
         for ref in removals {
@@ -299,12 +300,13 @@ public actor CloudLibraryStore: LibraryStore {
             for ref in version.fileRefs {
                 guard let kind = ref.kind else { continue }
                 do { own[ref] = try await local.store(file: try await fileURL(for: ref), kind: kind) } catch PersistenceError.notFound {
-                    // Either that device has saved over this version since, so the upload meets the newer one next and
-                    // this one needs no copy, or the file hasn't reached iCloud yet, and the copy has to share it.
-                    if let held, try await !isStillHeld(held) {
-                        try await local.deleteUnnamed(Set(own.values))
-                        return
-                    }
+                    try await local.deleteUnnamed(Set(own.values))
+                    // Either a later save replaced this version, and that one is what to keep, or the file hasn't
+                    // reached iCloud yet, and the copy has to share it. It then shares them all: a copy made elsewhere
+                    // can't be mistaken for complete, and only one that is removes the version's files.
+                    guard try await isStillCurrent(version, heldAs: held) else { return }
+                    own = [:]
+                    break
                 }
             }
         } catch {
@@ -326,8 +328,9 @@ public actor CloudLibraryStore: LibraryStore {
         try updateOutbox { $0.queueRemoval(of: removed) }
     }
 
-    /// Whether iCloud still holds exactly this record.
-    private func isStillHeld(_ record: WorkRecord) async throws -> Bool {
+    /// Whether no later save has replaced this version: in iCloud when it is known only from there, else on this device.
+    private func isStillCurrent(_ version: Work, heldAs record: WorkRecord?) async throws -> Bool {
+        guard let record else { return try await local.work(version.id) == version }
         let changes = try await records.fetchChanges(since: token)
         return !changes.deleted.contains { $0.workID == record.workID }
             && changes.changed.allSatisfy { $0.workID != record.workID || $0 == record }

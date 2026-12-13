@@ -153,13 +153,18 @@ enum BookImporter {
             .first { Locale.Language(identifier: $0).languageCode?.isISOLanguage == true } ?? "und"
     }
 
-    /// The Work for a just-opened EPUB. `Work.title` mirrors the EPUB's title, or the file's name when it has none.
+    /// What the Library calls a book: its EPUB's title, or the file's name when it has none.
+    static func name(of metadata: BookMetadata, inFileNamed fileName: String) -> String {
+        let stem = (fileName as NSString).deletingPathExtension
+        return metadata.title ?? (stem.isEmpty ? fileName : stem)
+    }
+
+    /// The Work for a just-opened EPUB.
     private static func work(from document: EPUBDocument, named fileName: String, epub: FileRef, byteSize: Int64,
                              cover: FileRef?, at now: Date) -> Work {
         let metadata = document.metadata
-        let stem = (fileName as NSString).deletingPathExtension
         return Work(
-            createdAt: now, kind: .book, title: metadata.title ?? (stem.isEmpty ? fileName : stem),
+            createdAt: now, kind: .book, title: name(of: metadata, inFileNamed: fileName),
             readingDirection: document.spine.pageProgressionDirection == .rightToLeft ? .rightToLeft : .leftToRight,
             sourceLanguage: sourceLanguage(from: metadata.languages),
             sources: [Source(createdAt: now, fileName: fileName, contentType: UTType.epub.identifier, byteSize: byteSize,

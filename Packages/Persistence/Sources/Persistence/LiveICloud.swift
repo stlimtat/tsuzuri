@@ -115,3 +115,21 @@ extension RemoteEntry {
         }
     }
 }
+
+extension RemoteEntry {
+    /// Reads the record CloudKit holds, handed over when it refused a save. Fetches it again when its payload didn't come
+    /// with it or is gone from disk since, and throws if it still can't be read: going over it would lose that version.
+    static func reading(_ server: CKRecord, refetch: () async throws -> CKRecord) async throws -> (record: CKRecord, entry: RemoteEntry) {
+        if let entry = try? RemoteEntry(server) {
+            guard case .record(let record) = entry, record.payload.isEmpty else { return (server, entry) }
+        }
+        let fetched = try await refetch()
+        return (fetched, try RemoteEntry(fetched))
+    }
+
+    /// Whether this entry is saved over `held`. A held record is first handed to `onConflict`, which returns false to leave it.
+    func goesOver(_ held: RemoteEntry, onConflict: (WorkRecord) async throws -> Bool) async throws -> Bool {
+        if case .record = self, case .record(let record) = held, try await !onConflict(record) { return false }
+        return replaces(held)
+    }
+}

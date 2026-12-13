@@ -325,6 +325,79 @@ import Testing
         }
     }
 
+    /// B could get only A1's cover and C only its EPUB. A copy sharing one file shares both, so C's doesn't make A1's EPUB
+    /// look unused while B's copy still needs it.
+    @Test(.timeLimit(.minutes(1)), arguments: 0..<12)
+    func copiesMadeFromDifferentHalvesOfAVersionStillOpen(_ run: Int) async throws {
+        let scene = try await Scene()
+        let (a, b, c) = (scene.devices.a, scene.devices.b, try scene.devices.addDevice())
+        try await c.sync()
+        let onA = try await scene.save("from A", over: scene.original, on: a, at: 10)
+        try await scene.save("from B", over: scene.original, on: b, at: 20)
+        try await scene.save("from C", over: scene.original, on: c, at: 30)
+        try await a.sync()
+        let epub = await scene.devices.files.take([onA.sources[0].fileRef])
+        let account = scene.devices.accountB
+        await scene.devices.records.onUpload { account.set(.full) }
+        await #expect(throws: ICloudError.quotaExceeded) { try await b.sync() }
+        await scene.devices.files.putBack(epub)
+        let cover = await scene.devices.files.take([try #require(onA.book?.cover)])
+        account.set(.available)
+        try await c.sync()
+        await scene.devices.files.putBack(cover)
+
+        for _ in 0..<2 { for device in [b, a, c] { try await device.sync() } }
+
+        for device in [a, b, c] {
+            for ref in try await device.works(kind: nil).flatMap(\.fileRefs) { _ = try await device.fileURL(for: ref) }
+        }
+    }
+
+    /// B1 loses, and B2 is saved over it while B1's copy is being made: B2 is the version that must be kept, and B1, whose
+    /// files went when B2 replaced them, must not leave a copy that can't open.
+    @Test(.timeLimit(.minutes(1)), arguments: 0..<8)
+    func aSaveMadeWhileTheVersionBeforeItIsCopiedIsTheOneKept(_ run: Int) async throws {
+        let scene = try await Scene()
+        let (a, b) = (scene.devices.a, scene.devices.b)
+        let first = try await scene.save("B1", over: scene.original, on: b, at: 10)
+        await scene.devices.records.failNextSaveBeforeItLands()
+        await #expect(throws: ICloudError.accountUnavailable) { try await b.sync() }
+        try await scene.save("from A", over: scene.original, on: a, at: 30)
+        try await a.sync()
+        // So copying B1 has to download something, which gives B2 its moment. The files reached iCloud, its record didn't.
+        try await b.evictLocalCopy(try #require(first.book?.cover))
+        let files = scene.devices.files
+        await files.onDownload {
+            _ = try? await scene.save("B2", over: first, on: b, at: 15)
+            _ = await files.take(first.fileRefs)
+        }
+
+        try await scene.syncBothTwice(startingWith: b)
+
+        #expect(Set(try await a.works(kind: nil).map(\.title)) == ["from A", "B2 (conflict copy)"])
+        try await scene.expectEveryFileOpens()
+    }
+
+    /// A deletes the book while a sync is sending another book's delete. This book's own delete waits for the next sync,
+    /// so its files wait too: until then iCloud's record names them, and B can still keep that version.
+    @Test(.timeLimit(.minutes(1))) func aDeletedBooksFilesStayUntilItsDeleteIsSent() async throws {
+        let scene = try await Scene()
+        let (a, b) = (scene.devices.a, scene.devices.b)
+        let onA = try await scene.save("from A", over: scene.original, on: a, at: 10)
+        let other = Work(kind: .book, title: "Other", readingDirection: .leftToRight)
+        try await a.save(other)
+        try await a.sync()
+        try await a.delete(other.id)
+        await scene.devices.records.onDelete { try? await a.delete(onA.id) }
+
+        try await a.sync()
+        #expect(await scene.devices.files.all.isSuperset(of: onA.fileRefs))
+        try await scene.syncBothTwice()
+
+        #expect(await scene.devices.files.all.isEmpty)
+        #expect(try await b.works(kind: nil).isEmpty)
+    }
+
     /// A2 is saved while A1's record uploads, so iCloud still names A1's files when that sync ends: they stay until A2 is up.
     @Test(.timeLimit(.minutes(1))) func filesICloudsRecordStillNamesStayUntilItIsReplaced() async throws {
         let scene = try await Scene()

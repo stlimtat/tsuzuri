@@ -130,23 +130,19 @@ public actor CloudKitRecordBackend: RecordSyncBackend {
         for _ in 0..<Self.conflictAttempts where !pending.isEmpty {
             let (saved, _) = try await database.modifyRecords(saving: pending.values.map(\.record), deleting: [],
                                                               savePolicy: .ifServerRecordUnchanged, atomically: false)
-            var retry: [CKRecord.ID: (entry: RemoteEntry, record: CKRecord)] = [:]
+            var refused: [(entry: RemoteEntry, held: (record: CKRecord, entry: RemoteEntry))] = []
             for (id, result) in saved {
                 guard case .failure(let error) = result else { continue }
-                guard CloudKitRecovery(error) == .resolveConflict, var server = (error as? CKError)?.serverRecord,
+                guard CloudKitRecovery(error) == .resolveConflict, let server = (error as? CKError)?.serverRecord,
                       let entry = pending[id]?.entry
                 else { throw error }
-                // The record in a conflict error can come without its asset downloaded; a fetch brings it.
-                if case .record? = try? RemoteEntry(server), (server[RemoteEntry.Field.payload] as? CKAsset)?.fileURL == nil {
-                    server = try await database.record(for: id)
-                }
-                if let theirs = try? RemoteEntry(server) {
-                    if case .record = entry, case .record(let held) = theirs, try await !onConflict(held) { continue }
-                    // The server's record is newer: leave it.
-                    if !entry.replaces(theirs) { continue }
-                }
-                try entry.write(to: server, assetDirectory: assets)
-                retry[id] = (entry, server)
+                refused.append((entry, try await RemoteEntry.reading(server) { try await database.record(for: id) }))
+            }
+            // All read before any is dealt with: that can take minutes, and CloudKit may clear their payload files.
+            var retry: [CKRecord.ID: (entry: RemoteEntry, record: CKRecord)] = [:]
+            for (entry, held) in refused where try await entry.goesOver(held.entry, onConflict: onConflict) {
+                try entry.write(to: held.record, assetDirectory: assets)
+                retry[held.record.recordID] = (entry, held.record)
             }
             pending = retry
         }
