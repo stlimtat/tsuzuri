@@ -36,4 +36,28 @@ public enum EPUBError: Error, Equatable, Sendable {
     case packageMalformed(line: Int, column: Int)
     /// Saving would write a book reading systems reject. Nothing was written.
     case saveBlocked([SaveProblem])
+    /// A file operation named an item the reading order doesn't hold, by manifest id.
+    case notInSpine(String)
+    /// A move named a position past the end of the reading order.
+    case spinePositionOutOfRange(Int)
+    /// A rename gave a name OCF doesn't allow, or one another file in the same directory has.
+    case invalidFileName(FileNameProblem)
+    /// Deleting would leave the reading order empty.
+    case lastSpineItem
+    /// The nav document holds the table of contents, so it can't be deleted.
+    case navigationDocument
+}
+
+/// Why a file can't have the name a rename gave it.
+public enum FileNameProblem: Error, Equatable, Sendable {
+    /// Nothing before the extension.
+    case empty
+    /// Longer than 255 bytes in UTF-8, with its extension.
+    case tooLong
+    /// The name ends in `.`, before the extension.
+    case endsWithDot
+    /// A character OCF disallows in file names.
+    case disallowedCharacter(Character)
+    /// Another file in the same directory has the same name after Unicode normalisation and case folding.
+    case taken
 }

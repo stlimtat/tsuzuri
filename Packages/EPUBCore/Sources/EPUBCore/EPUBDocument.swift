@@ -6,9 +6,9 @@ import Foundation
 /// the source file when needed. Every edit makes a new value, so keeping an earlier value keeps the earlier book.
 public struct EPUBDocument: Sendable {
     /// As opened, or as last replaced by `replaceMetadata(with:)` or by new package bytes that read as a package.
-    public private(set) var metadata: BookMetadata
+    public internal(set) var metadata: BookMetadata
     /// The package as the package document last read: new bytes that don't read as a package leave it as it was.
-    public private(set) var package: PackageState
+    public internal(set) var package: PackageState
     /// The package document's path in the archive.
     public let packagePath: String
 
@@ -19,6 +19,8 @@ public struct EPUBDocument: Sendable {
     public var spine: Spine { current.spine }
     /// Like `manifest`.
     public var coverItem: ManifestItem? { current.coverItem }
+    /// Like `manifest`.
+    public var navigation: Navigation { current.navigation }
 
     /// The entry paths in archive order, followed by entries the working copy added.
     public var entries: [String] {
@@ -33,16 +35,22 @@ public struct EPUBDocument: Sendable {
     private let opened: Data
     private let openedProblems: Set<String>
     /// What metadata edits rewrite: the package as opened, or as its bytes last read as a package.
-    private var base: PackageDocument
+    var base: PackageDocument
     /// `base` with the metadata edits since, which saving writes.
-    private var revision: PackageRevision
+    var revision: PackageRevision
     /// Package bytes that don't read as a package, while they are the package document's.
     private var malformedBytes: Data?
-    private var order: [String]
+    var order: [String]
+    /// The source entry each entry's unreplaced bytes and compression come from, by path: itself, unless renamed.
+    /// Entries the working copy added have none.
+    var sources: [String: String]
     /// Entries whose bytes the working copy replaced or added, by path.
-    private var replaced: [String: Data] = [:]
+    var replaced: [String: Data] = [:]
     /// The compression of entries the working copy added.
-    private var addedMethods: [String: CompressionMethod] = [:]
+    var addedMethods: [String: CompressionMethod] = [:]
+    /// Files that arrived not well-formed and that only file operations changed, rewriting their links: saving
+    /// doesn't check them until their bytes are replaced with others.
+    var inheritedMalformed: Set<String> = []
     /// The key each obfuscated font's bytes carry, for fonts that have one. A font whose book gave it no key is never
     /// rekeyed, since readers can show it as it is.
     private var fontKeys: [String: [UInt8]] = [:]
@@ -85,6 +93,7 @@ public struct EPUBDocument: Sendable {
         }
         self.revision = PackageRevision(package: package.bytes)
         self.order = archive.entries.map(\.path)
+        self.sources = Dictionary(archive.entries.map { ($0.path, $0.path) }) { first, _ in first }
     }
 
     // MARK: Reading
@@ -134,6 +143,7 @@ public struct EPUBDocument: Sendable {
         }
         try settleMetadata()
         guard path == packagePath else {
+            if data != (try? currentBytes(of: path)) { inheritedMalformed.remove(path) }
             if !order.contains(path) {
                 order.append(path)
                 addedMethods[path] = .deflated
@@ -147,6 +157,11 @@ public struct EPUBDocument: Sendable {
             self.package = .malformed(Self.problem(reading: data, at: path, error), lastGood: current)
             return
         }
+        try adopt(package)
+    }
+
+    /// Makes `package`, which read as one, the package document, rekeying obfuscated fonts for its identifiers.
+    mutating func adopt(_ package: PackageDocument) throws(EPUBError) {
         let (rekeyings, lacking) = rekeyings(to: package)
         // All or none, so a read that fails partway leaves no font with a key `fontKeys` doesn't record.
         var rekeyed: [String: Data] = [:]
@@ -155,7 +170,7 @@ public struct EPUBDocument: Sendable {
         updateFontKeys(for: package)
         fontsLackingKey = lacking
         base = package
-        revision = PackageRevision(package: data)
+        revision = PackageRevision(package: package.bytes)
         malformedBytes = nil
         metadata = package.metadata
         self.package = .parsed(package.summary)
@@ -165,11 +180,13 @@ public struct EPUBDocument: Sendable {
 
     /// What blocks a save. Only package documents, XHTML (nav documents included) and NCX files whose bytes differ
     /// from the source are checked for well-formedness, so a book that arrived with a malformed file can still be
-    /// saved; so can one whose package arrived listing missing files or items.
+    /// saved, also once a rename or delete rewrote its links; so can one whose package arrived listing missing files
+    /// or items.
     public func saveProblems() -> [SaveProblem] {
         var problems: [SaveProblem] = []
-        for path in entries where path != packagePath && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
-            guard let bytes = replaced[path], bytes != (try? archive.read(path)) else { continue }
+        for path in entries where path != packagePath && !inheritedMalformed.contains(path)
+            && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
+            guard let bytes = replaced[path], bytes != sourceBytes(of: path) else { continue }
             if let problem = SaveProblem(notWellFormed: bytes, at: path) { problems.append(problem) }
         }
         if case let .malformed(problem, _) = package { return problems + [problem] }
@@ -195,8 +212,8 @@ public struct EPUBDocument: Sendable {
     }
 
     /// Writes the EPUB to a new file at `url`: `mimetype` first and stored (added if the source had none), then every
-    /// other entry with its current bytes, relative order and compression method, then the entries the working copy
-    /// added. The package document is byte for byte the last one given but for the metadata that changed, and a new
+    /// other entry in `entries` order with its current bytes and its source entry's compression method; the entries
+    /// the working copy added are deflated. The package document is byte for byte the last one given but for the metadata that changed, and a new
     /// cover image replaces the cover item's bytes or follows every other entry. When the identifier that keys
     /// obfuscated fonts changed, they are obfuscated with the new key. Directory entries are dropped. Fails with
     /// `saveBlocked`, writing nothing, while `saveProblems()` lists any, and with `destinationIsSource` rather than
@@ -207,19 +224,15 @@ public struct EPUBDocument: Sendable {
         }
         let problems = saveProblems()
         guard problems.isEmpty else { throw .saveBlocked(problems) }
-        let entries: [ArchiveItem]
-        do { entries = try archive.items() } catch { throw .archive(error) }
-        let mimetype = entries.first { $0.path == "mimetype" }?.contents ?? Data("application/epub+zip".utf8)
+        let archived: [String: ArchiveItem]
+        do { archived = Dictionary(try archive.items().map { ($0.path, $0) }) { first, _ in first } } catch { throw .archive(error) }
+        let mimetype = archived["mimetype"]?.contents ?? Data("application/epub+zip".utf8)
         var items = [ArchiveItem(path: "mimetype", contents: mimetype, method: .stored)]
-        for var item in entries where item.path != "mimetype" {
-            let stored = item.contents
-            item.contents = try current(item.path) { stored }
-            items.append(item)
-        }
-        let archived = Set(entries.map(\.path))
-        for path in self.entries where !archived.contains(path) {
-            let method = revision.cover.flatMap { $0.path == path ? $0.method : nil } ?? addedMethods[path] ?? .deflated
-            items.append(ArchiveItem(path: path, contents: try current(path) { Data() }, method: method))
+        for path in entries where path != "mimetype" {
+            let source = sources[path].flatMap { archived[$0] }
+            let method = source?.method ?? revision.cover.flatMap { $0.path == path ? $0.method : nil }
+                ?? addedMethods[path] ?? .deflated
+            items.append(ArchiveItem(path: path, contents: try current(path) { source?.contents ?? Data() }, method: method))
         }
         do { try ArchiveWriter.write(items, to: url) } catch { throw .archive(error) }
     }
@@ -231,14 +244,14 @@ public struct EPUBDocument: Sendable {
     private static let checkedTypes: Set = ["application/xhtml+xml", "application/x-dtbncx+xml"]
 
     /// What EPUBCore reads from the package, as it last read as one.
-    private var current: Package {
+    var current: Package {
         switch package {
         case let .parsed(package): package
         case let .malformed(_, lastGood): lastGood
         }
     }
 
-    private func mediaType(of path: String) -> String? {
+    func mediaType(of path: String) -> String? {
         current.manifest.first { $0.path == path }?.mediaType
     }
 
@@ -252,14 +265,20 @@ public struct EPUBDocument: Sendable {
         return revision.fonts[path].map { $0(bytes) } ?? bytes
     }
 
-    private func currentBytes(of path: String) throws(EPUBError) -> Data {
-        try current(path) { () throws(EPUBError) in try archive.read(path) }
+    /// The bytes the entry arrived with, or nil when the working copy added it.
+    func sourceBytes(of path: String) -> Data? { sources[path].flatMap { try? archive.read($0) } }
+
+    func currentBytes(of path: String) throws(EPUBError) -> Data {
+        try current(path) { () throws(EPUBError) in
+            guard let source = sources[path] else { throw .archive(.entryNotFound(path)) }
+            return try archive.read(source)
+        }
     }
 
     /// Makes the metadata edits since the package bytes were last given part of the working copy, so that bytes given
     /// after them replace theirs: the revised package becomes the base, a new cover image an entry, rekeyed fonts
     /// replaced bytes.
-    private mutating func settleMetadata() throws(EPUBError) {
+    mutating func settleMetadata() throws(EPUBError) {
         guard revision.package != base.bytes || revision.cover != nil || !revision.fonts.isEmpty else { return }
         for path in revision.fonts.keys {
             replaced[path] = try currentBytes(of: path)

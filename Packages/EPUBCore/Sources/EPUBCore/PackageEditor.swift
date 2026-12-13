@@ -391,7 +391,7 @@ struct PackageEditor {
                 coverEntry = ArchiveItem(path: path, contents: data, method: type.method)
                 target = (item.id, path, item.href, element)
             } else {
-                let directory = package.path.split(separator: "/").dropLast().joined(separator: "/")
+                let directory = parentDirectory(package.path)
                 let taken = Set(paths.map { $0.lowercased() })
                 let href = (1...).lazy.map { $0 == 1 ? "cover.\(type.extension)" : "cover-\($0).\(type.extension)" }
                     .first { !taken.contains((directory.isEmpty ? $0 : "\(directory)/\($0)").lowercased()) }!
@@ -431,7 +431,7 @@ struct PackageEditor {
         }
 
         guard let guide = package.root.child("guide") else { return }
-        let directory = package.path.split(separator: "/").dropLast().joined(separator: "/")
+        let directory = parentDirectory(package.path)
         let references = guide.children.filter { $0.isOPF("reference") }
         let images = references.filter { reference in
             guard PackageDocument.coverTypes.contains(reference.attribute("type") ?? ""),
@@ -775,7 +775,7 @@ private func escapeText(_ text: String) -> String {
 
 /// Quotes and markup as entities, and tabs and line breaks as character references, which a parser would otherwise
 /// read back as spaces.
-private func escapeAttribute(_ value: String) -> String {
+func escapeAttribute(_ value: String) -> String {
     escapeText(value).replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&apos;")
         .replacingOccurrences(of: "\t", with: "&#9;").replacingOccurrences(of: "\n", with: "&#10;")
 }
