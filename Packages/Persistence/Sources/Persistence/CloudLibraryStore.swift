@@ -5,7 +5,7 @@ import Synchronization
 /// The Library on this device, synced through the user's iCloud: Work records through a `RecordSyncBackend`,
 /// files through a `UbiquitousFileContainer`.
 public actor CloudLibraryStore: LibraryStore {
-    private let local: LocalLibraryStore
+    let local: LocalLibraryStore
     private let records: any RecordSyncBackend
     private let files: any UbiquitousFileContainer
     /// Local writes not yet uploaded; kept on disk so they survive a relaunch. Change it only through `updateOutbox`.
@@ -246,9 +246,12 @@ public actor CloudLibraryStore: LibraryStore {
             case .concurrent(let mine):
                 try await keepCopy(of: mine)
                 kept = mine
-            case .applied:
-                try updateOutbox { $0.dequeue(id, ifStill: queued) }
-                if let kept { try await removeUnnamed(kept.fileRefs) }
+            case .applied(let unnamed):
+                try updateOutbox {
+                    $0.dequeue(id, ifStill: queued)
+                    // A waiting save that lost can have reached iCloud, files first, and no other device knows of them.
+                    if history != nil { $0.queueRemoval(of: unnamed) }
+                }
                 return (false, kept?.conflictCopyID)
             case .superseded: return (true, nil)
             // An older save replaced the tombstone in iCloud; put the tombstone back so every device drops it.
@@ -277,10 +280,12 @@ public actor CloudLibraryStore: LibraryStore {
         var (localStays, copy) = try await receive(record)
         if localStays, let mine = try await local.work(record.workID) {
             let theirs = try ComicSchema.decode(record.payload)
-            guard mine.isConcurrent(with: theirs, history: outbox.history(of: mine.id)) else { return }
-            try await keepCopy(of: theirs, heldAs: held)
+            if mine.isConcurrent(with: theirs, history: outbox.history(of: mine.id)) {
+                try await keepCopy(of: theirs, heldAs: held)
+                copy = theirs.conflictCopyID
+            }
+            // Also when it isn't kept, as when both are the same conflict copy, each with files of its own.
             try await removeUnnamed(theirs.fileRefs)
-            copy = theirs.conflictCopyID
         }
         guard let copy, let work = try await local.work(copy) else { return }
         try await uploadFiles(outbox.files.intersection(work.fileRefs))
@@ -454,7 +459,9 @@ extension WorkRecord {
 
 extension LocalLibraryStore {
     enum Applied {
-        case applied, superseded, deleted(at: Date)
+        /// Applied, and these files of the version it replaced are named by no Work any more.
+        case applied(unnamed: Set<FileRef>)
+        case superseded, deleted(at: Date)
         /// Nothing was applied: this local version loses to the incoming one, was saved concurrently and isn't kept yet.
         case concurrent(Work)
     }
@@ -473,8 +480,7 @@ extension LocalLibraryStore {
             return .concurrent(mine)
         }
         try incoming.payload.write(to: layout.recordURL(incoming.workID), options: [.atomic, .completeFileProtection])
-        if let mine { try deleteUnnamed(mine.fileRefs) }
-        return .applied
+        return .applied(unnamed: try mine.map { try deleteUnnamed($0.fileRefs) } ?? [])
     }
 
     /// Deletes the local copy and its files if the tombstone covers it, in one step so no local save lands

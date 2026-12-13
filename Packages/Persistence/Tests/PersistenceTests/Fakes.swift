@@ -271,6 +271,11 @@ struct DeviceFiles: UbiquitousFileContainer {
     }
 }
 
+extension LocalLibraryStore {
+    /// Holds up everything asked of the Library on disk until `gate` is signalled; it then runs in the order it was asked.
+    func hold(until gate: DispatchSemaphore) { gate.wait() }
+}
+
 /// What the app calls a conflict copy, in English.
 @Sendable func conflictCopyName(_ title: String) -> String { "\(title) (conflict copy)" }
 

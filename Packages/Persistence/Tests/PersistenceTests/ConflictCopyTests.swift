@@ -363,6 +363,22 @@ import Testing
         #expect(Set(onDisk).isSubset(of: named), "\(onDisk)")
     }
 
+    /// A and B each make the copy of A1, with files of its own, because A never heard that A1 had landed. Either copy can
+    /// win the tie, so it runs often; the other's files don't stay in iCloud.
+    @Test(.timeLimit(.minutes(1)), arguments: 0..<12) func theSameCopyMadeTwiceLeavesNoFilesBehind(_ run: Int) async throws {
+        let scene = try await Scene()
+        let (a, b, records) = (scene.devices.a, scene.devices.b, scene.devices.records)
+        let onA = try await scene.save("from A", over: scene.original, on: a, at: 10)
+        await records.failNextSaveAfterItLands()
+        await #expect(throws: ICloudError.accountUnavailable) { try await a.sync() }
+        let onB = try await scene.save("from B", over: scene.original, on: b, at: 20)
+        await records.onUpload { try? await b.sync() }
+
+        try await scene.syncBothTwice()
+
+        try await scene.expectBothKept(winner: onB, loser: onA)
+    }
+
     /// iCloud won't give up the version B's save would replace, so that save waits; B's other saves and deletes don't.
     @Test(.timeLimit(.minutes(1))) func aVersionICloudWontGiveUpHoldsUpOnlyThatBook() async throws {
         let scene = try await Scene()
@@ -415,6 +431,35 @@ import Testing
 
         #expect(Set(try await a.works(kind: nil).map(\.title)) == ["from A", "B2 (conflict copy)"])
         try await scene.expectEveryFileOpens()
+    }
+
+    /// B's save is on disk but not queued yet when B's sync applies A's later one: B's version is still kept. The sleeps only
+    /// order the sync's read before the save; were one too short, the test would pass without reaching that moment.
+    @Test(.timeLimit(.minutes(1))) func aSaveThatIsNotQueuedYetIsKeptToo() async throws {
+        let scene = try await Scene()
+        let (a, b) = (scene.devices.a, scene.devices.b)
+        let onA = try await scene.save("from A", over: scene.original, on: a, at: 30)
+        try await a.sync()
+        var onB = resaved(scene.original, epub: try await b.store(file: tempFile("from B", ext: "epub"), kind: .source),
+                          cover: try await b.store(file: tempFile("from B cover", ext: "jpg"), kind: .cover))
+        onB.title = "from B"
+        onB.updatedAt = scene.original.updatedAt.addingTimeInterval(10)
+        onB.sources[0].derivedFrom = scene.original.sources[0].fileRef
+        let gate = DispatchSemaphore(value: 0)
+        let holding = Task { await b.local.hold(until: gate) }
+        try await Task.sleep(for: .milliseconds(20))
+        let syncing = Task { try await b.sync() }
+        try await Task.sleep(for: .milliseconds(20))
+        let saving = Task { [onB] in try await b.save(onB) }
+        try await Task.sleep(for: .milliseconds(20))
+        gate.signal()
+        await holding.value
+        try await syncing.value
+        try await saving.value
+
+        try await scene.syncBothTwice(startingWith: b)
+
+        try await scene.expectBothKept(winner: onA, loser: onB)
     }
 
     /// A deletes the book while a sync is sending another book's delete. This book's own delete waits for the next sync,
