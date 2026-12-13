@@ -682,6 +682,29 @@ import Testing
         #expect(await relaunched.syncStatus.first { _ in true } == .synced)
     }
 
+    /// Files passed to `removeFile` while a sync is removing others still leave iCloud.
+    @Test(.timeLimit(.minutes(1))) func filesRemovedDuringASyncStillLeaveICloud() async throws {
+        let devices = try TwoDevices()
+        var refs: [FileRef] = []
+        for n in 0..<60 { refs.append(try await devices.a.store(file: tempFile("\(n)", ext: "epub"), kind: .source)) }
+        // A Library big enough that reading it takes a while.
+        for n in 0..<40 { try await devices.a.save(Work(kind: .book, title: "\(n)", readingDirection: .leftToRight)) }
+        try await devices.a.sync()
+
+        let a = devices.a, all = refs
+        let removing = Task {
+            for ref in all {
+                try await a.removeFile(ref)
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        for _ in 0..<20 { try await devices.a.sync() }
+        try await removing.value
+        try await devices.a.sync()
+
+        #expect(await devices.files.all.isEmpty)
+    }
+
     /// A request that comes while a sync is running isn't lost: another sync follows and uploads the new save.
     @Test(.timeLimit(.minutes(1))) func aSyncRequestedWhileSyncingRunsAnotherSync() async throws {
         let devices = try TwoDevices()

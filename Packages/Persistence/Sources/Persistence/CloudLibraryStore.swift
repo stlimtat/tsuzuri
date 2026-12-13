@@ -160,7 +160,9 @@ public actor CloudLibraryStore: LibraryStore {
     private func syncOnce() async throws -> [String] {
         let changes = try await records.fetchChanges(since: token)
         var rejected: [String] = []
-        for remote in changes.changed {
+        // Works new to this device first: one can be the copy another device already made of a save that loses here.
+        let known = Set(try await local.works(kind: nil).map(\.id))
+        for remote in changes.changed.filter({ !known.contains($0.workID) }) + changes.changed.filter({ known.contains($0.workID) }) {
             // Untrusted: a bad record is skipped, leaving the local copy alone and the rest of the batch going.
             let record: WorkRecord
             do { record = try remote.verified() } catch {
@@ -176,7 +178,26 @@ public actor CloudLibraryStore: LibraryStore {
         }
         try advance(to: changes.token)
 
-        for ref in outbox.files {
+        try await uploadFiles(outbox.files)
+        try await upload(outbox.works)
+
+        // Tombstones before removing files, so no live record points at a removed file.
+        let tombstones = outbox.tombstones
+        try await records.delete(tombstones)
+        try updateOutbox { outbox in for tombstone in tombstones { outbox.tombstones.removeAll { $0 == tombstone } } }
+        // A Work can name one of these again, as when another device's version that shares it won: that file stays.
+        let removals = outbox.removals
+        let unnamed = await local.unnamed(removals)
+        for ref in removals {
+            if unnamed.contains(ref) { try await files.remove(ref) }
+            try updateOutbox { _ = $0.removals.remove(ref) }
+        }
+        return rejected
+    }
+
+    /// Uploads these queued files.
+    private func uploadFiles(_ refs: Set<FileRef>) async throws {
+        for ref in refs {
             // A queued file is gone from disk only because no Work names it any more: a remote record or tombstone
             // applied above dropped it, or it was removed or its Work deleted while this sync awaited. Nothing to
             // upload, so it just leaves the queue.
@@ -184,19 +205,6 @@ public actor CloudLibraryStore: LibraryStore {
             if FileManager.default.fileExists(atPath: url.path) { try await files.copyIn(url, as: ref) }
             try updateOutbox { _ = $0.files.remove(ref) }
         }
-        try await upload(outbox.works)
-
-        // Tombstones before removing files, so no live record points at a removed file.
-        let tombstones = outbox.tombstones
-        try await records.delete(tombstones)
-        try updateOutbox { outbox in for tombstone in tombstones { outbox.tombstones.removeAll { $0 == tombstone } } }
-        // A conflict copy made by another device since can name a file this device's save replaced: that file stays.
-        let removable = await local.unnamed(outbox.removals)
-        for ref in outbox.removals {
-            if removable.contains(ref) { try await files.remove(ref) }
-            try updateOutbox { _ = $0.removals.remove(ref) }
-        }
-        return rejected
     }
 
     /// Uploads these queued Works' records, each with the generation of the save queued.
@@ -215,25 +223,31 @@ public actor CloudLibraryStore: LibraryStore {
         }
     }
 
-    /// Applies a `verified()` record from iCloud, keeping the local version as a conflict copy if it was saved
-    /// concurrently and loses. Returns whether the local version stays.
+    /// Applies a `verified()` record from iCloud, first keeping the local version as a conflict copy if it was saved
+    /// concurrently and loses. Returns whether the local version stays, and the copy if it made one.
     @discardableResult
-    private func receive(_ record: WorkRecord) async throws -> Bool {
+    private func receive(_ record: WorkRecord) async throws -> (localStays: Bool, copy: Work.ID?) {
         let id = record.workID
-        let queued = outbox.works[id]
-        let history = queued != nil || saving.contains(id) ? outbox.history(of: id) : nil
-        switch try await local.apply(record, deletions: deletions, waitingSaveHistory: history, nameCopy: nameConflictCopy) {
-        case .applied(let copy):
-            try updateOutbox {
-                $0.dequeue(id, ifStill: queued)
-                if let copy { $0.queue(copy) }
+        var kept: Work?
+        while true {
+            let queued = outbox.works[id]
+            let history = queued != nil || saving.contains(id) ? outbox.history(of: id) : nil
+            switch try await local.apply(record, deletedAt: deletions[id], waitingSaveHistory: history, kept: kept) {
+            // Kept and queued before it is replaced, so being stopped in between only means doing this again. A save
+            // made meanwhile comes round again.
+            case .concurrent(let mine):
+                try await keepCopy(of: mine)
+                kept = mine
+            case .applied:
+                try updateOutbox { $0.dequeue(id, ifStill: queued) }
+                if let kept { try await removeUnnamed(kept.fileRefs) }
+                return (false, kept?.conflictCopyID)
+            case .superseded: return (true, nil)
+            // An older save replaced the tombstone in iCloud; put the tombstone back so every device drops it.
+            case .deleted(let deletedAt):
+                try updateOutbox { $0.queue(Tombstone(workID: id, deletedAt: deletedAt), removing: []) }
+                return (false, nil)
             }
-            return false
-        case .superseded: return true
-        // An older save replaced the tombstone in iCloud; put the tombstone back so every device drops it.
-        case .deleted(let deletedAt):
-            try updateOutbox { $0.queue(Tombstone(workID: id, deletedAt: deletedAt), removing: []) }
-            return false
         }
     }
 
@@ -242,12 +256,60 @@ public actor CloudLibraryStore: LibraryStore {
     /// copy no later than of the version that won.
     private func keepBeforeReplacing(_ held: WorkRecord) async throws {
         // Untrusted like any remote record; a bad one is simply replaced.
-        guard let record = try? held.verified(), try await receive(record) else { return }
-        let history = outbox.history(of: record.workID)
-        guard let copy = try await local.saveConflictCopy(of: record, deletions: deletions, history: history,
-                                                          nameCopy: nameConflictCopy) else { return }
-        try updateOutbox { $0.queue(copy) }
-        try await upload(outbox.works.filter { $0.key == copy.id })
+        guard let record = try? held.verified() else { return }
+        var (localStays, copy) = try await receive(record)
+        if localStays, let mine = try await local.work(record.workID) {
+            let theirs = try ComicSchema.decode(record.payload)
+            guard mine.isConcurrent(with: theirs, history: outbox.history(of: mine.id)) else { return }
+            try await keepCopy(of: theirs, heldAs: held)
+            try await removeUnnamed(theirs.fileRefs)
+            copy = theirs.conflictCopyID
+        }
+        guard let copy, let work = try await local.work(copy) else { return }
+        try await uploadFiles(outbox.files.intersection(work.fileRefs))
+        try await upload(outbox.works.filter { $0.key == copy })
+    }
+
+    /// Saves `version` as a conflict copy and queues it, unless the user deleted that copy. The copy gets files of its
+    /// own: other devices don't know of it yet, and may remove the version's files when they save over that version.
+    /// `held` is the record of a version this device only knows from iCloud.
+    private func keepCopy(of version: Work, heldAs held: WorkRecord? = nil) async throws {
+        guard let id = version.conflictCopyID, deletions[id] == nil else { return }
+        if try await local.work(id) == nil {
+            var own: [FileRef: FileRef] = [:]
+            for ref in version.fileRefs {
+                guard let kind = ref.kind else { continue }
+                do { own[ref] = try await local.store(file: try await fileURL(for: ref), kind: kind) } catch PersistenceError.notFound {
+                    // Either that device has saved over this version since, so the upload meets the newer one next and
+                    // this one needs no copy, or the file hasn't reached iCloud yet, and the copy has to share it.
+                    if let held, try await !isStillHeld(held) {
+                        try await local.deleteUnnamed(Set(own.values))
+                        return
+                    }
+                }
+            }
+            try await local.saveIfNew(version.conflictCopy(id: id, title: nameConflictCopy(version.title), at: Date(), files: own))
+        }
+        // Queued again if it was already here: the app may have been stopped before it was queued.
+        guard let copy = try await local.work(id) else { return }
+        let onDevice = try await local.downloaded(copy.fileRefs)
+        try updateOutbox {
+            $0.files.formUnion(onDevice)
+            $0.queue(copy)
+        }
+    }
+
+    /// Removes those of `refs` that no Work on this device names, here and from iCloud.
+    private func removeUnnamed(_ refs: Set<FileRef>) async throws {
+        let removed = try await local.deleteUnnamed(refs)
+        try updateOutbox { $0.queueRemoval(of: removed) }
+    }
+
+    /// Whether iCloud still holds exactly this record.
+    private func isStillHeld(_ record: WorkRecord) async throws -> Bool {
+        let changes = try await records.fetchChanges(since: token)
+        return !changes.deleted.contains { $0.workID == record.workID }
+            && changes.changed.allSatisfy { $0.workID != record.workID || $0 == record }
     }
 
     /// Syncs now, then again on every `requestSync`; after a failure it retries on its own, backing off
@@ -368,45 +430,27 @@ extension WorkRecord {
 
 extension LocalLibraryStore {
     enum Applied {
-        /// The incoming record replaced the local one, whose version is kept as this conflict copy if there is one.
-        case applied(copy: Work?)
-        case superseded, deleted(at: Date)
+        case applied, superseded, deleted(at: Date)
+        /// Nothing was applied: this local version loses to the incoming one, was saved concurrently and isn't kept yet.
+        case concurrent(Work)
     }
 
     /// Applies a `verified()` remote record unless the Work was deleted at or after its `updatedAt` or the local
     /// copy beats it, in one step so no local save lands in between. Then deletes this device's copies of the
     /// files the replaced copy named and no Work names any more.
-    /// `waitingSaveHistory` is nil unless the local copy has a save waiting to upload; a concurrent one becomes a conflict copy.
-    func apply(_ incoming: WorkRecord, deletions: [Work.ID: Date], waitingSaveHistory: Set<FileRef>?,
-               nameCopy: (String) -> String) throws -> Applied {
-        if let deletedAt = deletions[incoming.workID], incoming.updatedAt <= deletedAt { return .deleted(at: deletedAt) }
+    /// `waitingSaveHistory` is nil unless the local copy has a save waiting to upload; a concurrent one must be `kept`, as
+    /// a conflict copy, before it is replaced.
+    func apply(_ incoming: WorkRecord, deletedAt: Date?, waitingSaveHistory: Set<FileRef>?, kept: Work?) throws -> Applied {
+        if let deletedAt, incoming.updatedAt <= deletedAt { return .deleted(at: deletedAt) }
         let mine = try work(incoming.workID)
         if let mine, try !incoming.supersedes(mine) { return .superseded }
-        var copy: Work?
-        if let mine, let waitingSaveHistory,
+        if let mine, let waitingSaveHistory, mine != kept,
            mine.isConcurrent(with: try ComicSchema.decode(incoming.payload), history: waitingSaveHistory) {
-            copy = try makeConflictCopy(of: mine, deletions: deletions, nameCopy: nameCopy)
+            return .concurrent(mine)
         }
         try incoming.payload.write(to: layout.recordURL(incoming.workID), options: [.atomic, .completeFileProtection])
         if let mine { try deleteUnnamed(mine.fileRefs) }
-        return .applied(copy: copy)
-    }
-
-    /// Keeps the version in `record`, which the local copy is about to replace in iCloud, as a conflict copy if the two
-    /// were saved concurrently. Returns the copy if it made one.
-    func saveConflictCopy(of record: WorkRecord, deletions: [Work.ID: Date], history: Set<FileRef>,
-                          nameCopy: (String) -> String) throws -> Work? {
-        let theirs = try ComicSchema.decode(record.payload)
-        guard let mine = try work(record.workID), mine.isConcurrent(with: theirs, history: history) else { return nil }
-        return try makeConflictCopy(of: theirs, deletions: deletions, nameCopy: nameCopy)
-    }
-
-    /// Saves `version` as a conflict copy, or returns nil if this device already has that copy or the user deleted it.
-    private func makeConflictCopy(of version: Work, deletions: [Work.ID: Date], nameCopy: (String) -> String) throws -> Work? {
-        guard let copy = version.conflictCopy(named: nameCopy, at: Date()), deletions[copy.id] == nil,
-              try work(copy.id) == nil else { return nil }
-        try write(copy)
-        return copy
+        return .applied
     }
 
     /// Deletes the local copy and its files if the tombstone covers it, in one step so no local save lands

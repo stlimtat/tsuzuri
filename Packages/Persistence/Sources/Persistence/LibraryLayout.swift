@@ -41,6 +41,8 @@ extension FileRef {
 extension FileRef {
     /// The UUID a valid FileRef is named by.
     var uuid: UUID? { id.split(separator: "/").last.flatMap { UUID(uuidString: String($0.prefix(36))) } }
+    /// What a valid FileRef names.
+    var kind: FileKind? { id.split(separator: "/").first.flatMap { FileKind(rawValue: String($0)) } }
 }
 
 extension Work {

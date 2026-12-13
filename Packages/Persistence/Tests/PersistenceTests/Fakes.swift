@@ -13,6 +13,10 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// Runs inside `save` before the records land, as if the upload were still in flight.
     private var whileUploading: (@Sendable () async -> Void)?
 
+    /// CloudKit promises no order within a fetch; the fake gives the oldest change first unless told otherwise.
+    private var latestFirst = false
+    func giveLatestFirst() { latestFirst = true }
+
     func onUpload(_ hook: @escaping @Sendable () async -> Void) { whileUploading = hook }
 
     /// The token each fetch asked from, in order.
@@ -23,7 +27,8 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges {
         fetchedSince.append(token)
         let after = token.map { $0.rawValue.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) } } ?? 0
-        let entries = records.values.filter { $0.position > after }.sorted { $0.position < $1.position }.map(\.entry)
+        let entries = records.values.filter { $0.position > after }
+            .sorted { ($0.position < $1.position) != latestFirst }.map(\.entry)
         let token = ChangeToken(rawValue: withUnsafeBytes(of: position) { Data($0) })
         issued.append(token)
         return RecordChanges(
@@ -99,7 +104,13 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
         if holdingUploads { uploading.insert(ref) }
     }
 
+    /// Runs inside the next `download`, before the file is read.
+    private var whileDownloading: (@Sendable () async -> Void)?
+
+    func onDownload(_ hook: @escaping @Sendable () async -> Void) { whileDownloading = hook }
+
     func download(_ ref: FileRef, to local: URL) async throws {
+        if let hook = whileDownloading { whileDownloading = nil; await hook() }
         guard let data = files[ref] else { throw PersistenceError.notFound(ref.id) }
         try data.write(to: local)
     }
@@ -110,6 +121,13 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
         if refusingRemovals { throw ICloudError.accountUnavailable }
         files[ref] = nil
     }
+
+    /// Takes files out of the container, as if iCloud hadn't received them yet, for `putBack` to bring.
+    func take(_ refs: Set<FileRef>) -> [FileRef: Data] {
+        defer { for ref in refs { files[ref] = nil } }
+        return files.filter { refs.contains($0.key) }
+    }
+    func putBack(_ taken: [FileRef: Data]) { files.merge(taken) { $1 } }
 
     /// Every file the container holds, for asserting what was uploaded or removed.
     var all: Set<FileRef> { Set(files.keys) }

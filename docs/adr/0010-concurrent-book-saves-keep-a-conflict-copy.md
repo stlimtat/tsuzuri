@@ -10,8 +10,10 @@ We rejected merging the two versions (there is no per-entity merge for an EPUB) 
 - Only a device with a save still waiting to upload makes a copy. It does so when it fetches a record that beats its save, or, when its save wins, just before its upload replaces the record iCloud holds. The second check also catches two uploads that cross, which no fetch sees.
 
 ## Consequences
-- **The copy's ID is the UUID of its EPUB file.** A sync that is retried, or two devices that both notice the same conflict, make the same Work instead of two.
-- The copy names the losing version's files; nothing is duplicated. A file is therefore removed only when no Work names it, not just when one Work stops naming it.
-- `RecordSyncBackend.save` must hand over the record it is about to replace, or lose to, before it acts on it.
-- An extra copy is possible when history is unknown to the device, such as after an upload that landed but whose reply was lost, followed by two saves elsewhere. Keeping one version too many is the safe side to err on.
+- **The copy has files of its own.** It gets the losing version's EPUB and cover under new file names. #53 first said the copy should name the losing version's files, but the other device doesn't know of the copy yet, and its next save removes those files from iCloud, leaving a copy that never opens. The Lead chose this on 2026-12-13. The cost is that a device whose save wins downloads the other version's files before its upload replaces them.
+- **If the other version's files haven't reached iCloud yet, the copy shares them.** That happens when a record syncs faster than its EPUB. Waiting instead could hold up this device's uploads for good. Such a copy still can't open if the other device saves again before it hears of the copy.
+- A file is therefore removed only when no Work names it, not just when one Work stops naming it.
+- **The copy's ID is the UUID of the losing version's EPUB file.** A sync that is retried, or two devices that both notice the same conflict, make the same Work instead of two.
+- `RecordSyncBackend.save` must hand over the record it is about to replace, or lose to, before it acts on it. The copy is uploaded at that point, so no device hears of the winner before the copy.
+- An extra copy is possible, holding a version its own device has already moved on from: when that device saves again before it hears of the conflict, or when an upload landed but its reply was lost. Keeping one version too many is the safe side to err on.
 - Comics keep plain last-writer-wins until per-entity merge lands (ADR 0007).

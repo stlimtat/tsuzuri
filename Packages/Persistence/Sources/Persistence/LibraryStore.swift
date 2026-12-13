@@ -74,7 +74,12 @@ public actor LocalLibraryStore: LibraryStore {
     /// Rejects a Work that breaks an invariant, so one bad save can't make the Library unreadable.
     public func save(_ work: Work) async throws { try write(work) }
 
-    func write(_ work: Work) throws {
+    /// Saves the Work unless the Library already has one with its ID.
+    func saveIfNew(_ work: Work) throws {
+        if try self.work(work.id) == nil { try write(work) }
+    }
+
+    private func write(_ work: Work) throws {
         try Invariants.validate(work)
         try ComicSchema.encode(work).write(to: layout.recordURL(work.id), options: [.atomic, .completeFileProtection])
     }
@@ -116,6 +121,11 @@ public actor LocalLibraryStore: LibraryStore {
         let url = try layout.fileURL(ref)
         guard FileManager.default.fileExists(atPath: url.path) else { throw PersistenceError.notFound(ref.id) }
         return url
+    }
+
+    /// Those of `refs` whose file is on this device.
+    func downloaded(_ refs: Set<FileRef>) throws -> Set<FileRef> {
+        try refs.filter { FileManager.default.fileExists(atPath: try layout.fileURL($0).path) }
     }
 
     public func isDownloaded(_ ref: FileRef) async throws -> Bool {

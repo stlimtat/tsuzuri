@@ -13,15 +13,23 @@ extension Work {
             && myBase != theirs.fileRef && !history.contains(theirs.fileRef)
     }
 
-    /// This version as a Work of its own, naming the same files. Its ID is its EPUB file's UUID, so however often or
-    /// wherever the same conflict is noticed, the copy is the same Work. Nil without an EPUB.
+    /// The ID of the conflict copy that keeps this version: its EPUB file's UUID, so however often or wherever the same
+    /// conflict is noticed, the copy is the same Work. Nil without an EPUB.
+    var conflictCopyID: Work.ID? { sources.first?.fileRef.uuid }
+
+    /// This version as a Work of its own, naming `files`' values in place of the files that are its keys.
     /// `updatedAt` stays, so any later save of the copy wins over the copy being made again.
-    func conflictCopy(named name: (String) -> String, at now: Date) -> Work? {
-        guard let id = sources.first?.fileRef.uuid else { return nil }
+    func conflictCopy(id: Work.ID, title: String, at now: Date, files: [FileRef: FileRef]) -> Work {
         var copy = self
         copy.id = id
         copy.createdAt = now
-        copy.title = name(title)
+        copy.title = title
+        for index in copy.sources.indices {
+            copy.sources[index].fileRef = files[copy.sources[index].fileRef] ?? copy.sources[index].fileRef
+            // The start of a history of its own: nothing is concurrent with the copy itself.
+            copy.sources[index].derivedFrom = nil
+        }
+        if let cover = book?.cover { copy.book?.cover = files[cover] ?? cover }
         return copy
     }
 }

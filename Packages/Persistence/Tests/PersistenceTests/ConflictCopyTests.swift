@@ -44,16 +44,19 @@ import Testing
                 #expect(works.first { $0.id == original.id } == winner, sourceLocation: sourceLocation)
                 let copy = try #require(works.first { $0.id != original.id }, sourceLocation: sourceLocation)
                 #expect(copy.title == "\(loser.title) (conflict copy)", sourceLocation: sourceLocation)
-                #expect(copy.sources == loser.sources && copy.book == loser.book, sourceLocation: sourceLocation)
-                for work in [winner, loser] {
+                #expect(copy.book?.authors == loser.book?.authors, sourceLocation: sourceLocation)
+                #expect(copy.fileRefs.isDisjoint(with: loser.fileRefs.union(winner.fileRefs)), sourceLocation: sourceLocation)
+                for (work, text) in [(winner, winner.title), (copy, loser.title)] {
                     let epub = try await device.fileURL(for: work.sources[0].fileRef)
-                    #expect(try String(contentsOf: epub, encoding: .utf8) == work.title, sourceLocation: sourceLocation)
-                    _ = try await device.fileURL(for: try #require(work.book?.cover))
+                    #expect(try String(contentsOf: epub, encoding: .utf8) == text, sourceLocation: sourceLocation)
+                    let cover = try await device.fileURL(for: try #require(work.book?.cover))
+                    #expect(try String(contentsOf: cover, encoding: .utf8) == "\(text) cover", sourceLocation: sourceLocation)
                 }
                 #expect(await device.syncStatus.first { _ in true } == .synced, sourceLocation: sourceLocation)
                 copies.append(copy)
             }
             #expect(copies[0] == copies[1], sourceLocation: sourceLocation)
+            #expect(await devices.files.all == winner.fileRefs.union(copies[0].fileRefs), sourceLocation: sourceLocation)
         }
 
         /// Both devices hold `work` and nothing else.
@@ -62,7 +65,19 @@ import Testing
             #expect(try await devices.b.works(kind: nil) == [work], sourceLocation: sourceLocation)
         }
 
-        func syncBothTwice() async throws {
+        /// Every file of every Work on both devices opens.
+        func expectEveryFileOpens(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            for device in [devices.a, devices.b] {
+                for work in try await device.works(kind: nil) {
+                    for ref in work.fileRefs {
+                        await #expect(throws: Never.self, "\(work.title)", sourceLocation: sourceLocation) { try await device.fileURL(for: ref) }
+                    }
+                }
+            }
+        }
+
+        func syncBothTwice(startingWith first: CloudLibraryStore? = nil) async throws {
+            try await first?.sync()
             for _ in 0..<2 {
                 try await devices.a.sync()
                 try await devices.b.sync()
@@ -160,9 +175,139 @@ import Testing
         try await scene.expectBothKept(winner: laterOnB ? onB : onA, loser: laterOnB ? onA : onB)
     }
 
-    /// A saves again before it hears that B kept its first save as a copy: the copy's files stay in iCloud although A's
-    /// second save replaced them.
-    @Test(.timeLimit(.minutes(1))) func aFileTheCopyHoldsIsNotRemovedByTheDeviceThatReplacedIt() async throws {
+    /// When the upload that lands second loses, its device has the copy, and uploads it in the same sync.
+    @Test(.timeLimit(.minutes(1))) func aCopyMadeByACrossedUploadGoesUpInTheSameSync() async throws {
+        let scene = try await Scene()
+        try await scene.save("from A", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 20)
+        let b = scene.devices.b
+        await scene.devices.records.onUpload { try? await b.sync() }
+
+        try await scene.devices.a.sync()
+
+        #expect(await scene.devices.records.all.count == 2)
+        #expect(await scene.devices.a.syncStatus.first { _ in true } == .synced)
+    }
+
+    /// B keeps A1 while A, already past its fetch, replaces A1 and removes its files.
+    @Test(.timeLimit(.minutes(1))) func aCopyOpensAfterItsVersionWasReplacedMeanwhile() async throws {
+        let scene = try await Scene()
+        let first = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.devices.a.sync()
+        try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 20)
+        try await scene.save("A2", over: first, on: scene.devices.a, at: 30)
+        let b = scene.devices.b
+        await scene.devices.records.onUpload { try? await b.sync() }
+
+        try await scene.devices.a.sync()
+        try await scene.syncBothTwice()
+
+        #expect(Set(try await b.works(kind: nil).map(\.title)).isSuperset(of: ["A2", "from B (conflict copy)"]))
+        try await scene.expectEveryFileOpens()
+    }
+
+    /// A replaces A1 and removes its files while B is downloading them for a copy: A2 is the version B then meets, so
+    /// A1, which A moved on from, gets no copy.
+    @Test(.timeLimit(.minutes(1))) func aVersionReplacedDuringItsDownloadGetsNoCopy() async throws {
+        let scene = try await Scene()
+        let first = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.devices.a.sync()
+        let onB = try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 30)
+        let second = try await scene.save("A2", over: first, on: scene.devices.a, at: 20)
+        let a = scene.devices.a
+        await scene.devices.files.onDownload { try? await a.sync() }
+
+        try await scene.syncBothTwice(startingWith: scene.devices.b)
+
+        try await scene.expectBothKept(winner: onB, loser: second)
+    }
+
+    /// B made the copy but the network dropped before the copy went up; meanwhile A replaced that version.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aCopyThatCouldNotUploadOpensAfterItsVersionWasReplaced(relaunched: Bool) async throws {
+        let scene = try await Scene()
+        let first = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.devices.a.sync()
+        try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 20)
+        let account = scene.devices.accountB
+        await scene.devices.records.onUpload { account.set(.full) }
+        await #expect(throws: ICloudError.quotaExceeded) { try await scene.devices.b.sync() }
+        try await scene.save("A2", over: first, on: scene.devices.a, at: 30)
+        try await scene.devices.a.sync()
+
+        account.set(.available)
+        try await (relaunched ? scene.devices.reopenB() : scene.devices.b).sync()
+        try await scene.syncBothTwice()
+
+        try await scene.expectEveryFileOpens()
+    }
+
+    /// A's first save landed but A never heard, so B built two saves on it and removed its files; only A still has them.
+    @Test(.timeLimit(.minutes(1))) func aCopyOfASaveWhoseFilesWereRemovedOpensEverywhere() async throws {
+        let scene = try await Scene()
+        let onA = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
+        await scene.devices.records.failNextSaveAfterItLands()
+        await #expect(throws: ICloudError.accountUnavailable) { try await scene.devices.a.sync() }
+        try await scene.devices.b.sync()
+        let first = try await scene.save("B1", over: onA, on: scene.devices.b, at: 20)
+        try await scene.save("B2", over: first, on: scene.devices.b, at: 30)
+        try await scene.devices.b.sync()
+
+        try await scene.syncBothTwice()
+
+        try await scene.expectEveryFileOpens()
+    }
+
+    /// The record reached iCloud before its files did, which iCloud Drive uploads in its own time: the version is kept
+    /// all the same, and opens once they arrive.
+    @Test(.timeLimit(.minutes(1))) func aVersionWhoseFilesHaveNotArrivedIsStillKept() async throws {
+        let scene = try await Scene()
+        let onA = try await scene.save("from A", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.devices.a.sync()
+        let onB = try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 20)
+        let late = await scene.devices.files.take(onA.fileRefs)
+
+        try await scene.devices.b.sync()
+        #expect(Set(try await scene.devices.b.works(kind: nil).map(\.title)) == [onB.title, "from A (conflict copy)"])
+        await scene.devices.files.putBack(late)
+        try await scene.syncBothTwice()
+
+        try await scene.expectEveryFileOpens()
+    }
+
+    /// The app was killed after the copy was written and before the queue was, so the queue on disk is the older one.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aCopyWrittenJustBeforeTheAppWasKilledStillReachesTheOtherDevice(laterOnB: Bool) async throws {
+        let scene = try await Scene()
+        let onA = try await scene.save("from A", over: scene.original, on: scene.devices.a, at: laterOnB ? 10 : 20)
+        try await scene.devices.a.sync()
+        let onB = try await scene.save("from B", over: scene.original, on: scene.devices.b, at: laterOnB ? 20 : 10)
+        let root = scene.devices.rootB, before = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.copyItem(at: root, to: before)
+        // B's winning save meets A's as it uploads; a losing one, as it fetches.
+        let account = scene.devices.accountB
+        if laterOnB { await scene.devices.records.onUpload { account.set(.full) } } else { account.set(.full) }
+        await #expect(throws: ICloudError.quotaExceeded) { try await scene.devices.b.sync() }
+        #expect(try await scene.devices.b.works(kind: nil).count == 2)
+        // Back to the Library as it was, but for the copy's record and files.
+        for name in ["outbox.json", "change-token.json", "works/\(scene.original.id.uuidString).json"] {
+            _ = try FileManager.default.replaceItemAt(root.appending(path: name), withItemAt: before.appending(path: name))
+        }
+        for ref in onB.fileRefs where !FileManager.default.fileExists(atPath: root.appending(path: "files/\(ref.id)").path) {
+            try FileManager.default.copyItem(at: before.appending(path: "files/\(ref.id)"), to: root.appending(path: "files/\(ref.id)"))
+        }
+        scene.devices.accountB.set(.available)
+
+        try await scene.devices.reopenB().sync()
+        try await scene.devices.a.sync()
+
+        let works = try await scene.devices.a.works(kind: nil)
+        #expect(Set(works.map(\.title)) == [laterOnB ? onB.title : onA.title, "\(laterOnB ? onA.title : onB.title) (conflict copy)"])
+        for ref in works.flatMap(\.fileRefs) { _ = try await scene.devices.a.fileURL(for: ref) }
+    }
+
+    /// A saves again before it hears that B kept its first save as a copy.
+    @Test(.timeLimit(.minutes(1))) func aCopyOutlivesALaterSaveOfTheVersionItKeeps() async throws {
         let scene = try await Scene()
         let first = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
         try await scene.devices.a.sync()
@@ -201,6 +346,46 @@ import Testing
         #expect(await !scene.devices.files.all.contains(copy.sources[0].fileRef))
         #expect(try await scene.devices.a.isDownloaded(shared))
         #expect(try await scene.devices.b.isDownloaded(shared))
+    }
+
+    /// B hears that its save lost, and that A already kept it as a copy, in one fetch, in either order.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aCopyTheOtherDeviceAlreadyMadeIsNotMadeAgain(winnerFirst: Bool) async throws {
+        let scene = try await Scene()
+        if winnerFirst { await scene.devices.records.giveLatestFirst() }
+        let onB = try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 10)
+        await scene.devices.records.failNextSaveAfterItLands()
+        await #expect(throws: ICloudError.accountUnavailable) { try await scene.devices.b.sync() }
+        let onA = try await scene.save("from A", over: scene.original, on: scene.devices.a, at: 20)
+        try await scene.devices.a.sync()
+
+        try await scene.syncBothTwice(startingWith: scene.devices.b)
+
+        try await scene.expectBothKept(winner: onA, loser: onB)
+    }
+
+    /// B keeps A1 as a copy, then loses to A2, which still has A1's cover.
+    @Test(.timeLimit(.minutes(1))) func aCoverTheWinnerStillNamesStays() async throws {
+        let scene = try await Scene()
+        let first = try await scene.save("A1", over: scene.original, on: scene.devices.a, at: 10)
+        try await scene.devices.a.sync()
+        try await scene.save("from B", over: scene.original, on: scene.devices.b, at: 20)
+        let epub = try await scene.devices.a.store(file: tempFile("A2", ext: "epub"), kind: .source)
+        var second = first
+        second.updatedAt = scene.original.updatedAt.addingTimeInterval(30)
+        second.sources[0].derivedFrom = first.sources[0].fileRef
+        second.sources[0].fileRef = epub
+        let a = scene.devices.a, later = second
+        // While B uploads its copy of A1, so A2 is what B's own upload meets next.
+        await scene.devices.records.onUpload { await scene.devices.files.onCopyIn {
+            try? await a.save(later)
+            try? await a.sync()
+        } }
+
+        try await scene.syncBothTwice(startingWith: scene.devices.b)
+
+        #expect(try await scene.devices.b.works(kind: nil).contains(second))
+        try await scene.expectEveryFileOpens()
     }
 
     /// The user deleted the copy, then the conflict is seen again: the copy stays deleted.
