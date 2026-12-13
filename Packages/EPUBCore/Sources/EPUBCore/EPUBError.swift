@@ -48,10 +48,13 @@ public enum EPUBError: Error, Equatable, Sendable {
     case navigationDocument
 }
 
+/// Why a file can't have the name a rename gave it.
 public enum FileNameProblem: Error, Equatable, Sendable {
+    /// Nothing before the extension.
     case empty
     /// Longer than 255 bytes in UTF-8, with its extension.
     case tooLong
+    /// The name ends in `.`, before the extension.
     case endsWithDot
     /// A character OCF disallows in file names.
     case disallowedCharacter(Character)

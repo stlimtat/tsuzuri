@@ -49,7 +49,7 @@ public struct EPUBDocument: Sendable {
     /// The compression of entries the working copy added.
     var addedMethods: [String: CompressionMethod] = [:]
     /// Files that arrived not well-formed and that only file operations changed, rewriting their links: saving
-    /// doesn't check them until the user replaces their bytes.
+    /// doesn't check them until their bytes are replaced with others.
     var inheritedMalformed: Set<String> = []
     /// The key each obfuscated font's bytes carry, for fonts that have one. A font whose book gave it no key is never
     /// rekeyed, since readers can show it as it is.
@@ -143,7 +143,7 @@ public struct EPUBDocument: Sendable {
         }
         try settleMetadata()
         guard path == packagePath else {
-            inheritedMalformed.remove(path)
+            if data != (try? currentBytes(of: path)) { inheritedMalformed.remove(path) }
             if !order.contains(path) {
                 order.append(path)
                 addedMethods[path] = .deflated
@@ -186,7 +186,7 @@ public struct EPUBDocument: Sendable {
         var problems: [SaveProblem] = []
         for path in entries where path != packagePath && !inheritedMalformed.contains(path)
             && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
-            guard let bytes = replaced[path], bytes != sources[path].flatMap({ try? archive.read($0) }) else { continue }
+            guard let bytes = replaced[path], bytes != sourceBytes(of: path) else { continue }
             if let problem = SaveProblem(notWellFormed: bytes, at: path) { problems.append(problem) }
         }
         if case let .malformed(problem, _) = package { return problems + [problem] }
@@ -264,6 +264,9 @@ public struct EPUBDocument: Sendable {
         if let replaced = replaced[path] { bytes = replaced } else { bytes = try source() }
         return revision.fonts[path].map { $0(bytes) } ?? bytes
     }
+
+    /// The bytes the entry arrived with, or nil when the working copy added it.
+    func sourceBytes(of path: String) -> Data? { sources[path].flatMap { try? archive.read($0) } }
 
     func currentBytes(of path: String) throws(EPUBError) -> Data {
         try current(path) { () throws(EPUBError) in

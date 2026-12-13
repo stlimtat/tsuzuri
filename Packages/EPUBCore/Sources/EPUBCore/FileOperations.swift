@@ -2,9 +2,13 @@ import Foundation
 
 /// A link left pointing at nothing by a delete: where it is, and its value as written with references decoded.
 public struct BrokenLink: Sendable, Hashable {
+    /// The entry that holds the link.
     public let path: String
+    /// 1-based, where the link's attribute starts.
     public let line: Int
+    /// 1-based, in Unicode scalars.
     public let column: Int
+    /// The link's target as the file gives it, relative to that file.
     public let href: String
 
     public init(path: String, line: Int, column: Int, href: String) {
@@ -64,7 +68,7 @@ extension EPUBDocument {
         var copy = self
         try copy.settleMetadata()
         let base = copy.base
-        let folder = directory(of: item.item.path ?? resolve(item.item.href, from: directory(of: packagePath)) ?? "")
+        let folder = parentDirectory(item.item.path ?? resolve(item.item.href, from: parentDirectory(packagePath)) ?? "")
         var number = 1
         func candidate() -> String { number == 1 ? "untitled" : "untitled-\(number)" }
         while copy.isTaken("\(candidate()).xhtml", in: folder) { number += 1 }
@@ -98,44 +102,40 @@ extension EPUBDocument {
 
     /// Renames the file `item` names to `name` with its extension kept, in the same directory, and rewrites every
     /// link that resolved to it: the manifest href, guide references, the nav document, the NCX and the `href`, `src`
-    /// and `xlink:href` values of every content document, a malformed one included. The entry keeps its place in the
-    /// archive. Renaming to the name it has changes nothing.
+    /// and `xlink:href` values of every content document and media overlay, a malformed one included. The entry keeps
+    /// its place in the archive. Renaming to the name it has changes nothing. A file the book lists but lacks can't be
+    /// renamed.
     @discardableResult
     public mutating func renameSpineItem(_ item: SpineItem, to name: String) throws(EPUBError) -> SpineItem {
         _ = try spinePosition(of: item)
         guard let old = item.item.path else { throw .archive(.entryNotFound(item.item.href)) }
-        let folder = directory(of: old)
+        let folder = parentDirectory(old)
         let oldName = old.split(separator: "/").last.map(String.init) ?? old
         let fileExtension = oldName.dropFirst().contains(".") ? "." + (oldName.split(separator: ".").last ?? "") : ""
         let newName = name + fileExtension
         try validate(name, fileName: newName, in: folder, excluding: old)
         let new = folder.isEmpty ? newName : "\(folder)/\(newName)"
         guard new != old else { return item }
+        guard let index = order.firstIndex(of: old) else { throw .archive(.entryNotFound(old)) }
 
         var copy = self
         try copy.settleMetadata()
-        if let index = copy.order.firstIndex(of: old) {
-            copy.order[index] = new
-            copy.sources[new] = copy.sources.removeValue(forKey: old)
-            copy.replaced[new] = copy.replaced.removeValue(forKey: old)
-            copy.addedMethods[new] = copy.addedMethods.removeValue(forKey: old)
-            if copy.inheritedMalformed.remove(old) != nil { copy.inheritedMalformed.insert(new) }
-        }
+        copy.order[index] = new
+        copy.sources[new] = copy.sources.removeValue(forKey: old)
+        copy.replaced[new] = copy.replaced.removeValue(forKey: old)
+        copy.addedMethods[new] = copy.addedMethods.removeValue(forKey: old)
+        if copy.inheritedMalformed.remove(old) != nil { copy.inheritedMalformed.insert(new) }
         let target = old.precomposedStringWithCanonicalMapping
         let encoded = Self.percentEncoded(newName)
         func rewrite(_ data: Data, holder: String) -> Data? {
-            let scanner = MarkupScanner(data)
-            let base = self.directory(of: holder)
-            var replacements: [(range: Range<Int>, text: String)] = []
-            for attribute in scanner.tags.flatMap(\.attributes) where Self.linkAttributes.contains(attribute.name) {
-                guard resolve(attribute.value, from: base) == target else { continue }
-                // A value without references is rewritten as written; one with them is read first, so a `#` a
-                // reference spells isn't taken for a fragment.
-                let raw = !attribute.raw.contains("&")
-                guard let value = replacingLastSegment(of: raw ? attribute.raw : attribute.value, with: encoded) else { continue }
-                replacements.append((attribute.valueRange, raw ? value : Self.escapeAttribute(value)))
+            let reader = StartTagReader(data)
+            let base = parentDirectory(holder)
+            let replacements = reader.tags.flatMap(\.attributes).compactMap { attribute -> (range: Range<Int>, ascii: String)? in
+                guard Self.linkAttributes.contains(attribute.name), resolve(attribute.value, from: base) == target,
+                      let range = attribute.fileNameRange else { return nil }
+                return (range, encoded)
             }
-            return replacements.isEmpty ? nil : scanner.replacing(replacements)
+            return replacements.isEmpty ? nil : reader.replacing(replacements)
         }
         for holder in copy.linkHolders(renaming: (old, new)) {
             guard let bytes = try? copy.currentBytes(of: holder), let rewritten = rewrite(bytes, holder: holder) else { continue }
@@ -166,7 +166,7 @@ extension EPUBDocument {
         for element in base.root.child("manifest")?.children ?? [] where element.isOPF("item") && element.attribute("id") == item.item.id {
             editor.remove(element)
         }
-        let opfDirectory = directory(of: packagePath)
+        let opfDirectory = parentDirectory(packagePath)
         for reference in base.root.child("guide")?.children ?? [] where reference.isOPF("reference") {
             if let path, reference.attribute("href").flatMap({ resolve($0, from: opfDirectory) }) == path { editor.remove(reference) }
         }
@@ -187,11 +187,11 @@ extension EPUBDocument {
         var broken: [BrokenLink] = []
         for holder in copy.linkHolders() {
             guard let bytes = try? copy.currentBytes(of: holder) else { continue }
-            let scanner = MarkupScanner(bytes)
-            let base = directory(of: holder)
-            for attribute in scanner.tags.flatMap(\.attributes) where Self.linkAttributes.contains(attribute.name) {
+            let reader = StartTagReader(bytes)
+            let base = parentDirectory(holder)
+            for attribute in reader.tags.flatMap(\.attributes) where Self.linkAttributes.contains(attribute.name) {
                 guard resolve(attribute.value, from: base) == path else { continue }
-                let position = scanner.position(of: attribute.start)
+                let position = reader.position(of: attribute.start)
                 broken.append(BrokenLink(path: holder, line: position.line, column: position.column, href: attribute.value))
             }
         }
@@ -204,12 +204,15 @@ extension EPUBDocument {
     /// Bytes a file operation gives a file whose links it changed. A file that wasn't well-formed before isn't made
     /// so by a link change, and it doesn't block a save until the user edits it.
     private mutating func replaceLinks(of path: String, before: Data, with bytes: Data) {
-        if replaced[path] == nil, SaveProblem(notWellFormed: before, at: path) != nil { inheritedMalformed.insert(path) }
+        if replaced[path] == nil || before == sourceBytes(of: path), SaveProblem(notWellFormed: before, at: path) != nil { inheritedMalformed.insert(path) }
         replaced[path] = bytes
     }
 
-    static let linkAttributes: Set = ["href", "src", "xlink:href"]
-    private static let holderTypes: Set = ["application/xhtml+xml", "image/svg+xml", PackageDocument.ncxType]
+    /// `epub:textref` is a media overlay's link to the file it reads aloud.
+    static let linkAttributes: Set = ["href", "src", "xlink:href", "epub:textref"]
+    private static let holderTypes: Set = [
+        "application/xhtml+xml", "image/svg+xml", "application/smil+xml", PackageDocument.ncxType,
+    ]
 
     /// The package as it last read, and the item's place in its reading order.
     private func spinePosition(of item: SpineItem) throws(EPUBError) -> (Package, Int) {
@@ -228,7 +231,8 @@ extension EPUBDocument {
         return item
     }
 
-    /// The entries of the content documents, nav document and NCX, after a rename from `renaming.old` to its `new`.
+    /// The entries of the content documents, nav document, NCX and media overlays, after a rename from `renaming.old`
+    /// to its `new`.
     private func linkHolders(renaming: (old: String, new: String)? = nil) -> [String] {
         let entries = Set(order)
         return manifest.filter { Self.holderTypes.contains($0.mediaType) }.compactMap(\.path)
@@ -237,14 +241,12 @@ extension EPUBDocument {
             .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
     }
 
-    private func directory(of path: String) -> String { path.split(separator: "/").dropLast().joined(separator: "/") }
-
     /// Whether a file in `directory`, other than `excluding`, has `fileName` after normalisation and case folding.
     private func isTaken(_ fileName: String, in directory: String, excluding: String? = nil) -> Bool {
         let folded = Self.folded(fileName)
         let paths = Set(order).union(manifest.compactMap(\.path))
         return paths.contains { path in
-            path != excluding && self.directory(of: path) == directory
+            path != excluding && parentDirectory(path) == directory
                 && Self.folded(String(path.split(separator: "/").last ?? "")) == folded
         }
     }
@@ -295,12 +297,12 @@ extension EPUBDocument {
 
     /// The `<link>` start tags whose `rel` includes `stylesheet`, as written, closed as XML empty elements.
     private static func stylesheetLinks(_ data: Data) -> [String] {
-        let scanner = MarkupScanner(data)
-        return scanner.tags.filter { tag in
+        let reader = StartTagReader(data)
+        return reader.tags.filter { tag in
             tag.name.lowercased() == "link"
                 && tag.attributes.contains { $0.name == "rel" && words($0.value.lowercased()).contains("stylesheet") }
         }.map { tag in
-            var markup = scanner.string(tag.range)
+            var markup = reader.string(tag.range)
             if !markup.hasSuffix("/>"), markup.hasSuffix(">") { markup = String(markup.dropLast()) + "/>" }
             return markup
         }
@@ -308,7 +310,7 @@ extension EPUBDocument {
 
     /// A blank file: polyglot XHTML5 for EPUB 3, XHTML 1.1 for EPUB 2, which has no `lang` attribute.
     private static func template(_ version: EPUBVersion, language: String?, stylesheets: [String]) -> Data {
-        let lang = language.map { escape($0) }
+        let lang = language.map(escapeAttribute)
         let head = (["<title>Untitled</title>"] + stylesheets).map { "  " + $0 }.joined(separator: "\n")
         let text = switch version {
         case .epub3: """
@@ -338,15 +340,6 @@ extension EPUBDocument {
             """
         }
         return Data(text.utf8)
-    }
-
-    private static func escapeAttribute(_ value: String) -> String {
-        escape(value).replacingOccurrences(of: "'", with: "&apos;")
-    }
-
-    private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "<", with: "&lt;")
     }
 }
 
@@ -379,7 +372,7 @@ enum TableOfContents {
     static func removing(_ path: String, from data: Data, at holder: String) -> Data? {
         guard let root = try? XML.parse(data, path: holder).root else { return nil }
         let bytes = [UInt8](data)
-        let directory = holder.split(separator: "/").dropLast().joined(separator: "/")
+        let directory = parentDirectory(holder)
         let isNCX = root.name == "ncx"
         func isEntry(_ element: XML.Element, inNav: Bool) -> Bool {
             isNCX ? ["navPoint", "pageTarget", "navTarget"].contains(element.name) : inNav && element.name == "li"
@@ -421,6 +414,7 @@ enum TableOfContents {
                     found.append(parts.isEmpty ? removal(child)
                                  : (child.range, Array(parts.joined(separator: separator.isEmpty ? [] : separator))))
                 } else if !isNCX, inNav, child.name == "ol", element.name == "li",
+                          child.children.contains(where: { $0.name == "li" }),
                           child.children.filter({ $0.name == "li" }).allSatisfy({ targets($0) && replacement($0).isEmpty }) {
                     found.append(removal(child))
                 } else {

@@ -223,11 +223,71 @@ import Testing
         #expect(document.saveProblems().map(\.path) == ["two.xhtml"])
     }
 
+    /// Only the file name is rewritten: every reference around it stays as written.
+    @Test(arguments: [
+        ("one.xhtml#a&nbsp;b", "new.xhtml#a&nbsp;b"), ("one.xhtml?q=&copy;&amp;r", "new.xhtml?q=&copy;&amp;r"),
+        ("one.xhtml#&frac12;", "new.xhtml#&frac12;"), ("one.xhtml#a&#10;b&#9;c&#13;d", "new.xhtml#a&#10;b&#9;c&#13;d"),
+        (".&#x2F;one&#46;xhtml&#35;&#233;", ".&#x2F;new.xhtml&#35;&#233;"), ("one.xhtml#a'b&apos;", "new.xhtml#a'b&apos;"),
+    ])
+    func referencesAroundTheNameStayAsWritten(_ href: String, _ expected: String) throws {
+        let page = { (href: String) in "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><a href=\"\(href)\">a</a></body></html>" }
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], contents: ["two": page(href)]))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(text(try document.contents(of: "two.xhtml")) == page(expected))
+    }
+
+    @Test func aLatin1FileKeepsItsBytesAroundARewrittenLink() throws {
+        let page = { (name: String) in
+            "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>\u{E9}</p><a href=\"\(name).xhtml#\u{E9}&amp;\">a</a></body></html>"
+                .data(using: .isoLatin1)!
+        }
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["caf\u{E9}", "two"], data: ["two": page("caf\u{E9}")]))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(try document.contents(of: "two.xhtml") == page("new"))
+    }
+
+    @Test func aMalformedFileGivenItsOwnBytesStillDoesNotBlock() throws {
+        let broken = Data(#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed <a href="one.xhtml">one</a></body></html>"#.utf8)
+        // As an editor commits a file nobody changed, before and after the rename.
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], data: ["two": broken]))
+        try document.replaceContents(of: "two.xhtml", with: broken)
+        try document.renameSpineItem(document.spine.items[0], to: "first")
+        #expect(document.saveProblems() == [])
+        try document.replaceContents(of: "two.xhtml", with: document.contents(of: "two.xhtml"))
+        #expect(document.saveProblems() == [])
+    }
+
+    @Test func aFileTheBookLacksCannotBeRenamed() throws {
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "ghost"], missing: ["ghost"]))
+        #expect(throws: EPUBError.archive(.entryNotFound("ghost.xhtml"))) { try document.renameSpineItem(document.spine.items[1], to: "found") }
+        #expect(document.saveProblems() == [])
+    }
+
+    @Test func mediaOverlaysFollowARenameAndReportADelete() throws {
+        let overlay = #"<smil xmlns="http://www.w3.org/ns/SMIL" xmlns:epub="http://www.idpf.org/2007/ops" version="3.0"><body epub:textref="one.xhtml"><par><text src="one.xhtml#p"/></par></body></smil>"#
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], overlay: overlay))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(text(try document.contents(of: "overlay.smil")) == overlay.replacingOccurrences(of: "one.xhtml", with: "new.xhtml"))
+        #expect(try document.deleteSpineItem(document.spine.items[0]).map(\.href) == ["new.xhtml", "new.xhtml#p"])
+    }
+
+    @Test func theNCXIsTheOneTheSpineNames() throws {
+        let ncx = #"<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap/></ncx>"#
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one"], ncx: ncx))
+        let opf = text(try document.contents(of: "content.opf"))
+        let other = #"<item id="other" href="other.ncx" media-type="application/x-dtbncx+xml"/>"#
+        try document.replaceContents(of: "content.opf", with: Data(opf.replacingOccurrences(of: "<manifest>", with: "<manifest>\(other)").utf8))
+        #expect(document.navigation.ncx?.id == "ncx")
+        try document.replaceContents(of: "content.opf", with: Data(
+            opf.replacingOccurrences(of: "<manifest>", with: "<manifest>\(other)").replacingOccurrences(of: " toc=\"ncx\"", with: "").utf8))
+        #expect(document.navigation.ncx?.id == "other")
+    }
+
     @Test func aReferenceInAnHrefIsReadBeforeItIsRewritten() throws {
         let page = #"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="o&#x6E;e.xhtml#d">a</a> <a href="one.xhtml&#x23;h">b</a> <a href="one.xhtml?a=1&amp;b=2">c</a></body></html>"#
         var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], contents: ["two": page]))
         try document.renameSpineItem(document.spine.items[0], to: "new")
-        #expect(text(try document.contents(of: "two.xhtml")) == #"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="new.xhtml#d">a</a> <a href="new.xhtml#h">b</a> <a href="new.xhtml?a=1&amp;b=2">c</a></body></html>"#)
+        #expect(text(try document.contents(of: "two.xhtml")) == #"<html xmlns="http://www.w3.org/1999/xhtml"><body><a href="new.xhtml#d">a</a> <a href="new.xhtml&#x23;h">b</a> <a href="new.xhtml?a=1&amp;b=2">c</a></body></html>"#)
     }
 
     @Test(arguments: [(bom: true, bigEndian: false), (bom: false, bigEndian: false), (bom: true, bigEndian: true), (bom: false, bigEndian: true)])
@@ -340,6 +400,7 @@ import Testing
         // Most fixtures hold one file, which can't be deleted, so each gets a second.
         try document.addSpineItem(after: item)
         let navigation = [document.navigation.document, document.navigation.ncx].compactMap { $0?.path }
+        let before = try Dictionary(uniqueKeysWithValues: ([document.packagePath] + navigation).map { ($0, text(try document.contents(of: $0))) })
         let broken = try document.deleteSpineItem(item)
         #expect(!document.spine.items.contains { $0.item.id == item.item.id })
         #expect(!document.manifest.contains { $0.id == item.item.id })
@@ -352,6 +413,17 @@ import Testing
         #expect(Set(broken.map(\.path)) == Set(remaining.map(\.holder)), "\(name)")
         #expect(broken.count == remaining.count)
         try expectUnchanged(Fixtures.url(name), saved, except: Set([document.packagePath, path] + navigation), name)
+
+        // In the files it does change, only the removed elements differ.
+        let id = item.item.id, file = path.split(separator: "/").last!
+        let removed = try Regex(#"\s*<(?:\w+:)?(?:item\b[^>]*\bid="\#(id)"|itemref\b[^>]*\bidref="\#(id)"|reference\b[^>]*\bhref="[^"]*\#(file)(?:#[^"]*)?")[^>]*>"#)
+        let entry = try Regex(#"\s*<li>\s*<a [^>]*href="[^"]*\#(file)(?:#[^"]*)?"[^>]*>[^<]*</a>\s*</li>|\s*<navPoint\b[^>]*>\s*<navLabel>\s*<text>[^<]*</text>\s*</navLabel>\s*<content src="\#(file)(?:#[^"]*)?"\s*/>\s*</navPoint>"#)
+        let opf = try document.contents(of: document.packagePath)
+        #expect(withoutElements(text(opf), removed) == withoutElements(before[document.packagePath]!, removed), "\(name)")
+        for toc in navigation where document.entries.contains(toc) && !toc.hasPrefix("book/") {
+            #expect(try text(document.contents(of: toc)).filter { !$0.isWhitespace }
+                    == before[toc]!.replacing(entry, with: "").filter { !$0.isWhitespace }, "\(name): \(toc)")
+        }
     }
 
     @Test func childrenOfADeletedTableOfContentsEntryMoveUp() throws {
@@ -395,6 +467,16 @@ import Testing
         #expect(XMLWellFormed(newNCX))
     }
 
+    @Test func anEmptyListTheNavArrivedWithStays() throws {
+        let nav = """
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>
+            <body><nav epub:type="toc"><ol><li><a href="one.xhtml">One</a><ol></ol></li></ol></nav></body></html>
+            """
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["one", "two"], nav: nav))
+        try document.deleteSpineItem(document.spine.items[1])
+        #expect(text(try document.contents(of: "nav.xhtml")) == nav)
+    }
+
     @Test func theLastFileAndTheNavDocumentCannotBeDeleted() throws {
         var single = try EPUBDocument(contentsOf: Books.make(files: ["one"]))
         #expect(throws: EPUBError.lastSpineItem) { try single.deleteSpineItem(single.spine.items[0]) }
@@ -434,7 +516,7 @@ import Testing
         _ = try edited.renameSpineItem(item, to: "renamed")
         _ = try edited.addSpineItem(after: edited.spine.items[0])
         try edited.moveSpineItem(edited.spine.items[0], to: edited.spine.items.count - 1)
-        if let last = ordinary(edited).last, edited.spine.items.count > 1 { _ = try edited.deleteSpineItem(last) }
+        try edited.deleteSpineItem(try #require(ordinary(edited).last))
         try expectUnchanged(Fixtures.url("epub3-reflowable"), save(opened), except: [], "earlier value")
     }
 }
@@ -463,7 +545,8 @@ enum Books {
     /// `data`, or a small page. A nav document and an NCX are added when given, and the nav goes in the reading order
     /// first when `navInSpine`.
     static func make(files: [String], contents: [String: String] = [:], data: [String: Data] = [:], navInSpine: Bool = false,
-                     nav: String? = nil, ncx: String? = nil, guide: [String] = []) throws -> URL {
+                     nav: String? = nil, ncx: String? = nil, guide: [String] = [], overlay: String? = nil,
+                     missing: Set<String> = []) throws -> URL {
         let references = guide.map { #"<reference type="text" title="\#($0)" href="\#($0).xhtml#start"/>"# }
         var items = files.map { #"<item id="\#($0.lowercased().precomposedStringWithCanonicalMapping)" href="\#($0).xhtml" media-type="application/xhtml+xml"/>"# }
         var itemrefs = files.map { #"<itemref idref="\#($0.lowercased().precomposedStringWithCanonicalMapping)"/>"# }
@@ -472,6 +555,7 @@ enum Books {
             if navInSpine { itemrefs.insert(#"<itemref idref="nav"/>"#, at: 0) }
         }
         if ncx != nil { items.append(#"<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>"#) }
+        if overlay != nil { items.append(#"<item id="overlay" href="overlay.smil" media-type="application/smil+xml"/>"#) }
         let opf = """
             <?xml version="1.0" encoding="UTF-8"?>
             <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
@@ -493,7 +577,8 @@ enum Books {
             ArchiveItem(path: "META-INF/container.xml", contents: Data(container.utf8), method: .deflated),
             ArchiveItem(path: "content.opf", contents: Data(opf.utf8), method: .deflated),
         ]
-        for file in files {
+        if let overlay { archive.append(ArchiveItem(path: "overlay.smil", contents: Data(overlay.utf8), method: .deflated)) }
+        for file in files where !missing.contains(file) {
             let page = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>\#(file)</title></head><body><p id="p">\#(file)</p></body></html>"#
             archive.append(ArchiveItem(path: "\(file).xhtml", contents: data[file] ?? Data((contents[file] ?? page).utf8), method: .deflated))
         }

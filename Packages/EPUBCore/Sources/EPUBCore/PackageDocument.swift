@@ -65,7 +65,7 @@ struct PackageDocument: Sendable {
         case let version?: throw .unsupportedVersion(version)
         }
 
-        let directory = path.split(separator: "/").dropLast().joined(separator: "/")
+        let directory = parentDirectory(path)
         let manifest = manifestElement.children.filter { $0.isOPF("item") }.compactMap { item -> ManifestItem? in
             guard let id = item.attribute("id"), let href = item.attribute("href") else { return nil }
             return ManifestItem(
@@ -109,7 +109,7 @@ struct PackageDocument: Sendable {
 
     /// The manifest's `<item>` elements whose href names an entry the archive, as `entries` lists it, lacks.
     func itemsWithoutEntries(_ entries: Set<String>) -> [(element: XML.Element, path: String)] {
-        let directory = path.split(separator: "/").dropLast().joined(separator: "/")
+        let directory = parentDirectory(path)
         return (root.child("manifest")?.children ?? []).compactMap { item in
             guard item.isOPF("item"), item.attribute("id") != nil,
                   let path = item.attribute("href").flatMap({ resolve($0, from: directory) }),
@@ -164,6 +164,11 @@ struct PackageDocument: Sendable {
 
 func words(_ value: String?) -> [String] {
     value?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
+}
+
+/// The path of the directory holding the entry at `path`, "" for the root.
+func parentDirectory(_ path: String) -> String {
+    path.split(separator: "/").dropLast().joined(separator: "/")
 }
 
 /// The archive path that `href`, a URL relative to the directory `base` ("" for the root), names; nil when it names

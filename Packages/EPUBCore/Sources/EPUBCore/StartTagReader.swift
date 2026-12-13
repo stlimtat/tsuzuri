@@ -1,13 +1,12 @@
 import Foundation
 
-/// A start-tag scanner over a markup file's original bytes, for rewriting attribute values without re-serialising the
-/// file: quoting, entities and whitespace stay as written, and markup that isn't well-formed is read as far as it goes.
+/// The start tags of a markup file, read from its original bytes to rewrite links without re-serialising it: quoting, entities and whitespace stay as written, and markup that isn't well-formed is read as far as it goes.
 /// Comments, CDATA sections, processing instructions, declarations and end tags are skipped.
 ///
 /// The file is held as code units: one per byte for UTF-8 and other ASCII-compatible encodings, one per UTF-16 code
 /// unit for UTF-16, which is detected from the BOM or the XML declaration's first bytes. Writing back uses the same
 /// encoding, so only the units that were replaced change.
-struct MarkupScanner {
+struct StartTagReader {
     enum Encoding: Equatable {
         /// UTF-8, or an ASCII-compatible encoding Foundation names, for decoding attribute values.
         case ascii(String.Encoding)
@@ -25,11 +24,12 @@ struct MarkupScanner {
         let name: String
         /// Where the attribute's name starts, in units.
         let start: Int
-        /// The value between its quotes, in units.
-        let valueRange: Range<Int>
-        /// The value with entity and character references decoded.
+        /// The value with the references XML predefines and character references decoded.
         let value: String
-        let raw: String
+        /// Where the last path segment of the value, read as a URL reference, is written, in units: the file name of a
+        /// link to a file. The directories before it and the query and fragment after it are left out. Nil when the
+        /// value has no path.
+        let fileNameRange: Range<Int>?
     }
 
     let encoding: Encoding
@@ -58,11 +58,11 @@ struct MarkupScanner {
                 return bigEndian ? first << 8 | second : second << 8 | first
             }
         }
-        tags = scan()
+        tags = readTags()
     }
 
     /// The units as bytes in the file's encoding.
-    func data(_ units: [UInt16]) -> Data {
+    private func data(_ units: [UInt16]) -> Data {
         switch encoding {
         case .ascii: return Data(units.map { UInt8(truncatingIfNeeded: $0) })
         case let .utf16(bigEndian):
@@ -72,17 +72,6 @@ struct MarkupScanner {
                 data.append(contentsOf: bigEndian ? [high, low] : [low, high])
             }
             return data
-        }
-    }
-
-    /// `text` as units: ASCII text is the same in every encoding the scanner reads.
-    func units(_ text: String) -> [UInt16] {
-        switch encoding {
-        case .ascii(.utf8): text.utf8.map(UInt16.init)
-        case .ascii: text.unicodeScalars.flatMap { scalar in
-            scalar.isASCII ? [UInt16(scalar.value)] : "&#x\(String(scalar.value, radix: 16, uppercase: true));".utf8.map(UInt16.init)
-        }
-        case .utf16: Array(text.utf16)
         }
     }
 
@@ -96,14 +85,15 @@ struct MarkupScanner {
         }
     }
 
-    /// The units with each range replaced by its text; the ranges must not overlap.
-    func replacing(_ replacements: [(range: Range<Int>, text: String)]) -> Data {
+    /// The file with each range of units replaced by ASCII text, which is the same units in every encoding read here.
+    /// The ranges must not overlap.
+    func replacing(_ replacements: [(range: Range<Int>, ascii: String)]) -> Data {
         var result: [UInt16] = []
         result.reserveCapacity(units.count)
         var cursor = 0
-        for (range, text) in replacements.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+        for (range, ascii) in replacements.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
             result.append(contentsOf: units[cursor..<range.lowerBound])
-            result.append(contentsOf: units(text))
+            result.append(contentsOf: ascii.utf8.map(UInt16.init))
             cursor = range.upperBound
         }
         result.append(contentsOf: units[cursor...])
@@ -124,7 +114,7 @@ struct MarkupScanner {
         return (line, column)
     }
 
-    // MARK: Scanning
+    // MARK: Reading
 
     private static func declaredEncoding(_ bytes: [UInt8]) -> String.Encoding {
         guard bytes.starts(with: Array("<?xml".utf8)), let end = bytes.firstIndex(of: UInt8(ascii: ">")) else { return .utf8 }
@@ -136,7 +126,7 @@ struct MarkupScanner {
         return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding))
     }
 
-    private func scan() -> [Tag] {
+    private func readTags() -> [Tag] {
         var tags: [Tag] = []
         var index = 0
         let count = units.count
@@ -216,11 +206,39 @@ struct MarkupScanner {
                 valueRange = cursor..<end
                 offset = end
             }
-            let raw = string(valueRange)
             attributes.append(Attribute(
-                name: attributeName, start: attributeStart, valueRange: valueRange, value: Self.decodeReferences(raw), raw: raw))
+                name: attributeName, start: attributeStart, value: Self.decodeReferences(string(valueRange)),
+                fileNameRange: fileNameRange(in: valueRange)))
         }
         return (Tag(name: name, range: start..<offset, attributes: attributes), offset)
+    }
+
+    /// A reference counts as the character it stands for, so `&#x23;` starts a fragment and the `#` inside it doesn't.
+    private func fileNameRange(in value: Range<Int>) -> Range<Int>? {
+        var last: Range<Int>?
+        var segment = value.lowerBound..<value.lowerBound
+        func endSegment() {
+            if !segment.isEmpty, Self.decodeReferences(string(segment)) != "." { last = segment }
+        }
+        var offset = value.lowerBound
+        while offset < value.upperBound {
+            var end = offset + 1
+            var character = units[offset]
+            if character == 0x26, let semicolon = units[offset..<min(value.upperBound, offset + 12)].firstIndex(of: 0x3B) {
+                let decoded = Self.decodeReferences(string(offset..<(semicolon + 1)))
+                if decoded.utf16.count == 1, let unit = decoded.utf16.first { (character, end) = (unit, semicolon + 1) }
+            }
+            if character == 0x23 || character == 0x3F { break }
+            if character == 0x2F {
+                endSegment()
+                segment = end..<end
+            } else {
+                segment = segment.lowerBound..<end
+            }
+            offset = end
+        }
+        endSegment()
+        return last
     }
 
     private static func isSpace(_ unit: UInt16) -> Bool { [0x20, 0x09, 0x0A, 0x0D].contains(unit) }
