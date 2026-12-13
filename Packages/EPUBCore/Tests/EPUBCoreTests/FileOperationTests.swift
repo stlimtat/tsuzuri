@@ -236,6 +236,14 @@ import Testing
         #expect(text(try document.contents(of: "two.xhtml")) == page(expected))
     }
 
+    @Test(arguments: ["&#x20BB7;.xhtml", "&#134071;.xhtml", "&#x0000020BB7;.xhtml", "./&#x20BB7;&#x2E;xhtml"])
+    func aNameSpelledWithALongReferenceIsReplacedWhole(_ href: String) throws {
+        let page = { (href: String) in "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><a href=\"\(href)#x\">a</a></body></html>" }
+        var document = try EPUBDocument(contentsOf: Books.make(files: ["\u{20BB7}", "two"], contents: ["two": page(href)]))
+        try document.renameSpineItem(document.spine.items[0], to: "new")
+        #expect(text(try document.contents(of: "two.xhtml")) == page(href.hasPrefix("./") ? "./new.xhtml" : "new.xhtml"))
+    }
+
     @Test func aLatin1FileKeepsItsBytesAroundARewrittenLink() throws {
         let page = { (name: String) in
             "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>\u{E9}</p><a href=\"\(name).xhtml#\u{E9}&amp;\">a</a></body></html>"

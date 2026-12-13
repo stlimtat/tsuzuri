@@ -224,9 +224,12 @@ struct StartTagReader {
         while offset < value.upperBound {
             var end = offset + 1
             var character = units[offset]
-            if character == 0x26, let semicolon = units[offset..<min(value.upperBound, offset + 12)].firstIndex(of: 0x3B) {
+            if character == 0x26,
+               let semicolon = units[(offset + 1)..<value.upperBound].firstIndex(where: { $0 != 0x23 && !Self.isNameUnit($0) }),
+               units[semicolon] == 0x3B {
+                // Only a whole reference decodes to one character, whose first UTF-16 unit tells a delimiter apart.
                 let decoded = Self.decodeReferences(string(offset..<(semicolon + 1)))
-                if decoded.utf16.count == 1, let unit = decoded.utf16.first { (character, end) = (unit, semicolon + 1) }
+                if decoded.unicodeScalars.count == 1, let unit = decoded.utf16.first { (character, end) = (unit, semicolon + 1) }
             }
             if character == 0x23 || character == 0x3F { break }
             if character == 0x2F {
