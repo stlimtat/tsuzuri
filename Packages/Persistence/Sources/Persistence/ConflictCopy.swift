@@ -18,7 +18,8 @@ extension Work {
     var conflictCopyID: Work.ID? { sources.first?.fileRef.uuid }
 
     /// This version as a Work of its own, naming `files`' values in place of the files that are its keys.
-    /// `updatedAt` stays, so any later save of the copy wins over the copy being made again.
+    /// `updatedAt` is the version's, so any later save of the copy wins over the copy being made again. It is a moment
+    /// earlier when the copy still shares a file, so the same copy made elsewhere with files of its own wins over it.
     func conflictCopy(id: Work.ID, title: String, at now: Date, files: [FileRef: FileRef]) -> Work {
         var copy = self
         copy.id = id
@@ -30,6 +31,7 @@ extension Work {
             copy.sources[index].derivedFrom = nil
         }
         if let cover = book?.cover { copy.book?.cover = files[cover] ?? cover }
+        if !copy.fileRefs.isDisjoint(with: fileRefs) { copy.updatedAt -= 0.001 }
         return copy
     }
 }

@@ -758,7 +758,7 @@ import Testing
         struct Refused: Error, CustomStringConvertible { var description: String { "schema not deployed" } }
         struct RefusingRecords: RecordSyncBackend {
             func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges { throw Refused() }
-            func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {}
+            func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {}
             func delete(_ tombstones: [Tombstone]) async throws {}
         }
         let store = try CloudLibraryStore(root: FileManager.default.temporaryDirectory.appending(path: "Refused-\(UUID())"),

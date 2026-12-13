@@ -96,15 +96,15 @@ public actor CloudKitRecordBackend: RecordSyncBackend {
         }
     }
 
-    public func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
+    public func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
         try await write(records.map(RemoteEntry.record), onConflict: onConflict)
     }
 
     public func delete(_ tombstones: [Tombstone]) async throws {
-        try await write(tombstones.map(RemoteEntry.tombstone)) { _ in }
+        try await write(tombstones.map(RemoteEntry.tombstone)) { _ in true }
     }
 
-    private typealias ConflictHandler = @Sendable (WorkRecord) async throws -> Void
+    private typealias ConflictHandler = @Sendable (WorkRecord) async throws -> Bool
 
     private func write(_ entries: [RemoteEntry], onConflict: ConflictHandler) async throws {
         guard !entries.isEmpty else { return }
@@ -141,7 +141,7 @@ public actor CloudKitRecordBackend: RecordSyncBackend {
                     server = try await database.record(for: id)
                 }
                 if let theirs = try? RemoteEntry(server) {
-                    if case .record = entry, case .record(let held) = theirs { try await onConflict(held) }
+                    if case .record = entry, case .record(let held) = theirs, try await !onConflict(held) { continue }
                     // The server's record is newer: leave it.
                     if !entry.replaces(theirs) { continue }
                 }

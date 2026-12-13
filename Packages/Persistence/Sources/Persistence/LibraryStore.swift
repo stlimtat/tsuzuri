@@ -123,11 +123,6 @@ public actor LocalLibraryStore: LibraryStore {
         return url
     }
 
-    /// Those of `refs` whose file is on this device.
-    func downloaded(_ refs: Set<FileRef>) throws -> Set<FileRef> {
-        try refs.filter { FileManager.default.fileExists(atPath: try layout.fileURL($0).path) }
-    }
-
     public func isDownloaded(_ ref: FileRef) async throws -> Bool {
         FileManager.default.fileExists(atPath: try layout.fileURL(ref).path)
     }

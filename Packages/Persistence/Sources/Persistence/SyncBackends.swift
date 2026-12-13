@@ -68,8 +68,9 @@ public protocol RecordSyncBackend: Sendable {
     /// Saves the records, each replacing the one held for its Work ID only if it wins whole-Work
     /// last-writer-wins against it (`RemoteEntry.replaces`); a losing save is dropped without an error.
     /// Before it replaces, or loses to, a record already held for that Work, calls `onConflict` with the held one: the
-    /// last chance to keep that version. It can be called more than once for a Work, and when it throws so does the save.
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws
+    /// last chance to keep that version. When that returns false the held record stays and this one isn't saved; the rest
+    /// are. It can be called more than once for a Work, and when it throws so does the save.
+    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws
     /// Replaces each Work's record with its tombstone, under the same last-writer-wins as `save`; a losing
     /// tombstone is dropped without an error.
     func delete(_ tombstones: [Tombstone]) async throws

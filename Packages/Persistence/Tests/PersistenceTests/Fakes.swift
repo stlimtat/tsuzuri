@@ -48,18 +48,18 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// Makes the next `save` land, then fail as if its reply was lost.
     func failNextSaveAfterItLands() { saveFailure = .afterLanding }
 
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
+    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
         if let hook = whileUploading { whileUploading = nil; await hook() }
         let failure = saveFailure
         saveFailure = nil
         for record in records {
             // Like CloudKit's conditional save: each refusal hands over what the zone holds, until none changed meanwhile.
-            var seen: WorkRecord?
-            while case .record(let held)? = self.records[record.workID]?.entry, held != seen {
-                try await onConflict(held)
+            var seen: WorkRecord?, goesOn = true
+            while goesOn, case .record(let held)? = self.records[record.workID]?.entry, held != seen {
+                goesOn = try await onConflict(held)
                 seen = held
             }
-            if failure == .beforeLanding { continue }
+            if failure == .beforeLanding || !goesOn { continue }
             uploads += 1
             write(.record(record), for: record.workID)
         }
@@ -104,6 +104,10 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
         if holdingUploads { uploading.insert(ref) }
     }
 
+    private var refusedDownloads: Set<FileRef> = []
+    /// Makes downloads of exactly these files fail, though the container has them.
+    func refuseDownloads(of refs: Set<FileRef>) { refusedDownloads = refs }
+
     /// Runs inside the next `download`, before the file is read.
     private var whileDownloading: (@Sendable () async -> Void)?
 
@@ -111,6 +115,7 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
 
     func download(_ ref: FileRef, to local: URL) async throws {
         if let hook = whileDownloading { whileDownloading = nil; await hook() }
+        if refusedDownloads.contains(ref) { throw CocoaError(.ubiquitousFileUnavailable) }
         guard let data = files[ref] else { throw PersistenceError.notFound(ref.id) }
         try data.write(to: local)
     }
@@ -213,7 +218,7 @@ struct DeviceRecords: RecordSyncBackend {
         try account.check(writes: false)
         return try await shared.fetchChanges(since: token)
     }
-    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
+    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws {
         try account.check(writes: true)
         try await shared.save(records, onConflict: onConflict)
     }
@@ -248,7 +253,7 @@ struct DeviceFiles: UbiquitousFileContainer {
 
 extension RecordSyncBackend {
     /// Saves records put there by no device under test.
-    func save(_ records: [WorkRecord]) async throws { try await save(records) { _ in } }
+    func save(_ records: [WorkRecord]) async throws { try await save(records) { _ in true } }
 }
 
 /// Two devices sharing one iCloud account: each has its own local Library, both share one record database
@@ -271,6 +276,14 @@ struct TwoDevices {
                                   clock: clock)
         b = try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
                                   files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
+    }
+
+    /// A third device on the same iCloud account, with an empty Library.
+    func addDevice() throws -> CloudLibraryStore {
+        let account = FakeAccount()
+        return try CloudLibraryStore(root: FileManager.default.temporaryDirectory.appending(path: "Device-\(UUID())"),
+                                     records: DeviceRecords(shared: records, account: account),
+                                     files: DeviceFiles(shared: files, account: account), nameConflictCopy: conflictCopyName)
     }
 
     /// Device A relaunched: a new store on A's Library.
