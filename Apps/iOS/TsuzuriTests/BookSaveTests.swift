@@ -59,6 +59,19 @@ import Testing
         #expect(!(green > red + 0.2 && green > blue + 0.1), "The old green cover is still shown")
     }
 
+    /// ADR 0010: sync compares what two saves were built from to tell a concurrent save from a later one.
+    @Test func everySaveRecordsTheEPUBItWasBuiltFrom() async throws {
+        let (store, model, work) = try await library()
+        #expect(work.sources[0].derivedFrom == nil, "An import was built from no file in the Library")
+
+        let first = try await model.save(try edited(try await model.openBook(work.id)) { $0.publisher = "Lippincott" })
+        #expect(first.work.sources[0].derivedFrom == work.sources[0].fileRef)
+
+        try await model.rename(work.id, to: "The Sign of Four")
+        let renamed = try #require(try await store.works(kind: nil).first)
+        #expect(renamed.sources[0].derivedFrom == first.work.sources[0].fileRef)
+    }
+
     /// Saves of one book run one at a time, so the later one opens what the earlier one wrote: neither is lost to the
     /// other, and no file is left that the Work doesn't name.
     @Test func renamesStartedTogetherBothLandAndLeaveNoFileBehind() async throws {

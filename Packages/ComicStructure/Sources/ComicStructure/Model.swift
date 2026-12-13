@@ -84,10 +84,14 @@ public struct Source: Identifiable, Hashable, Codable, Sendable {
     public var contentType: String
     public var byteSize: Int64
     public var fileRef: FileRef
+    /// Books only: the EPUB file that the save which wrote `fileRef` was built from, so sync can tell a concurrent save
+    /// from a later one (ADR 0010). Nil means unknown: an import, or a record from before it existed.
+    public var derivedFrom: FileRef?
 
-    public init(id: UUID = UUID(), createdAt: Date = Date(), updatedAt: Date? = nil, fileName: String, contentType: String, byteSize: Int64, fileRef: FileRef) {
+    public init(id: UUID = UUID(), createdAt: Date = Date(), updatedAt: Date? = nil, fileName: String, contentType: String, byteSize: Int64, fileRef: FileRef, derivedFrom: FileRef? = nil) {
         self.id = id; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
         self.fileName = fileName; self.contentType = contentType; self.byteSize = byteSize; self.fileRef = fileRef
+        self.derivedFrom = derivedFrom
     }
 }
 

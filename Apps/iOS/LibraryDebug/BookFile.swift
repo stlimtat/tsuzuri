@@ -123,6 +123,7 @@ enum BookFile {
             work.title = document.metadata.title ?? work.title
             work.sourceLanguage = BookImporter.sourceLanguage(from: document.metadata.languages)
             work.book = BookSummary(document.metadata, cover: cover)
+            work.sources[0].derivedFrom = work.sources[0].fileRef
             work.sources[0].fileRef = epub
             work.sources[0].byteSize = try BookImporter.size(of: file)
             work.sources[0].updatedAt = work.updatedAt
