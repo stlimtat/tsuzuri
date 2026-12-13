@@ -72,6 +72,20 @@ import Testing
         #expect(renamed.sources[0].derivedFrom == first.work.sources[0].fileRef)
     }
 
+    /// ADR 0010: a conflict copy names the files of the version it keeps, and they stay when the Work moves on from them.
+    @Test func aSaveKeepsTheFilesAConflictCopyHolds() async throws {
+        let (store, model, work) = try await library()
+        var copy = work
+        copy.id = UUID()
+        try await store.save(copy)
+
+        _ = try await model.save(try edited(try await model.openBook(work.id)) { $0.title = "The Sign of Four" })
+
+        #expect(try await store.isDownloaded(work.sources[0].fileRef))
+        #expect(try await store.isDownloaded(try #require(work.book?.cover)))
+        #expect(try await model.openBook(copy.id).document.metadata.title == "The Sign of the Four")
+    }
+
     /// Saves of one book run one at a time, so the later one opens what the earlier one wrote: neither is lost to the
     /// other, and no file is left that the Work doesn't name.
     @Test func renamesStartedTogetherBothLandAndLeaveNoFileBehind() async throws {

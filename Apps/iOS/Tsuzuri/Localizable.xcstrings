@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (conflict copy)": {
+      "comment": "A Work saved on two devices at once: the name of the version kept beside the newer one."
+    },
     "%@ Didn’t Answer": {
       "comment": "A lookup failed: the catalog's name."
     },

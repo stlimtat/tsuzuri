@@ -25,7 +25,7 @@ public enum PersistenceError: Error, Equatable, Sendable {
 public protocol LibraryStore: Sendable {
     func works(kind: WorkKind?) async throws -> [Work]
     func save(_ work: Work) async throws
-    /// Deletes the Work's record and every file it references.
+    /// Deletes the Work's record and every file it references that no other Work does.
     func delete(_ workID: Work.ID) async throws
     /// Downloads the file first if only iCloud has it. Throws `PersistenceError.notFound(ref.id)` if neither has
     /// it, as when another device replaced the file and removed it: sync, then open the file the Work now names.
@@ -51,18 +51,30 @@ public actor LocalLibraryStore: LibraryStore {
     }
 
     public func works(kind: WorkKind?) async throws -> [Work] {
+        try allWorks().filter { kind == nil || $0.kind == kind }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    private func allWorks() throws -> [Work] {
         let urls = try FileManager.default.contentsOfDirectory(at: layout.worksDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
-        let works = try urls.map { url in
+        return try urls.map { url in
             do { return try ComicSchema.decode(Data(contentsOf: url)) } catch {
                 throw PersistenceError.corruptRecord(url.lastPathComponent, underlying: String(describing: error))
             }
         }
-        return works.filter { kind == nil || $0.kind == kind }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Those of `refs` that no Work names. None when the Library can't be read: a file left behind is better than a Work
+    /// without its files.
+    func unnamed(_ refs: Set<FileRef>) -> Set<FileRef> {
+        guard let works = try? allWorks() else { return [] }
+        return works.reduce(refs) { $0.subtracting($1.fileRefs) }
     }
 
     /// Rejects a Work that breaks an invariant, so one bad save can't make the Library unreadable.
-    public func save(_ work: Work) async throws {
+    public func save(_ work: Work) async throws { try write(work) }
+
+    func write(_ work: Work) throws {
         try Invariants.validate(work)
         try ComicSchema.encode(work).write(to: layout.recordURL(work.id), options: [.atomic, .completeFileProtection])
     }
@@ -78,18 +90,21 @@ public actor LocalLibraryStore: LibraryStore {
 
     public func delete(_ workID: Work.ID) async throws { _ = try remove(workID) }
 
-    /// Deletes the Work and its files, returning what was deleted.
-    func remove(_ workID: Work.ID) throws -> Work {
+    /// Deletes the Work and the files only it names, returning both.
+    @discardableResult
+    func remove(_ workID: Work.ID) throws -> (work: Work, files: Set<FileRef>) {
         guard let work = try work(workID) else { throw PersistenceError.notFound(workID.uuidString) }
-        try removeWork(work)
-        return work
-    }
-
-    /// Removes the Work's record, then every file it references.
-    func removeWork(_ work: Work) throws {
         // Record first: a failure part-way leaves orphaned files, never a Work pointing at missing files.
         try FileManager.default.removeItem(at: layout.recordURL(work.id))
-        for ref in work.fileRefs { try deleteLocalCopy(ref) }
+        return (work, try deleteUnnamed(work.fileRefs))
+    }
+
+    /// Deletes this device's copies of those of `refs` that no Work names, returning those.
+    @discardableResult
+    func deleteUnnamed(_ refs: Set<FileRef>) throws -> Set<FileRef> {
+        let unnamed = unnamed(refs)
+        for ref in unnamed { try deleteLocalCopy(ref) }
+        return unnamed
     }
 
     func deleteLocalCopy(_ ref: FileRef) throws {

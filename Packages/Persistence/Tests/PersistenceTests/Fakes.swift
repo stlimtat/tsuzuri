@@ -35,10 +35,30 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// How many records have been uploaded, counting each upload of the same Work.
     private(set) var uploads = 0
 
-    func save(_ records: [WorkRecord]) async throws {
+    private enum SaveFailure { case beforeLanding, afterLanding }
+    private var saveFailure: SaveFailure?
+    /// Makes the next `save` fail as if the network dropped after iCloud refused each record for the one it holds, and
+    /// before the second try landed.
+    func failNextSaveBeforeItLands() { saveFailure = .beforeLanding }
+    /// Makes the next `save` land, then fail as if its reply was lost.
+    func failNextSaveAfterItLands() { saveFailure = .afterLanding }
+
+    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
         if let hook = whileUploading { whileUploading = nil; await hook() }
-        uploads += records.count
-        for record in records { write(.record(record), for: record.workID) }
+        let failure = saveFailure
+        saveFailure = nil
+        for record in records {
+            // Like CloudKit's conditional save: each refusal hands over what the zone holds, until none changed meanwhile.
+            var seen: WorkRecord?
+            while case .record(let held)? = self.records[record.workID]?.entry, held != seen {
+                try await onConflict(held)
+                seen = held
+            }
+            if failure == .beforeLanding { continue }
+            uploads += 1
+            write(.record(record), for: record.workID)
+        }
+        if failure != nil { throw ICloudError.accountUnavailable }
     }
 
     func delete(_ tombstones: [Tombstone]) async throws {
@@ -175,9 +195,9 @@ struct DeviceRecords: RecordSyncBackend {
         try account.check(writes: false)
         return try await shared.fetchChanges(since: token)
     }
-    func save(_ records: [WorkRecord]) async throws {
+    func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
         try account.check(writes: true)
-        try await shared.save(records)
+        try await shared.save(records, onConflict: onConflict)
     }
     func delete(_ tombstones: [Tombstone]) async throws {
         try account.check(writes: false)
@@ -205,6 +225,14 @@ struct DeviceFiles: UbiquitousFileContainer {
     }
 }
 
+/// What the app calls a conflict copy, in English.
+@Sendable func conflictCopyName(_ title: String) -> String { "\(title) (conflict copy)" }
+
+extension RecordSyncBackend {
+    /// Saves records put there by no device under test.
+    func save(_ records: [WorkRecord]) async throws { try await save(records) { _ in } }
+}
+
 /// Two devices sharing one iCloud account: each has its own local Library, both share one record database
 /// and one file container, and each reaches them through its own `FakeAccount`.
 struct TwoDevices {
@@ -221,14 +249,21 @@ struct TwoDevices {
 
     init() throws {
         a = try CloudLibraryStore(root: rootA, records: DeviceRecords(shared: records, account: accountA),
-                                  files: DeviceFiles(shared: files, account: accountA), clock: clock)
+                                  files: DeviceFiles(shared: files, account: accountA), nameConflictCopy: conflictCopyName,
+                                  clock: clock)
         b = try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
-                                  files: DeviceFiles(shared: files, account: accountB))
+                                  files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
     }
 
     /// Device A relaunched: a new store on A's Library.
     func reopenA() throws -> CloudLibraryStore {
         try CloudLibraryStore(root: rootA, records: DeviceRecords(shared: records, account: accountA),
-                              files: DeviceFiles(shared: files, account: accountA))
+                              files: DeviceFiles(shared: files, account: accountA), nameConflictCopy: conflictCopyName)
+    }
+
+    /// Device B relaunched: a new store on B's Library.
+    func reopenB() throws -> CloudLibraryStore {
+        try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
+                              files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
     }
 }

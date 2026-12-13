@@ -38,6 +38,11 @@ extension FileRef {
     }
 }
 
+extension FileRef {
+    /// The UUID a valid FileRef is named by.
+    var uuid: UUID? { id.split(separator: "/").last.flatMap { UUID(uuidString: String($0.prefix(36))) } }
+}
+
 extension Work {
     /// Every file this Work references.
     var fileRefs: Set<FileRef> {

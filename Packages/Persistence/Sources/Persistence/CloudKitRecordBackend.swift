@@ -96,23 +96,30 @@ public actor CloudKitRecordBackend: RecordSyncBackend {
         }
     }
 
-    public func save(_ records: [WorkRecord]) async throws { try await write(records.map(RemoteEntry.record)) }
+    public func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {
+        try await write(records.map(RemoteEntry.record), onConflict: onConflict)
+    }
 
-    public func delete(_ tombstones: [Tombstone]) async throws { try await write(tombstones.map(RemoteEntry.tombstone)) }
+    public func delete(_ tombstones: [Tombstone]) async throws {
+        try await write(tombstones.map(RemoteEntry.tombstone)) { _ in }
+    }
 
-    private func write(_ entries: [RemoteEntry]) async throws {
+    private typealias ConflictHandler = @Sendable (WorkRecord) async throws -> Void
+
+    private func write(_ entries: [RemoteEntry], onConflict: ConflictHandler) async throws {
         guard !entries.isEmpty else { return }
         let assets = assetRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: assets) }
         for start in stride(from: 0, to: entries.count, by: Self.batchSize) {
             let batch = entries[start..<min(start + Self.batchSize, entries.count)]
-            try await perform { database in try await write(batch, to: database, assets: assets) }
+            try await perform { database in try await write(batch, to: database, assets: assets, onConflict: onConflict) }
         }
     }
 
     /// Saves each entry unless the server's record is newer; retries the ones that lost a race with another
     /// device's save and still win.
-    private func write(_ entries: ArraySlice<RemoteEntry>, to database: CKDatabase, assets: URL) async throws {
+    private func write(_ entries: ArraySlice<RemoteEntry>, to database: CKDatabase, assets: URL,
+                       onConflict: ConflictHandler) async throws {
         var pending: [CKRecord.ID: (entry: RemoteEntry, record: CKRecord)] = [:]
         for entry in entries {
             let record = CKRecord(recordType: RemoteEntry.recordType,
@@ -126,11 +133,18 @@ public actor CloudKitRecordBackend: RecordSyncBackend {
             var retry: [CKRecord.ID: (entry: RemoteEntry, record: CKRecord)] = [:]
             for (id, result) in saved {
                 guard case .failure(let error) = result else { continue }
-                guard CloudKitRecovery(error) == .resolveConflict, let server = (error as? CKError)?.serverRecord,
+                guard CloudKitRecovery(error) == .resolveConflict, var server = (error as? CKError)?.serverRecord,
                       let entry = pending[id]?.entry
                 else { throw error }
-                // The server's record is newer: leave it; the next fetch brings it to this device.
-                if let theirs = try? RemoteEntry(server), !entry.replaces(theirs) { continue }
+                // The record in a conflict error can come without its asset downloaded; a fetch brings it.
+                if case .record? = try? RemoteEntry(server), (server[RemoteEntry.Field.payload] as? CKAsset)?.fileURL == nil {
+                    server = try await database.record(for: id)
+                }
+                if let theirs = try? RemoteEntry(server) {
+                    if case .record = entry, case .record(let held) = theirs { try await onConflict(held) }
+                    // The server's record is newer: leave it.
+                    if !entry.replaces(theirs) { continue }
+                }
                 try entry.write(to: server, assetDirectory: assets)
                 retry[id] = (entry, server)
             }

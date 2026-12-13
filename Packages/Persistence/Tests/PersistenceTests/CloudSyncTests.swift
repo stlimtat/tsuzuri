@@ -735,11 +735,11 @@ import Testing
         struct Refused: Error, CustomStringConvertible { var description: String { "schema not deployed" } }
         struct RefusingRecords: RecordSyncBackend {
             func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges { throw Refused() }
-            func save(_ records: [WorkRecord]) async throws {}
+            func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Void) async throws {}
             func delete(_ tombstones: [Tombstone]) async throws {}
         }
         let store = try CloudLibraryStore(root: FileManager.default.temporaryDirectory.appending(path: "Refused-\(UUID())"),
-                                          records: RefusingRecords(), files: FakeUbiquitousFileContainer())
+                                          records: RefusingRecords(), files: FakeUbiquitousFileContainer(), nameConflictCopy: conflictCopyName)
         try await store.save(Work(kind: .book, title: "Kept", readingDirection: .leftToRight))
 
         await #expect(throws: Refused.self) { try await store.sync() }
