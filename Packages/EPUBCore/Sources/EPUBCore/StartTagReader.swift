@@ -227,9 +227,8 @@ struct StartTagReader {
             if character == 0x26,
                let semicolon = units[(offset + 1)..<value.upperBound].firstIndex(where: { $0 != 0x23 && !Self.isNameUnit($0) }),
                units[semicolon] == 0x3B {
-                // Only a whole reference decodes to one character, whose first UTF-16 unit tells a delimiter apart.
-                let decoded = Self.decodeReferences(string(offset..<(semicolon + 1)))
-                if decoded.unicodeScalars.count == 1, let unit = decoded.utf16.first { (character, end) = (unit, semicolon + 1) }
+                // The first UTF-16 unit of what it stands for tells a delimiter apart.
+                if let unit = Self.decodeReference(string((offset + 1)..<semicolon))?.utf16.first { (character, end) = (unit, semicolon + 1) }
             }
             if character == 0x23 || character == 0x3F { break }
             if character == 0x2F {
@@ -257,13 +256,24 @@ struct StartTagReader {
     /// The text with `&amp;`-style and numeric character references decoded; anything else is kept as written.
     static func decodeReferences(_ text: String) -> String {
         guard text.contains("&") else { return text }
-        let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'"]
         return text.replacing(/&(#[xX][0-9A-Fa-f]+|#[0-9]+|[A-Za-z]+);/) { match in
-            let reference = String(match.output.1)
-            if let value = named[reference] { return value }
-            let number = reference.hasPrefix("#x") || reference.hasPrefix("#X")
-                ? UInt32(reference.dropFirst(2), radix: 16) : UInt32(reference.dropFirst(), radix: 10)
-            return number.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.output.0)
+            decodeReference(String(match.output.1)) ?? String(match.output.0)
         }
+    }
+
+    /// What a reference, written without its `&` and `;`, stands for: one character, or nil when XML doesn't predefine
+    /// the name or the number is no character.
+    private static func decodeReference(_ reference: String) -> String? {
+        switch reference {
+        case "amp": return "&"
+        case "lt": return "<"
+        case "gt": return ">"
+        case "quot": return "\""
+        case "apos": return "'"
+        default: break
+        }
+        guard reference.hasPrefix("#") else { return nil }
+        let isHex = reference.hasPrefix("#x") || reference.hasPrefix("#X")
+        return UInt32(reference.dropFirst(isHex ? 2 : 1), radix: isHex ? 16 : 10).flatMap(Unicode.Scalar.init).map { String(Character($0)) }
     }
 }
