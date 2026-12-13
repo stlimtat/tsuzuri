@@ -11,7 +11,7 @@ We rejected merging the two versions (there is no per-entity merge for an EPUB) 
 
 ## Consequences
 - **The copy has files of its own.** It gets the losing version's EPUB and cover under new file names. #53 first said the copy should name the losing version's files, but the other device doesn't know of the copy yet, and its next save removes those files from iCloud, leaving a copy that never opens. The Lead chose this on 2026-12-13. The cost is that a device whose save wins downloads the other version's files before its upload replaces them.
-- **If the other version's files haven't reached iCloud yet, the copy shares them,** both the EPUB and the cover. That happens when a record syncs faster than its EPUB. Waiting instead could hold up this device's uploads for good. Such a copy still can't open if the other device saves again before it hears of the copy.
+- **If the other version's files haven't reached iCloud yet, the copy shares them,** both the EPUB and the cover. That happens when a record syncs faster than its EPUB. Waiting instead could hold up this device's uploads for good. Such a copy still can't open if another device saves that book again, or deletes it, before it hears of the copy.
 - **If the other version can't be read for another reason,** such as a failed download or a record iCloud won't bring in full, that book's save waits and the sync reports why. Other Works still sync.
 - A copy that shares files is stamped 1 ms before the version it keeps, so the same copy made by a third device with files of its own wins over it.
 - A replaced file leaves iCloud only once no save or delete is waiting to upload. Until then iCloud's record can still name it.
