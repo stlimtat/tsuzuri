@@ -198,9 +198,9 @@ import Testing
     }
 
     /// CloudKit holds no payload at all: there is no version to keep, and waiting for one would be waiting for good.
-    @Test func aRecordThatHasNoPayloadIsReplaced() async throws {
+    @Test(arguments: [10.0, -10]) func aRecordThatHasNoPayloadIsReplacedEvenByAnOlderSave(_ seconds: Double) async throws {
         let empty = try ckRecord(held, payload: .absent)
-        let settled = try await RemoteEntry.settle([(mine(10), empty)], assetDirectory: assets, refetch: { _ in empty }) { _ in true }
+        let settled = try await RemoteEntry.settle([(mine(seconds), empty)], assetDirectory: assets, refetch: { _ in empty }) { _ in true }
         #expect(settled.unread.isEmpty)
         #expect(settled.retry.count == 1)
     }

@@ -15,7 +15,8 @@ We rejected merging the two versions (there is no per-entity merge for an EPUB) 
 - **If the other version can't be read for another reason,** such as a failed download or a record iCloud won't bring in full, that book's save waits and the sync reports why. Other Works still sync.
 - A copy that shares files is stamped 1 ms before the version it keeps, so the same copy made by a third device with files of its own wins over it.
 - A replaced file leaves iCloud only once no save or delete is waiting to upload. Until then iCloud's record can still name it.
-- A file is therefore removed only when no Work names it, not just when one Work stops naming it.
+- A file is therefore removed only when no Work on this device names it, not just when one Work stops naming it.
+- Sync clears a losing version's files from iCloud only for books, because every book save writes a new EPUB and cover. A comic's saves share files, so a later save on a device that hasn't synced can still need them.
 - **The copy's ID is the UUID of the losing version's EPUB file.** A sync that is retried, or two devices that both notice the same conflict, make the same Work instead of two.
 - `RecordSyncBackend.save` must hand over the record it is about to replace, or lose to, before it acts on it. The copy is uploaded at that point, so no device hears of the winner before the copy.
 - An extra copy is possible, holding a version its own device has already moved on from: when that device saves again before it hears of the conflict, or when an upload landed but its reply was lost. Keeping one version too many is the safe side to err on.

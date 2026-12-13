@@ -13,6 +13,11 @@ extension Work {
             && myBase != theirs.fileRef && !history.contains(theirs.fileRef)
     }
 
+    /// Whether the files of a version that lost can leave iCloud once no Work here names them. Every save of a book writes
+    /// files of its own, so no other version can need them. A comic's saves keep most of its files, so another device may
+    /// have built a later one, still unknown here, from the version that lost.
+    var hasFilesOfItsOwn: Bool { kind == .book }
+
     /// The ID of the conflict copy that keeps this version: its EPUB file's UUID, so however often or wherever the same
     /// conflict is noticed, the copy is the same Work. Nil without an EPUB.
     var conflictCopyID: Work.ID? { sources.first?.fileRef.uuid }

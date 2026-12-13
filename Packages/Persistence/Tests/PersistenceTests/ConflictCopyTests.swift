@@ -379,6 +379,45 @@ import Testing
         try await scene.expectBothKept(winner: onB, loser: onA)
     }
 
+    /// C renamed A's version of a comic, with the page A added, before it heard that B's had won. C's wins in turn, so the
+    /// page must still be in iCloud, whether B's upload replaced A's record or A had yet to hear that its own had landed.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aComicsPagesOutliveAVersionThatLost(replyLost: Bool) async throws {
+        let devices = try TwoDevices()
+        let (a, b, c) = (devices.a, devices.b, try devices.addDevice())
+        let original = comic(title: "Akira", pageImage: try await a.store(file: tempFile("page", ext: "png"), kind: .pageImage),
+                             source: try await a.store(file: tempFile("cbz", ext: "cbz"), kind: .source))
+        try await a.save(original)
+        for device in [a, b, c] { try await device.sync() }
+        func saved(_ work: Work, as title: String, at seconds: TimeInterval) -> Work {
+            var saved = work
+            saved.title = title
+            saved.updatedAt = original.updatedAt.addingTimeInterval(seconds)
+            return saved
+        }
+        var onA = saved(original, as: "from A", at: 10)
+        onA.chapters[0].pages.append(Page(imageRef: try await a.store(file: tempFile("added", ext: "png"), kind: .pageImage),
+                                          pixelSize: PixelSize(width: 10, height: 10), index: 1, origin: .sourceEntry("2.png")))
+        try await a.save(onA)
+        if replyLost {
+            await devices.records.failNextSaveAfterItLands()
+            await #expect(throws: ICloudError.accountUnavailable) { try await a.sync() }
+        } else {
+            try await a.sync()
+        }
+        try await c.sync()
+        try await c.save(saved(onA, as: "from C", at: 30))
+        try await b.save(saved(original, as: "from B", at: 20))
+
+        for _ in 0..<2 { for device in [b, a, c] { try await device.sync() } }
+
+        for device in [a, b, c] {
+            let work = try #require(try await device.works(kind: nil).first)
+            #expect(work.title == "from C")
+            #expect(work.fileRefs == onA.fileRefs)
+            for ref in work.fileRefs { _ = try await device.fileURL(for: ref) }
+        }
+    }
+
     /// iCloud won't give up the version B's save would replace, so that save waits; B's other saves and deletes don't.
     @Test(.timeLimit(.minutes(1))) func aVersionICloudWontGiveUpHoldsUpOnlyThatBook() async throws {
         let scene = try await Scene()

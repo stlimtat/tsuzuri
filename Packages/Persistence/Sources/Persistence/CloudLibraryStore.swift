@@ -92,7 +92,8 @@ public actor CloudLibraryStore: LibraryStore {
 
     public func works(kind: WorkKind?) async throws -> [Work] { try await local.works(kind: kind) }
     /// Drops a save of a deleted Work unless it is later than the delete.
-    /// A save of a book must be more than 1 ms later than the version it replaces: see `Work.conflictCopy`.
+    /// A save of a book must name a new EPUB and cover, not the replaced version's (see `Work.hasFilesOfItsOwn`), and be
+    /// more than 1 ms later than that version (see `Work.conflictCopy`).
     public func save(_ work: Work) async throws {
         if let deletedAt = deletions[work.id], work.updatedAt <= deletedAt { return }
         saving.insert(work.id)
@@ -246,11 +247,11 @@ public actor CloudLibraryStore: LibraryStore {
             case .concurrent(let mine):
                 try await keepCopy(of: mine)
                 kept = mine
-            case .applied(let unnamed):
+            case .applied(let removable):
                 try updateOutbox {
                     $0.dequeue(id, ifStill: queued)
                     // A waiting save that lost can have reached iCloud, files first, and no other device knows of them.
-                    if history != nil { $0.queueRemoval(of: unnamed) }
+                    if history != nil { $0.queueRemoval(of: removable) }
                 }
                 return (false, kept?.conflictCopyID)
             case .superseded: return (true, nil)
@@ -285,7 +286,7 @@ public actor CloudLibraryStore: LibraryStore {
                 copy = theirs.conflictCopyID
             }
             // Also when it isn't kept, as when both are the same conflict copy, each with files of its own.
-            try await removeUnnamed(theirs.fileRefs)
+            if theirs.hasFilesOfItsOwn { try await removeUnnamed(theirs.fileRefs) }
         }
         guard let copy, let work = try await local.work(copy) else { return }
         try await uploadFiles(outbox.files.intersection(work.fileRefs))
@@ -459,8 +460,8 @@ extension WorkRecord {
 
 extension LocalLibraryStore {
     enum Applied {
-        /// Applied, and these files of the version it replaced are named by no Work any more.
-        case applied(unnamed: Set<FileRef>)
+        /// Applied, and these files of the version it replaced can leave iCloud too.
+        case applied(removable: Set<FileRef>)
         case superseded, deleted(at: Date)
         /// Nothing was applied: this local version loses to the incoming one, was saved concurrently and isn't kept yet.
         case concurrent(Work)
@@ -480,7 +481,9 @@ extension LocalLibraryStore {
             return .concurrent(mine)
         }
         try incoming.payload.write(to: layout.recordURL(incoming.workID), options: [.atomic, .completeFileProtection])
-        return .applied(unnamed: try mine.map { try deleteUnnamed($0.fileRefs) } ?? [])
+        guard let mine else { return .applied(removable: []) }
+        let unnamed = try deleteUnnamed(mine.fileRefs)
+        return .applied(removable: mine.hasFilesOfItsOwn ? unnamed : [])
     }
 
     /// Deletes the local copy and its files if the tombstone covers it, in one step so no local save lands

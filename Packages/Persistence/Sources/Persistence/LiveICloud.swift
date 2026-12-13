@@ -160,6 +160,8 @@ extension RemoteEntry {
     /// Whether this entry is saved over `held`. A held record is first handed to `onConflict`, which returns false to leave it.
     private func goesOver(_ held: RemoteEntry, onConflict: (WorkRecord) async throws -> Bool) async throws -> Bool {
         if case .record = self, case .record(let record) = held, try await !onConflict(record) { return false }
+        // A record with no payload holds no version, whatever its date.
+        if case .record = self, case .record(let record) = held, record.payload.isEmpty { return true }
         return replaces(held)
     }
 }
