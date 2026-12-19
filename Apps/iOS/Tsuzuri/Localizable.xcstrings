@@ -355,6 +355,7 @@
         }
       }
     },
+    "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.": {},
     "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells EPUBs without DRM.": {},
     "This EPUB uses a version Tsuzuri can’t open. Tsuzuri opens EPUB 2 and EPUB 3 books.": {},
     "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.": {},

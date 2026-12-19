@@ -252,10 +252,7 @@ final class BookEditor {
             // A version the Library screen hasn't heard of yet: read it, so the next Save keeps it as a conflict copy. The
             // user is told each time, as this Save did nothing.
             try? await library.reload()
-            if let current = library.work(id), current != work {
-                newerVersion = current
-                toldOfNewerVersion = true
-            }
+            if let current = library.work(id), current != work { fallBehind(current) }
             notice = error
         }
     }
