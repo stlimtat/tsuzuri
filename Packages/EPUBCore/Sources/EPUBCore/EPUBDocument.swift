@@ -104,6 +104,21 @@ public struct EPUBDocument: Sendable {
         return try currentBytes(of: path)
     }
 
+    /// Whether the entry at `path` has the same bytes here as in `other`, which an earlier or later value of this
+    /// document can be; true when neither has it. An entry neither value replaced isn't read when both were opened
+    /// from the same file.
+    public func contentsMatch(of path: String, in other: EPUBDocument) -> Bool {
+        let (here, there) = (entries.contains(path), other.entries.contains(path))
+        guard here, there else { return here == there }
+        if source == other.source, !hasNewBytes(path), !other.hasNewBytes(path) { return sources[path] == other.sources[path] }
+        return (try? currentBytes(of: path)) == (try? other.currentBytes(of: path))
+    }
+
+    /// The entry's bytes aren't those of its source entry as they are.
+    private func hasNewBytes(_ path: String) -> Bool {
+        path == packagePath || replaced[path] != nil || revision.cover?.path == path || revision.fonts[path] != nil
+    }
+
     public func data(for item: ManifestItem) throws(EPUBError) -> Data {
         guard let path = item.path else { throw .archive(.entryNotFound(item.href)) }
         return try contents(of: path)
