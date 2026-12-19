@@ -28,9 +28,6 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case notSaved
     /// The copy to share could not be written, as when the device is out of space.
     case notShared
-    /// The version from another device that a save keeps as a conflict copy isn't on this device, and iCloud can't
-    /// be reached.
-    case otherVersionUnavailable
 
     /// Why EPUBCore refused a metadata edit.
     init(refusal error: EPUBError) {
@@ -68,8 +65,6 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
             String(localized: "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.")
         case .notShared:
             String(localized: "Tsuzuri couldn’t make a copy of this Work to share. Make sure this device has enough free storage, then try again.")
-        case .otherVersionUnavailable:
-            String(localized: "The version from your other device isn’t on this device yet and couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy. Check your connection, then try again.")
         }
     }
 
@@ -180,20 +175,26 @@ enum BookFile {
     }
 
     /// Stores `version` as its conflict copy, with copies of its files, unless the Library has that copy already, as when
-    /// a sync kept it. Returns the files it stored. A save that fails after this leaves the copy, which a retry reuses.
+    /// a sync kept it. Returns the files it stored. When the version's files can't be read, as before they reached
+    /// iCloud, the copy shares them, as a sync's does (ADR 0010). A save that fails after this leaves the copy, which a
+    /// retry reuses.
     private static func keepCopy(of version: Work, in store: any LibraryStore, at now: Date) async throws -> Set<FileRef> {
         guard let id = version.conflictCopyID, try await !store.works(kind: nil).contains(where: { $0.id == id }) else {
             return []
         }
+        let name = conflictCopyName(version.title)
         var files: [FileRef: FileRef] = [:]
         do {
             for ref in version.bookFiles.sorted(by: { $0.id < $1.id }) {
                 let kind: FileKind = version.book?.cover == ref ? .cover : .source
-                let file: URL
-                do { file = try await store.fileURL(for: ref) } catch { throw BookProblem.otherVersionUnavailable }
+                guard let file = try? await store.fileURL(for: ref) else {
+                    for ref in files.values { try? await store.removeFile(ref) }
+                    try await store.save(version.conflictCopy(id: id, title: name, at: now, files: [:]))
+                    return []
+                }
                 files[ref] = try await store.store(file: file, kind: kind)
             }
-            try await store.save(version.conflictCopy(id: id, title: conflictCopyName(version.title), at: now, files: files))
+            try await store.save(version.conflictCopy(id: id, title: name, at: now, files: files))
         } catch {
             for ref in files.values { try? await store.removeFile(ref) }
             throw error

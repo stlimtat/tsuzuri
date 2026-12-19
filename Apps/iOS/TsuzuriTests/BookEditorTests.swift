@@ -591,7 +591,9 @@ import Testing
 
         editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
         await editor.libraryChanged()
-        try await Task.sleep(for: .milliseconds(100))
+        // A reload started on the way would be running by now: it sets `isReloading` before its first wait.
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!editor.isReloading && editor.newerVersion != nil)
         #expect(editor.metadata.title == "The Sign of the Four", "the form doesn't change under the user's typing")
 
         editor.endTyping()
@@ -684,6 +686,71 @@ import Testing
         await editor.save()
         let titles = try await opened.store.works(kind: nil).map(\.title).sorted()
         #expect(titles == [BookFile.conflictCopyName("The Sign of the Four"), "Mine"].sorted())
+    }
+
+    /// Review #64: a third version that reaches the Library after the user was told of the second, before the Library
+    /// screen hears of it, makes Save say so again, not do nothing.
+    @Test func aSaveThatMeetsAThirdVersionSaysSo() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit { $0.title = "Mine" }
+        try await replace(opened) { $0.title = "First" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        #expect(editor.notice == .changedElsewhere)
+        editor.notice = nil
+
+        try await replace(opened) { $0.title = "Second" }
+        await editor.save()
+        #expect(editor.notice == .changedElsewhere)
+        #expect(editor.metadata.title == "Mine" && editor.hasUnsavedChanges)
+
+        await editor.save()
+        let titles = try await opened.store.works(kind: nil).map(\.title).sorted()
+        #expect(titles == [BookFile.conflictCopyName("Second"), "Mine"].sorted())
+    }
+
+    /// Review #64: undo and redo wait while a save writes, so the saved version is the one on screen.
+    @Test(.timeLimit(.minutes(1))) func undoWaitsWhileASaveWrites() async throws {
+        let root = emptyLibraryRoot()
+        let local = try LocalLibraryStore(root: root)
+        await libraryModel(local, root: root).importEPUBs([epubFixture("epub3-calibre")])
+        let store = GatedSaveStore(local: local)
+        let model = libraryModel(store, root: root)
+        try await model.reload()
+        let editor = BookEditor(try #require(model.works.first).id, in: model)
+        await editor.open()
+        editor.edit { $0.title = "One" }
+        editor.edit { $0.title = "Two" }
+
+        let saving = Task { await editor.save() }
+        await store.waitForSave()
+        editor.undo()
+        #expect(editor.metadata.title == "Two")
+        editor.redo()
+        await store.letSaveFinish()
+        await saving.value
+        #expect(editor.metadata.title == "Two" && !editor.hasUnsavedChanges)
+        #expect(try #require(model.works.first).title == "Two")
+    }
+
+    /// Review #64: a Work whose EPUB isn't one opens as unavailable.
+    @Test func aDamagedEPUBSaysSo() async throws {
+        let root = emptyLibraryRoot()
+        let local = try LocalLibraryStore(root: root)
+        let model = libraryModel(local, root: root)
+        await model.importEPUBs([epubFixture("epub3-calibre")])
+        var work = try #require(try await local.works(kind: nil).first)
+        let junk = URL.temporaryDirectory.appending(path: "junk-\(UUID()).epub")
+        try Data("not an EPUB".utf8).write(to: junk)
+        work.sources[0].fileRef = try await local.store(file: junk, kind: .source)
+        try await local.save(work)
+        try await model.reload()
+
+        let editor = BookEditor(work.id, in: model)
+        await editor.open()
+        #expect(editor.state == .unavailable(.damaged))
+        #expect(editor.session == nil)
     }
 
     /// A book open in the editor on a Library whose file reads the test can hold, and a way to save another device's

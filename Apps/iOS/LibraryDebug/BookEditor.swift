@@ -37,7 +37,7 @@ final class BookEditor {
     /// The Work as the session's EPUB was opened or last saved.
     private var work: Work?
     private(set) var session: BookEditingSession?
-    private var isReloading = false
+    private(set) var isReloading = false
     /// The Library's Works changed while a reload was reading the book, so what it shows may be older already.
     private var changedWhileReloading = false
 
@@ -65,13 +65,11 @@ final class BookEditor {
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
     func edit(typingIn field: MetadataField? = nil, _ change: (inout BookMetadata) -> Void) {
-        session?.edit(typingIn: field) { change(&$0.metadata) }
-        followNewerVersion()
+        changeSession { $0.edit(typingIn: field) { change(&$0.metadata) } }
     }
 
     func endTyping() {
-        session?.endTyping()
-        followNewerVersion()
+        changeSession { $0.endTyping() }
     }
 
     /// Takes the review's chosen fields, as one edit that undoes whole.
@@ -81,14 +79,12 @@ final class BookEditor {
 
     func undo() {
         guard !isSaving else { return }
-        session?.undo()
-        followNewerVersion()
+        changeSession { $0.undo() }
     }
 
     func redo() {
         guard !isSaving else { return }
-        session?.redo()
-        followNewerVersion()
+        changeSession { $0.redo() }
     }
 
     // MARK: ISBNs
@@ -138,8 +134,7 @@ final class BookEditor {
     var isSeriesNumberInvalid: Bool { session?.form.isSeriesNumberInvalid ?? false }
 
     func setSeriesNumber(_ text: String) {
-        session?.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) }
-        followNewerVersion()
+        changeSession { $0.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) } }
     }
 
     // MARK: Cover
@@ -254,9 +249,14 @@ final class BookEditor {
                 notice = error
                 return
             }
-            // A version the Library screen hasn't heard of yet: read it, so the next Save keeps it as a conflict copy.
+            // A version the Library screen hasn't heard of yet: read it, so the next Save keeps it as a conflict copy. The
+            // user is told each time, as this Save did nothing.
             try? await library.reload()
-            if let current = library.work(id), current != work { fallBehind(current) } else { notice = error }
+            if let current = library.work(id), current != work {
+                newerVersion = current
+                toldOfNewerVersion = true
+            }
+            notice = error
         }
     }
 
@@ -294,6 +294,13 @@ final class BookEditor {
         toldOfNewerVersion = true
     }
 
+    /// Makes a change in the session, then follows a newer version that waits.
+    private func changeSession(_ change: (BookEditingSession) -> Void) {
+        guard let session else { return }
+        change(session)
+        followNewerVersion()
+    }
+
     /// After an edit while a newer version waits: brings it in once the edits have gone back to the saved book, by undo
     /// or by typing, and the user isn't typing in a field; or tells the user of it once there are edits to keep.
     private func followNewerVersion() {
@@ -326,19 +333,26 @@ final class BookEditor {
         }
     }
 
-    private func openSession() async throws(BookProblem) -> (work: Work, session: BookEditingSession) {
+    /// A version of the Work, and a session on a copy of its EPUB.
+    private struct OpenedSession {
+        let work: Work
+        let session: BookEditingSession
+    }
+
+    private func openSession() async throws(BookProblem) -> OpenedSession {
         let (work, file) = try await library.editingCopy(of: id)
         let directory = file.deletingLastPathComponent()
         do {
             let document = try EPUBDocument(contentsOf: file)
-            return (work, BookEditingSession(document: document, base: work.sources[0].fileRef, owning: directory))
+            return OpenedSession(work: work,
+                                 session: BookEditingSession(document: document, base: work.sources[0].fileRef, owning: directory))
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw .damaged
         }
     }
 
-    private func show(_ opened: (work: Work, session: BookEditingSession)) {
+    private func show(_ opened: OpenedSession) {
         work = opened.work
         session = opened.session
         newerVersion = nil

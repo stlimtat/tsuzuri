@@ -334,17 +334,24 @@ import Testing
         #expect(try await store.isDownloaded(theirs.sources[0].fileRef), "the copy the sync kept names this file")
     }
 
-    /// QA #64: when the version to keep can't be read, as offline before it downloaded, Save says so, not "no space".
-    @Test func aVersionToKeepThatCantBeReadIsUnavailable() async throws {
+    /// ADR 0010: when the version to keep can't be read, as offline before its EPUB reached iCloud, the copy shares its
+    /// files, as a sync's does, so Save still writes the edits.
+    @Test func aVersionToKeepThatCantBeReadIsKeptSharingItsFiles() async throws {
         let (store, model, work) = try await library()
         let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
         var theirs = try await theirs(of: work, in: store, title: "Theirs")
-        theirs.sources[0].fileRef = FileRef("source/\(UUID().uuidString).epub")
+        let missing = FileRef("source/\(UUID().uuidString).epub")
+        theirs.sources[0].fileRef = missing
         try await store.save(theirs)
         let stored = try #require(try await store.works(kind: nil).first)
 
-        await #expect(throws: BookProblem.otherVersionUnavailable) { try await model.save(book, replacing: stored) }
-        #expect(try await store.works(kind: nil) == [stored])
+        let saved = try await model.save(book, replacing: stored)
+        let works = try await store.works(kind: nil)
+        #expect(works.count == 2)
+        let copy = try #require(works.first { $0.id != saved.work.id })
+        #expect(copy.title == BookFile.conflictCopyName("Theirs"))
+        #expect(copy.sources[0].fileRef == missing)
+        #expect(copy.updatedAt < saved.work.updatedAt)
     }
 
     /// A version that arrived after the one the user was told of isn't saved over.
@@ -391,7 +398,7 @@ import Testing
     @Test func everyProblemExplainsItself() {
         let problems: [BookProblem] = [
             .fileUnavailable, .damaged, .deleted, .changedElsewhere, .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID,
-            .invalidCover, .notEditable, .notSaved, .notShared, .otherVersionUnavailable,
+            .invalidCover, .notEditable, .notSaved, .notShared,
         ]
         #expect(Set(problems.map(\.localizedDescription)).count == problems.count)
         for problem in problems { #expect(problem.localizedDescription == problem.explanation) }
