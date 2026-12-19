@@ -343,7 +343,7 @@ import Testing
         try await store.save(theirs)
         let stored = try #require(try await store.works(kind: nil).first)
 
-        await #expect(throws: BookProblem.fileUnavailable) { try await model.save(book, replacing: stored) }
+        await #expect(throws: BookProblem.otherVersionUnavailable) { try await model.save(book, replacing: stored) }
         #expect(try await store.works(kind: nil) == [stored])
     }
 
@@ -391,7 +391,7 @@ import Testing
     @Test func everyProblemExplainsItself() {
         let problems: [BookProblem] = [
             .fileUnavailable, .damaged, .deleted, .changedElsewhere, .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID,
-            .invalidCover, .notEditable, .notSaved, .notShared,
+            .invalidCover, .notEditable, .notSaved, .notShared, .otherVersionUnavailable,
         ]
         #expect(Set(problems.map(\.localizedDescription)).count == problems.count)
         for problem in problems { #expect(problem.localizedDescription == problem.explanation) }

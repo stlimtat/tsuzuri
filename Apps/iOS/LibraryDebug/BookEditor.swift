@@ -65,7 +65,10 @@ final class BookEditor {
         reloadIfNothingIsLost()
     }
 
-    func endTyping() { session?.endTyping() }
+    func endTyping() {
+        session?.endTyping()
+        reloadIfNothingIsLost()
+    }
 
     /// Takes the review's chosen fields, as one edit that undoes whole.
     func apply(_ review: MetadataReview) {
@@ -264,7 +267,14 @@ final class BookEditor {
             return
         }
         guard current != work else { return }
-        if !hasUnsavedChanges { await reload() } else if current != newerVersion { fallBehind(current) }
+        if hasUnsavedChanges {
+            if current != newerVersion { fallBehind(current) }
+        } else if session?.isTypingInAField == true {
+            // Nothing would be lost, but the form doesn't change under the user's typing: it waits for `endTyping`.
+            newerVersion = current
+        } else {
+            await reload()
+        }
     }
 
     /// Keeps the unsaved edits over `current`, a version from elsewhere, and tells the user the first time.
@@ -273,9 +283,10 @@ final class BookEditor {
         newerVersion = current
     }
 
-    /// Brings in the newer version once edits have gone back to the saved book, by undo or by typing.
+    /// Brings in the newer version once edits have gone back to the saved book, by undo or by typing, and the user isn't
+    /// typing in a field.
     private func reloadIfNothingIsLost() {
-        guard newerVersion != nil, !hasUnsavedChanges, !isReloading else { return }
+        guard newerVersion != nil, !hasUnsavedChanges, !isReloading, session?.isTypingInAField != true else { return }
         Task { await reload() }
     }
 

@@ -590,8 +590,29 @@ import Testing
         await editor.libraryChanged()
 
         editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
+        await editor.libraryChanged()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(editor.metadata.title == "The Sign of the Four", "the form doesn't change under the user's typing")
+
+        editor.endTyping()
         try await waitUntil { editor.metadata.title == "Theirs" }
         #expect(editor.newerVersion == nil && !editor.hasUnsavedChanges)
+    }
+
+    /// A newer version that lands while the user types a field back to its saved value waits for the typing to end.
+    @Test func aNewerVersionWaitsForTypingToEnd() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit(typingIn: .title) { $0.title = "Mine" }
+        editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        #expect(editor.metadata.title == "The Sign of the Four")
+        #expect(editor.notice == nil, "nothing would be lost, so nothing to tell")
+
+        editor.endTyping()
+        try await waitUntil { editor.metadata.title == "Theirs" }
     }
 
     /// Edits that went from the session some other way than the form, such as a file's typing undo, bring it in when the
