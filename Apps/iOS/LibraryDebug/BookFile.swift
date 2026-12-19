@@ -162,7 +162,7 @@ enum BookFile {
             saved = OpenBook(work: work, document: document)
         } catch {
             await removeUnnamed(added, in: store)
-            throw .notSaved
+            throw error as? BookProblem ?? .notSaved
         }
 
         // The store drops a save of a Work deleted elsewhere without an error, so only a read shows whether it was kept.
@@ -184,7 +184,9 @@ enum BookFile {
         do {
             for ref in version.bookFiles.sorted(by: { $0.id < $1.id }) {
                 let kind: FileKind = version.book?.cover == ref ? .cover : .source
-                files[ref] = try await store.store(file: try await store.fileURL(for: ref), kind: kind)
+                let file: URL
+                do { file = try await store.fileURL(for: ref) } catch { throw BookProblem.fileUnavailable }
+                files[ref] = try await store.store(file: file, kind: kind)
             }
             try await store.save(version.conflictCopy(id: id, title: conflictCopyName(version.title), at: now, files: files))
         } catch {

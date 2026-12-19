@@ -580,6 +580,39 @@ import Testing
         #expect(editor.newerVersion == nil && !editor.canUndo && !editor.hasUnsavedChanges)
     }
 
+    /// QA #64: edits typed back to the saved values, without undo, also bring in the newer version.
+    @Test func typingEditsBackBringsInTheNewerVersion() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit(typingIn: .title) { $0.title = "Mine" }
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
+        try await waitUntil { editor.metadata.title == "Theirs" }
+        #expect(editor.newerVersion == nil && !editor.hasUnsavedChanges)
+    }
+
+    /// Edits that went from the session some other way than the form, such as a file's typing undo, bring it in when the
+    /// Library is next looked at.
+    @Test func aCleanSessionBehindANewerVersionReloadsWhenTheLibraryIsLookedAt() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        let session = try #require(editor.session)
+        let path = try #require(session.document.spine.items.first?.item.path)
+        let text = try #require(session.buffer(path)?.text)
+        session.type(text + "x", in: path)
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        #expect(editor.newerVersion != nil)
+
+        session.undoTyping(in: path)
+        await editor.libraryChanged()
+        #expect(editor.metadata.title == "Theirs" && editor.newerVersion == nil)
+    }
+
     /// The other device's version arrives before the Library screen has heard of it: nothing is saved over it, the edits
     /// stay, and the next Save keeps it as a conflict copy.
     @Test func savingOverAVersionNotYetSeenKeepsTheEditsAndSaysSo() async throws {

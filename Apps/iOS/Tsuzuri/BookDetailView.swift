@@ -56,6 +56,8 @@ struct BookDetailView: View {
         .toolbar { toolbar }
         .task { await editor.open() }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
+        // Edits gone back to the saved book bring in a newer version that waits.
+        .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }
         .onChange(of: focus) { editor.endTyping() }
         .alert("Discard your unsaved changes?", isPresented: $confirmingDiscard) {
             Button("Discard Changes", role: .destructive) { dismiss() }

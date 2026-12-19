@@ -62,6 +62,7 @@ final class BookEditor {
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
     func edit(typingIn field: MetadataField? = nil, _ change: (inout BookMetadata) -> Void) {
         session?.edit(typingIn: field) { change(&$0.metadata) }
+        reloadIfNothingIsLost()
     }
 
     func endTyping() { session?.endTyping() }
@@ -80,6 +81,7 @@ final class BookEditor {
     func redo() {
         guard !isSaving else { return }
         session?.redo()
+        reloadIfNothingIsLost()
     }
 
     // MARK: ISBNs
@@ -128,7 +130,10 @@ final class BookEditor {
     var seriesNumberText: String { session?.form.seriesNumberText ?? "" }
     var isSeriesNumberInvalid: Bool { session?.form.isSeriesNumberInvalid ?? false }
 
-    func setSeriesNumber(_ text: String) { session?.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) } }
+    func setSeriesNumber(_ text: String) {
+        session?.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) }
+        reloadIfNothingIsLost()
+    }
 
     // MARK: Cover
 
@@ -258,8 +263,8 @@ final class BookEditor {
             notice = .deleted
             return
         }
-        guard current != work, current != newerVersion else { return }
-        if hasUnsavedChanges { fallBehind(current) } else { await reload() }
+        guard current != work else { return }
+        if !hasUnsavedChanges { await reload() } else if current != newerVersion { fallBehind(current) }
     }
 
     /// Keeps the unsaved edits over `current`, a version from elsewhere, and tells the user the first time.
@@ -268,9 +273,9 @@ final class BookEditor {
         newerVersion = current
     }
 
-    /// Brings in the newer version once undo has taken away every unsaved edit.
+    /// Brings in the newer version once edits have gone back to the saved book, by undo or by typing.
     private func reloadIfNothingIsLost() {
-        guard newerVersion != nil, !hasUnsavedChanges else { return }
+        guard newerVersion != nil, !hasUnsavedChanges, !isReloading else { return }
         Task { await reload() }
     }
 
