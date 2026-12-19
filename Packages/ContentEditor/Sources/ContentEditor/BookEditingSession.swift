@@ -157,6 +157,7 @@ public final class BookEditingSession {
         next.operation = newOperation()
         reloadChangedBuffers(in: &next, paths: Array(next.buffers.keys))
         push(next)
+        typingField = nil
         return result
     }
 

@@ -64,6 +64,19 @@ import Testing
         #expect(session.metadata.title == "羅生門")
     }
 
+    /// QA #64: typing in a field after a file operation is a step of its own, not part of the one before it.
+    @Test func fieldTypingAfterAFileOperationIsItsOwnStep() throws {
+        let session = BookEditingSession(try Fixture.open())
+        session.edit(typingIn: .title) { $0.metadata.title = "abc" }
+        let item = try #require(session.document.spine.items.first)
+        try session.change { _ = try $0.addSpineItem(after: item) }
+        #expect(!session.isTypingInAField)
+        session.edit(typingIn: .title) { $0.metadata.title = "abcd" }
+        session.undo()
+        #expect(session.metadata.title == "abc")
+        #expect(session.document.spine.items.count == 2, "the added file stays")
+    }
+
     @Test func typingUndoIsPerFileAndSurvivesSwitchingFiles() throws {
         let session = BookEditingSession(try Fixture.open())
         let chapter = try #require(session.text(of: Fixture.chapter))
