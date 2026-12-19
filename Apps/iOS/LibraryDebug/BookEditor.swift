@@ -32,7 +32,7 @@ final class BookEditor {
     /// A newer version waits while there are unsaved edits, which a save writes beside it.
     var isBehindWithEdits: Bool { newerVersion != nil && hasUnsavedChanges }
 
-    private let id: Work.ID
+    let id: Work.ID
     private let library: LibraryModel
     /// The Work as the session's EPUB was opened or last saved.
     private var work: Work?

@@ -72,12 +72,17 @@ struct BookContentView: View {
         }
     }
 
-    /// Where the file at `path` is in `new`: the same path, or for a reading-order file the path of the same item.
+    /// Where the file at `path` is in `new`: the same path, or for a reading-order file the same item, or the file that
+    /// took its place in the reading order, as a renamed file does whose item is named after it.
     static func follow(_ path: String?, from old: BookFiles, to new: BookFiles) -> String? {
         guard let path else { return nil }
         if new.contains(path) { return path }
         guard let id = old.file(path)?.spineItem?.item.id else { return nil }
-        return new.groups.lazy.flatMap(\.files).first { $0.spineItem?.item.id == id }?.path
+        if let same = new.files(in: .readingOrder).first(where: { $0.spineItem?.item.id == id }) { return same.path }
+        let (before, after) = (old.files(in: .readingOrder), new.files(in: .readingOrder))
+        guard before.count == after.count, let index = before.firstIndex(where: { $0.path == path }),
+              !old.contains(after[index].path) else { return nil }
+        return after[index].path
     }
 }
 
@@ -412,6 +417,7 @@ private struct PictureFile: View {
 
 extension BookFiles {
     func file(_ path: String) -> File? { groups.lazy.flatMap(\.files).first { $0.path == path } }
+    func files(in section: Section) -> [File] { groups.first { $0.section == section }?.files ?? [] }
 }
 
 extension BookFiles.File {

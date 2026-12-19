@@ -10,7 +10,8 @@ struct BookDetailView: View {
     let id: Work.ID
     let model: LibraryModel
     let lookup: BookLookup
-    @State private var editor: BookEditor
+    let editor: BookEditor
+    let editors: BookEditors
     @FocusState private var focus: MetadataField?
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDiscard = false
@@ -22,20 +23,25 @@ struct BookDetailView: View {
     /// The copy to share once the guide is closed.
     @State private var sharingAfterGuide: SharedFile?
     @AppStorage("sawBooksGuide") private var sawGuide = false
+    /// A page is pushed over the details, as the files are, so their alerts would be hidden.
+    @State private var isCovered = false
     /// The Work's files are open, on iPad, from the Edit Content button.
     @State private var editingContent = false
 
     /// A book Work's details, pushed by value.
     struct Page: Hashable { let id: Work.ID }
-    /// Its files, on iPad: pushed with its details by the Library's Edit Content, and shown by them. A page the
-    /// details pushed as they appeared could be dropped while they were still being pushed (QA #65).
+    /// Its files, on iPad, pushed over the details, with the details' editor from `editors`.
     struct ContentPage: Hashable { let id: Work.ID }
+    enum PageKind { case details, content }
 
-    init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
-        self.id = id
+    /// The details show `editor`'s Work, whose files show the same editor from `editors`, so the two pages share one
+    /// session.
+    init(editor: BookEditor, editors: BookEditors, model: LibraryModel, lookup: BookLookup) {
+        self.id = editor.id
+        self.editor = editor
+        self.editors = editors
         self.model = model
         self.lookup = lookup
-        _editor = State(initialValue: BookEditor(id, in: model))
     }
 
     var body: some View {
@@ -67,7 +73,14 @@ struct BookDetailView: View {
         .toolbar { toolbar }
         .task { await editor.open() }
         .navigationDestination(isPresented: $editingContent) { BookContentView(editor: editor) }
-        .navigationDestination(for: ContentPage.self) { _ in BookContentView(editor: editor) }
+        // The Library's Edit Content pushes the files with the details. Declared by the details, as a destination the
+        // Library declared was rebuilt with the Library, ending a drag in the files. Looked up by Work: this
+        // declaration may be an earlier details page's.
+        .navigationDestination(for: ContentPage.self) { [editors] page in
+            if let editor = editors[page.id] { BookContentView(editor: editor) }
+        }
+        .onAppear { isCovered = false }
+        .onDisappear { isCovered = true }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
         // Edits gone back to the saved book bring in a newer version that waits.
         .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }
@@ -106,7 +119,7 @@ struct BookDetailView: View {
                 .ignoresSafeArea()
         }
         // While the Work's files are open, their page tells of it.
-        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !editingContent } set: { if !$0 { editor.notice = nil } }) {
+        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !isCovered } set: { if !$0 { editor.notice = nil } }) {
             Button("OK") {}
         } message: {
             Text(verbatim: editor.notice?.explanation ?? "")

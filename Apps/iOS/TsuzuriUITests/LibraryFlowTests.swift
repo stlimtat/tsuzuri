@@ -547,6 +547,31 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(element("editContent").exists, isPad, "Edit Content shows only on iPad")
     }
 
+    /// QA #65: each Edit Content from the Library edits that Work, with the details beneath it.
+    func testEditContentFromTheLibraryEditsThatWorkWithItsDetails() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub", "epub2-reflowable.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        closeImport()
+        editContentFromMenu(of: "The Sign of the Four")
+        XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        leaveBook()
+
+        editContentFromMenu(of: "A Study in Scarlet")
+        XCTAssertTrue(fileRow("toc.ncx").waitForExistence(timeout: Self.timeout), "Another Work's files opened")
+        XCTAssertTrue(fileRow("cover.xhtml").exists, "Another Work's files opened")
+        XCTAssertFalse(fileRow("nav.xhtml").exists, "Another Work's files opened")
+        app.buttons["addFile"].tap()
+        XCTAssertTrue(fileRow("untitled.xhtml").waitForExistence(timeout: Self.timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(app.buttons["undoEdit"].isEnabled, "The details don't have the files' edit")
+        XCTAssertTrue(app.buttons["saveMetadata"].isEnabled, "The details don't have the files' edit")
+    }
+
     func testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
         app = launchApp(imports: ["epub3-calibre.epub"])
@@ -564,6 +589,10 @@ final class LibraryFlowTests: XCTestCase {
         redo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "untitled.xhtml"] })
 
+        // A new file stays open through its rename, though its item is named after it.
+        fileRow("untitled.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(text.waitForExistence(timeout: Self.timeout))
         fileAction("Rename", on: "untitled.xhtml")
         let alert = app.alerts["Rename File"]
         XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
@@ -571,6 +600,7 @@ final class LibraryFlowTests: XCTestCase {
         alert.textFields.firstMatch.typeText("notes")
         alert.buttons["Rename"].tap()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "\(readingOrder)")
+        XCTAssertTrue(text.exists, "The renamed file closed")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "untitled.xhtml"] }, "Rename didn't undo")
         redo()
@@ -578,7 +608,8 @@ final class LibraryFlowTests: XCTestCase {
 
         // Dragged above the first file.
         fileRow("notes.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 1, thenDragTo: fileRow("chapter.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+            .press(forDuration: 1.5, thenDragTo: fileRow("chapter.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "The drag didn't move it: \(readingOrder)")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The move didn't undo")
@@ -1244,6 +1275,8 @@ final class LibraryFlowTests: XCTestCase {
         openImportedBook(name)
         scroll(to: "editContent").tap()
         XCTAssertTrue(app.buttons["addFile"].waitForExistence(timeout: Self.timeout), "The files never appeared")
+        // Done pushing: an audit or a drag while the details still slide away judges both pages.
+        XCTAssertTrue(eventually { !self.app.navigationBars["Details"].exists }, "The details never left")
     }
 
     private func fileRow(_ name: String) -> XCUIElement { element("file-\(name)") }
@@ -1275,6 +1308,14 @@ final class LibraryFlowTests: XCTestCase {
     }
 
     /// Long-presses the first Work and returns the app, once the context menu is showing.
+    /// Chooses Edit Content in the context menu of the Work named `name`.
+    private func editContentFromMenu(of name: String) {
+        work(named: name).press(forDuration: 1.2)
+        let edit = app.buttons["Edit Content"]
+        XCTAssertTrue(edit.waitForExistence(timeout: Self.timeout), "No Edit Content in the menu")
+        edit.tap()
+    }
+
     private func openContextMenu() -> XCUIApplication {
         workRow.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: Self.timeout), "No context menu")

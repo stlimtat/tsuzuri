@@ -23,6 +23,10 @@ struct LibraryView: View {
     @State private var viewing: PageFile?
     /// The pages pushed over the Library: a book's details, and over them its files.
     @State private var path = NavigationPath()
+    /// The Work each page on `path` shows, in order.
+    @State private var pageWorks: [Work.ID] = []
+    /// The editors of the book Works whose details are pushed, which their files share.
+    @State private var editors = BookEditors()
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
@@ -97,8 +101,15 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
-            .navigationDestination(for: BookDetailView.Page.self) {
-                BookDetailView(id: $0.id, model: model, lookup: lookup)
+            .navigationDestination(for: BookDetailView.Page.self) { page in
+                if let editor = editors[page.id] {
+                    BookDetailView(editor: editor, editors: editors, model: model, lookup: lookup)
+                }
+            }
+            // A page popped drops its Work's editor once no page shows the Work.
+            .onChange(of: path.count) {
+                pageWorks = Array(pageWorks.prefix(path.count))
+                editors.keep(Set(pageWorks))
             }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
@@ -282,7 +293,7 @@ struct LibraryView: View {
     private func opener(for work: Work) -> (() -> Void)? {
         switch work.kind {
         case .book:
-            return work.sources.isEmpty ? nil : { path.append(BookDetailView.Page(id: work.id)) }
+            return work.sources.isEmpty ? nil : { push(.details, of: work.id) }
         case .comic:
             guard !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
             return {
@@ -299,10 +310,22 @@ struct LibraryView: View {
         let editsContent = work.kind == .book && !work.sources.isEmpty && Device.editsContent
         return WorkActions(rename: { startRenaming(work) }, delete: { deleting = work },
                            // Pushed together, so going back from the files shows the details.
-                           editContent: editsContent ? {
-                               path.append(BookDetailView.Page(id: work.id))
-                               path.append(BookDetailView.ContentPage(id: work.id))
-                           } : nil)
+                           // Pushed together, so going back from the files shows the details.
+                           editContent: editsContent ? { push(.details, .content, of: work.id) } : nil)
+    }
+
+    /// Pushes `pages` of the book Work `id`, its details with a fresh editor.
+    private func push(_ pages: BookDetailView.PageKind..., of id: Work.ID) {
+        for page in pages {
+            switch page {
+            case .details:
+                editors.open(BookEditor(id, in: model))
+                path.append(BookDetailView.Page(id: id))
+            case .content:
+                path.append(BookDetailView.ContentPage(id: id))
+            }
+            pageWorks.append(id)
+        }
     }
 
     private func startRenaming(_ work: Work) {
@@ -592,4 +615,14 @@ struct AcknowledgementsView: View {
         }
         .navigationTitle("Acknowledgements")
     }
+}
+
+/// The editors of the book Works whose pages are pushed, by Work. A reference, so a destination a page declared keeps
+/// finding the editor of the Work it is pushed for: SwiftUI keeps the first such declaration it saw (QA #65).
+final class BookEditors {
+    private var editors: [Work.ID: BookEditor] = [:]
+
+    subscript(id: Work.ID) -> BookEditor? { editors[id] }
+    func open(_ editor: BookEditor) { editors[editor.id] = editor }
+    func keep(_ ids: Set<Work.ID>) { editors = editors.filter { ids.contains($0.key) } }
 }
