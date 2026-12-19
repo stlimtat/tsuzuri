@@ -16,6 +16,10 @@ _Avoid_: Item, title, series, book (when the kind is unknown)
 The file the user imported a Work from (CBZ, ZIP, images, PDF, EPUB).
 _Avoid_: Original, upload
 
+**Conflict copy**:
+The Work that keeps the losing version of a book when two devices saved it before either had synced. Its name ends in "(conflict copy)" until it is next saved.
+_Avoid_: Duplicate, conflicted copy
+
 **Book metadata**:
 What a book's EPUB says about it, such as its authors, cover and publisher. Its fields are labelled **Title**, **Sort Title**, **Series** and **Role** (what a contributor did), and those words are allowed only as these labels. Everywhere else the _Avoid_ entries stand: a Work is never called a title or a series, and a Character is never called a role.
 

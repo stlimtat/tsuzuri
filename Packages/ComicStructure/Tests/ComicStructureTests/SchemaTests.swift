@@ -62,6 +62,42 @@ import Testing
         #expect(resaved == expected)
     }
 
+    @Test func aSourceRoundTripsWithTheFileItWasDerivedFrom() throws {
+        var work = makeBook(series: nil)
+        work.sources[0].derivedFrom = FileRef("source/imported")
+
+        let decoded = try ComicSchema.decode(ComicSchema.encode(work))
+
+        #expect(decoded == work)
+        #expect(decoded.sources[0].derivedFrom == FileRef("source/imported"))
+    }
+
+    @Test func aSourceFromBeforeDerivedFromDecodesWithoutOne() throws {
+        let data = Data(#"""
+            {"schemaVersion":1,"work":{"cast":{"characters":[]},"chapters":[],"createdAt":0,
+            "id":"0C4B4D1E-6F1A-4B53-9C1E-6A4F3E2D1B00","kind":"book","readingDirection":"leftToRight",
+            "renders":[],"sourceLanguage":"ja","sources":[{"byteSize":1024,"contentType":"org.idpf.epub-container",
+            "createdAt":0,"fileName":"kokoro.epub","fileRef":{"id":"source/kokoro"},"id":"0C4B4D1E-6F1A-4B53-9C1E-6A4F3E2D1B01",
+            "updatedAt":0}],"targetLanguage":"en","title":"Kokoro","updatedAt":0}}
+            """#.utf8)
+
+        let source = try #require(try ComicSchema.decode(data).sources.first)
+
+        #expect(source.fileRef == FileRef("source/kokoro"))
+        #expect(source.derivedFrom == nil)
+    }
+
+    @Test func anOlderBuildIgnoresDerivedFromAndItsResaveDecodesWithoutOne() throws {
+        var work = makeBook(series: nil)
+        work.sources[0].derivedFrom = FileRef("source/imported")
+
+        let older = try JSONDecoder().decode(OlderDocument.self, from: ComicSchema.encode(work))
+        let resaved = try ComicSchema.decode(JSONEncoder().encode(older))
+
+        #expect(resaved.sources[0].derivedFrom == nil)
+        #expect(resaved.sources[0].fileRef == work.sources[0].fileRef)
+    }
+
     @Test func aSeriesNumberThatIsNotANumberBreaksAnInvariant() throws {
         let work = makeBook(series: BookSeries(name: "Kokoro", number: .nan))
         #expect(throws: EditError.self) { try Invariants.validate(work) }
@@ -75,7 +111,7 @@ func makeBook(series: BookSeries?) -> Work {
          book: BookSummary(authors: ["Natsume Sōseki"], series: series, cover: FileRef("cover/kokoro")))
 }
 
-/// A record as builds from before `Work.book` existed decode and re-encode it.
+/// A record as builds from before `Work.book` and `Source.derivedFrom` existed decode and re-encode it.
 private struct OlderDocument: Codable {
     let schemaVersion: Int
     let work: OlderWork
@@ -89,10 +125,20 @@ private struct OlderDocument: Codable {
         let readingDirection: ReadingDirection
         let sourceLanguage: String
         let targetLanguage: String
-        let sources: [Source]
+        let sources: [OlderSource]
         let chapters: [Chapter]
         let cast: Cast
         let renders: [Render]
+    }
+
+    struct OlderSource: Codable {
+        let id: UUID
+        let createdAt: Date
+        let updatedAt: Date
+        let fileName: String
+        let contentType: String
+        let byteSize: Int64
+        let fileRef: FileRef
     }
 }
 

@@ -30,8 +30,8 @@ struct StoreFactory: Sendable, CustomTestStringConvertible {
         let root = FileManager.default.temporaryDirectory.appending(path: "LibraryStoreTests-\(UUID())")
         let records = FakeRecordSyncBackend(), files = FakeUbiquitousFileContainer()
         return StoreFixture(
-            store: try CloudLibraryStore(root: root, records: records, files: files),
-            reopen: { try CloudLibraryStore(root: root, records: records, files: files) },
+            store: try CloudLibraryStore(root: root, records: records, files: files, nameConflictCopy: conflictCopyName),
+            reopen: { try CloudLibraryStore(root: root, records: records, files: files, nameConflictCopy: conflictCopyName) },
             corruptLocalRecord: { try Data("{".utf8).write(to: root.appending(path: "works/\(UUID()).json")) })
     }
 

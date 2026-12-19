@@ -13,6 +13,10 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// Runs inside `save` before the records land, as if the upload were still in flight.
     private var whileUploading: (@Sendable () async -> Void)?
 
+    /// CloudKit promises no order within a fetch; the fake gives the oldest change first unless told otherwise.
+    private var latestFirst = false
+    func giveLatestFirst() { latestFirst = true }
+
     func onUpload(_ hook: @escaping @Sendable () async -> Void) { whileUploading = hook }
 
     /// The token each fetch asked from, in order.
@@ -23,7 +27,8 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges {
         fetchedSince.append(token)
         let after = token.map { $0.rawValue.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) } } ?? 0
-        let entries = records.values.filter { $0.position > after }.sorted { $0.position < $1.position }.map(\.entry)
+        let entries = records.values.filter { $0.position > after }
+            .sorted { ($0.position < $1.position) != latestFirst }.map(\.entry)
         let token = ChangeToken(rawValue: withUnsafeBytes(of: position) { Data($0) })
         issued.append(token)
         return RecordChanges(
@@ -35,14 +40,51 @@ actor FakeRecordSyncBackend: RecordSyncBackend {
     /// How many records have been uploaded, counting each upload of the same Work.
     private(set) var uploads = 0
 
-    func save(_ records: [WorkRecord]) async throws {
+    private enum SaveFailure { case beforeLanding, afterLanding }
+    private var saveFailure: SaveFailure?
+    /// Makes the next `save` fail as if the network dropped after iCloud refused each record for the one it holds, and
+    /// before the second try landed.
+    func failNextSaveBeforeItLands() { saveFailure = .beforeLanding }
+    /// Makes the next `save` land, then fail as if its reply was lost.
+    func failNextSaveAfterItLands() { saveFailure = .afterLanding }
+
+    /// Makes the records held for these Works unreadable to a save that meets them.
+    private var unreadable: Set<Work.ID> = []
+    func makeUnreadable(_ ids: Set<Work.ID>) { unreadable = ids }
+
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [Work.ID: any Error] {
+        var unread: [Work.ID: any Error] = [:]
         if let hook = whileUploading { whileUploading = nil; await hook() }
-        uploads += records.count
-        for record in records { write(.record(record), for: record.workID) }
+        let failure = saveFailure
+        saveFailure = nil
+        for record in records {
+            if unreadable.contains(record.workID), case .record? = self.records[record.workID]?.entry {
+                unread[record.workID] = RemoteEntry.PayloadNotDownloaded()
+                continue
+            }
+            // Like CloudKit's conditional save: each refusal hands over what the zone holds, until none changed meanwhile.
+            var seen: WorkRecord?, goesOn = true
+            while goesOn, case .record(let held)? = self.records[record.workID]?.entry, held != seen {
+                goesOn = try await onConflict(held)
+                seen = held
+            }
+            if failure == .beforeLanding || !goesOn { continue }
+            uploads += 1
+            write(.record(record), for: record.workID)
+        }
+        if failure != nil { throw ICloudError.accountUnavailable }
+        return unread
     }
 
+    /// Runs inside the next `delete`, once the tombstones have landed.
+    private var whileDeleting: (@Sendable () async -> Void)?
+    func onDelete(_ hook: @escaping @Sendable () async -> Void) { whileDeleting = hook }
+
     func delete(_ tombstones: [Tombstone]) async throws {
+        defer { whileDeleting = nil }
         for tombstone in tombstones { write(.tombstone(tombstone), for: tombstone.workID) }
+        if !tombstones.isEmpty, let hook = whileDeleting { await hook() }
     }
 
     private func write(_ entry: Entry, for id: Work.ID) {
@@ -79,17 +121,40 @@ actor FakeUbiquitousFileContainer: UbiquitousFileContainer {
         if holdingUploads { uploading.insert(ref) }
     }
 
+    private var refusedDownloads: Set<FileRef> = []
+    /// Makes downloads of exactly these files fail, though the container has them.
+    func refuseDownloads(of refs: Set<FileRef>) { refusedDownloads = refs }
+
+    /// Runs inside the next `download`, before the file is read.
+    private var whileDownloading: (@Sendable () async -> Void)?
+
+    func onDownload(_ hook: @escaping @Sendable () async -> Void) { whileDownloading = hook }
+
     func download(_ ref: FileRef, to local: URL) async throws {
+        if let hook = whileDownloading { whileDownloading = nil; await hook() }
+        if refusedDownloads.contains(ref) { throw CocoaError(.ubiquitousFileUnavailable) }
         guard let data = files[ref] else { throw PersistenceError.notFound(ref.id) }
         try data.write(to: local)
     }
 
     func isUploaded(_ ref: FileRef) async throws -> Bool { files[ref] != nil && !uploading.contains(ref) }
 
+    /// Runs inside the next `remove`, before the file goes.
+    private var whileRemoving: (@Sendable () async -> Void)?
+    func onRemove(_ hook: @escaping @Sendable () async -> Void) { whileRemoving = hook }
+
     func remove(_ ref: FileRef) async throws {
         if refusingRemovals { throw ICloudError.accountUnavailable }
+        if let hook = whileRemoving { whileRemoving = nil; await hook() }
         files[ref] = nil
     }
+
+    /// Takes files out of the container, as if iCloud hadn't received them yet, for `putBack` to bring.
+    func take(_ refs: Set<FileRef>) -> [FileRef: Data] {
+        defer { for ref in refs { files[ref] = nil } }
+        return files.filter { refs.contains($0.key) }
+    }
+    func putBack(_ taken: [FileRef: Data]) { files.merge(taken) { $1 } }
 
     /// Every file the container holds, for asserting what was uploaded or removed.
     var all: Set<FileRef> { Set(files.keys) }
@@ -175,9 +240,10 @@ struct DeviceRecords: RecordSyncBackend {
         try account.check(writes: false)
         return try await shared.fetchChanges(since: token)
     }
-    func save(_ records: [WorkRecord]) async throws {
+    func save(_ records: [WorkRecord],
+              onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [Work.ID: any Error] {
         try account.check(writes: true)
-        try await shared.save(records)
+        return try await shared.save(records, onConflict: onConflict)
     }
     func delete(_ tombstones: [Tombstone]) async throws {
         try account.check(writes: false)
@@ -205,6 +271,19 @@ struct DeviceFiles: UbiquitousFileContainer {
     }
 }
 
+extension LocalLibraryStore {
+    /// Holds up everything asked of the Library on disk until `gate` is signalled; it then runs in the order it was asked.
+    func hold(until gate: DispatchSemaphore) { gate.wait() }
+}
+
+/// What the app calls a conflict copy, in English.
+@Sendable func conflictCopyName(_ title: String) -> String { "\(title) (conflict copy)" }
+
+extension RecordSyncBackend {
+    /// Saves records put there by no device under test.
+    func save(_ records: [WorkRecord]) async throws { _ = try await save(records) { _ in true } }
+}
+
 /// Two devices sharing one iCloud account: each has its own local Library, both share one record database
 /// and one file container, and each reaches them through its own `FakeAccount`.
 struct TwoDevices {
@@ -221,14 +300,29 @@ struct TwoDevices {
 
     init() throws {
         a = try CloudLibraryStore(root: rootA, records: DeviceRecords(shared: records, account: accountA),
-                                  files: DeviceFiles(shared: files, account: accountA), clock: clock)
+                                  files: DeviceFiles(shared: files, account: accountA), nameConflictCopy: conflictCopyName,
+                                  clock: clock)
         b = try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
-                                  files: DeviceFiles(shared: files, account: accountB))
+                                  files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
+    }
+
+    /// A third device on the same iCloud account, with an empty Library.
+    func addDevice(root: URL = FileManager.default.temporaryDirectory.appending(path: "Device-\(UUID())")) throws -> CloudLibraryStore {
+        let account = FakeAccount()
+        return try CloudLibraryStore(root: root,
+                                     records: DeviceRecords(shared: records, account: account),
+                                     files: DeviceFiles(shared: files, account: account), nameConflictCopy: conflictCopyName)
     }
 
     /// Device A relaunched: a new store on A's Library.
     func reopenA() throws -> CloudLibraryStore {
         try CloudLibraryStore(root: rootA, records: DeviceRecords(shared: records, account: accountA),
-                              files: DeviceFiles(shared: files, account: accountA))
+                              files: DeviceFiles(shared: files, account: accountA), nameConflictCopy: conflictCopyName)
+    }
+
+    /// Device B relaunched: a new store on B's Library.
+    func reopenB() throws -> CloudLibraryStore {
+        try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
+                              files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
     }
 }

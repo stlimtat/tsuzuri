@@ -118,36 +118,36 @@ enum BookFile {
 
             var work = book.work
             // Later than the version it replaces even if this device's clock is behind: last-writer-wins must not bring
-            // back a record whose files this save removes.
-            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.001))
-            work.title = document.metadata.title ?? work.title
+            // back a record whose files this save removes. By 2 ms, as a conflict copy can be stamped 1 ms early (ADR 0010).
+            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.002))
+            work.title = BookImporter.name(of: document.metadata, inFileNamed: work.sources[0].fileName)
             work.sourceLanguage = BookImporter.sourceLanguage(from: document.metadata.languages)
             work.book = BookSummary(document.metadata, cover: cover)
+            work.sources[0].derivedFrom = work.sources[0].fileRef
             work.sources[0].fileRef = epub
             work.sources[0].byteSize = try BookImporter.size(of: file)
             work.sources[0].updatedAt = work.updatedAt
             try await store.save(work)
             saved = OpenBook(work: work, document: document)
         } catch {
-            await remove(added, unlessNamedBy: book.work.id, in: store)
+            await removeUnnamed(added, in: store)
             throw .notSaved
         }
 
         // The store drops a save of a Work deleted elsewhere without an error, so only a read shows whether it was kept.
         if let works = try? await store.works(kind: nil), !works.contains(where: { $0.id == book.work.id }) {
-            await remove(added, unlessNamedBy: book.work.id, in: store)
+            await removeUnnamed(added, in: store)
             throw .deleted
         }
-        await remove(book.work.bookFiles, unlessNamedBy: book.work.id, in: store)
+        await removeUnnamed(book.work.bookFiles, in: store)
         return saved
     }
 
-    /// Removes the files that the stored Work doesn't name. When the Library can't be read it removes none: a file left
-    /// behind is better than a Work without its EPUB.
-    private static func remove(_ files: Set<FileRef>, unlessNamedBy id: Work.ID, in store: any LibraryStore) async {
+    /// Removes the files that no stored Work names: a conflict copy can hold those of a version this save replaced (ADR
+    /// 0010). When the Library can't be read it removes none: a file left behind is better than a Work without its EPUB.
+    private static func removeUnnamed(_ files: Set<FileRef>, in store: any LibraryStore) async {
         guard let works = try? await store.works(kind: nil) else { return }
-        let named = works.first { $0.id == id }?.bookFiles ?? []
-        for ref in files.subtracting(named) { try? await store.removeFile(ref) }
+        for ref in files.subtracting(works.flatMap(\.bookFiles)) { try? await store.removeFile(ref) }
     }
 }
 

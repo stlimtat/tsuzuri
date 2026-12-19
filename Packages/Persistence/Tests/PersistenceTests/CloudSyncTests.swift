@@ -682,6 +682,24 @@ import Testing
         #expect(await relaunched.syncStatus.first { _ in true } == .synced)
     }
 
+    /// A file passed to `removeFile` while a sync is removing others leaves iCloud with the next sync.
+    @Test(.timeLimit(.minutes(1))) func aFileRemovedWhileASyncRemovesOthersStillLeavesICloud() async throws {
+        let devices = try TwoDevices()
+        let first = try await devices.a.store(file: tempFile("first", ext: "epub"), kind: .source)
+        let others = [try await devices.a.store(file: tempFile("second", ext: "epub"), kind: .source),
+                      try await devices.a.store(file: tempFile("third", ext: "epub"), kind: .source)]
+        try await devices.a.sync()
+        try await devices.a.removeFile(first)
+        try await devices.a.removeFile(others[0])
+        let a = devices.a
+        await devices.files.onRemove { try? await a.removeFile(others[1]) }
+
+        try await devices.a.sync()
+        try await devices.a.sync()
+
+        #expect(await devices.files.all.isEmpty)
+    }
+
     /// A request that comes while a sync is running isn't lost: another sync follows and uploads the new save.
     @Test(.timeLimit(.minutes(1))) func aSyncRequestedWhileSyncingRunsAnotherSync() async throws {
         let devices = try TwoDevices()
@@ -735,11 +753,11 @@ import Testing
         struct Refused: Error, CustomStringConvertible { var description: String { "schema not deployed" } }
         struct RefusingRecords: RecordSyncBackend {
             func fetchChanges(since token: ChangeToken?) async throws -> RecordChanges { throw Refused() }
-            func save(_ records: [WorkRecord]) async throws {}
+            func save(_ records: [WorkRecord], onConflict: @escaping @Sendable (WorkRecord) async throws -> Bool) async throws -> [UUID: any Error] { [:] }
             func delete(_ tombstones: [Tombstone]) async throws {}
         }
         let store = try CloudLibraryStore(root: FileManager.default.temporaryDirectory.appending(path: "Refused-\(UUID())"),
-                                          records: RefusingRecords(), files: FakeUbiquitousFileContainer())
+                                          records: RefusingRecords(), files: FakeUbiquitousFileContainer(), nameConflictCopy: conflictCopyName)
         try await store.save(Work(kind: .book, title: "Kept", readingDirection: .leftToRight))
 
         await #expect(throws: Refused.self) { try await store.sync() }
