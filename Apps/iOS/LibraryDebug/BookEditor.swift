@@ -273,7 +273,7 @@ final class BookEditor {
         }
         guard current != work else { return }
         if hasUnsavedChanges {
-            if current != newerVersion { fallBehind(current) }
+            fallBehind(current)
         } else if session?.isTypingInAField == true {
             // Nothing would be lost, but the form doesn't change under the user's typing: it waits for `endTyping`.
             newerVersion = current

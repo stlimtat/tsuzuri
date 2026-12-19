@@ -631,6 +631,23 @@ import Testing
         #expect(editor.isBehindWithEdits)
     }
 
+    /// QA #64: the same when the edits come from typing in a file, which the Library being looked at notices.
+    @Test func aNewerVersionHeldDuringTypingIsToldOfOnceAFileIsTyped() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit(typingIn: .title) { $0.title = "Mine" }
+        editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        let session = try #require(editor.session)
+        let path = try #require(session.document.spine.items.first?.item.path)
+        session.type(try #require(session.buffer(path)?.text) + "x", in: path)
+        await editor.libraryChanged()
+        #expect(editor.notice == .changedElsewhere)
+    }
+
     /// Edits that went from the session some other way than the form, such as a file's typing undo, bring it in when the
     /// Library is next looked at.
     @Test func aCleanSessionBehindANewerVersionReloadsWhenTheLibraryIsLookedAt() async throws {
