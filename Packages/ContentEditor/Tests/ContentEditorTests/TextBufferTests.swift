@@ -65,6 +65,20 @@ import Testing
         #expect(buffer.bytes == Data("one\r\n2\nthree\r\n".utf8))
     }
 
+    /// Review #64: a CR before a CR LF is a character of the line, kept when another line is edited.
+    @Test func aCarriageReturnBeforeALineBreakIsKept() {
+        var buffer = TextBuffer(path: "a.xhtml", bytes: Data("<p>one</p>\r\r\n<p>two</p>\r\n".utf8))
+        buffer.text = buffer.text.replacing("two", with: "2")
+        #expect(buffer.bytes == Data("<p>one</p>\r\r\n<p>2</p>\r\n".utf8))
+    }
+
+    /// #53: a file that opens read-only says why.
+    @Test func aReadOnlyFileSaysWhy() {
+        #expect(TextBuffer(path: "a.css", bytes: Data([0xFF, 0xFE, 0x00])).readOnlyReason == .notText)
+        #expect(TextBuffer(path: "mimetype", bytes: Data("x".utf8), editable: false).readOnlyReason == .notEditable)
+        #expect(TextBuffer(path: "a.css", bytes: Data("x".utf8)).readOnlyReason == nil)
+    }
+
     /// QA #64: UTF-16 with neither a byte order mark nor a declaration doesn't open as UTF-8 full of NULs.
     @Test(arguments: [
         "<p>猫</p>".data(using: .utf16LittleEndian)!, "body { }".data(using: .utf16BigEndian)!,

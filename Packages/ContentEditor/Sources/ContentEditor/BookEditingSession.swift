@@ -17,17 +17,27 @@ public final class BookEditingSession {
         var refusal: EPUBError?
         /// Open files, by path.
         var buffers: [String: TextBuffer] = [:]
-        /// Which file operation the document holds last: a new value for each.
-        var operation = 0
+        /// The file operation the document holds last.
+        var operation = OperationStamp.none
         /// The files typing changed since the session began.
         var typedIn: Set<String> = []
         /// The document's metadata as the book reads it back once saved.
         var metadataAsSaved: BookMetadata
 
+        /// The form shows the metadata the package now holds, as after an edit to its bytes.
+        mutating func showDocumentMetadata() {
+            form = MetadataFormValues(document.metadata)
+            refusal = nil
+            metadataAsSaved = BookEditingSession.asSaved(document.metadata, in: document)
+        }
+
         /// Without typing not yet committed, which belongs to no step.
         var committed: State {
             var state = self
-            for path in buffers.keys { state.buffers[path]?.text = buffers[path]!.committed }
+            for path in buffers.keys {
+                state.buffers[path]?.text = buffers[path]!.committed
+                state.buffers[path]?.refusal = nil
+            }
             return state
         }
     }
@@ -39,7 +49,7 @@ public final class BookEditingSession {
     private var typingField: MetadataField?
     /// Files with typing not yet committed, the one typed in last at the end: committed in that order.
     private var typingOrder: [String] = []
-    private var nextOperation = 1
+    private var nextOperation = OperationStamp.none
 
     /// The file the book was opened from, or last saved as.
     public private(set) var base: FileRef
@@ -85,7 +95,8 @@ public final class BookEditingSession {
     public var document: EPUBDocument { state.document }
     public var form: MetadataFormValues { state.form }
     public var metadata: BookMetadata { state.form.metadata }
-    public var refusal: EPUBError? { state.refusal }
+    /// Why the book won't take the form's metadata, or typing in a file.
+    public var refusal: EPUBError? { state.refusal ?? state.buffers.values.lazy.compactMap(\.refusal).first }
 
     public var canUndo: Bool { !past.isEmpty || hasUncommittedText }
     public var canRedo: Bool { !future.isEmpty && !hasUncommittedText }
@@ -150,10 +161,7 @@ public final class BookEditingSession {
         commitTyping()
         var next = state
         let result = try operation(&next.document)
-        if next.document.metadata != state.document.metadata {
-            next.form = MetadataFormValues(next.document.metadata)
-            next.metadataAsSaved = Self.asSaved(next.document.metadata, in: next.document)
-        }
+        if next.document.metadata != state.document.metadata { next.showDocumentMetadata() }
         next.operation = newOperation()
         reloadChangedBuffers(in: &next, paths: Array(next.buffers.keys))
         push(next)
@@ -176,6 +184,7 @@ public final class BookEditingSession {
     public func type(_ text: String, in path: String) {
         guard let buffer = buffer(path), !buffer.isReadOnly else { return }
         state.buffers[path]?.text = text
+        state.buffers[path]?.refusal = nil
         typingOrder.removeAll { $0 == path }
         typingOrder.append(path)
         cancelPendingCommit?()
@@ -206,6 +215,7 @@ public final class BookEditingSession {
         guard let buffer = state.buffers[path] else { return }
         if buffer.hasUncommittedText {
             state.buffers[path]?.text = buffer.committed
+            state.buffers[path]?.refusal = nil
             typingOrder.removeAll { $0 == path }
             if !hasUncommittedText {
                 cancelPendingCommit?()
@@ -232,10 +242,11 @@ public final class BookEditingSession {
         do throws(EPUBError) {
             try next.document.replaceContents(of: path, with: buffer.bytes(for: text))
         } catch {
-            // The file can't take new bytes: nothing is committed, and the text goes back to what the book holds.
-            state.buffers[path]?.text = buffer.committed
+            // The file can't take these bytes: the text stays shown and uncommitted, which blocks a save, and says why.
+            state.buffers[path]?.refusal = error
             return
         }
+        buffer.refusal = nil
         switch step {
         case .commit:
             buffer.past.append(buffer.committed)
@@ -252,9 +263,7 @@ public final class BookEditingSession {
         next.buffers[path] = buffer
         next.typedIn.insert(path)
         if path == next.document.packagePath, next.document.metadata != state.document.metadata || next.refusal != nil {
-            next.form = MetadataFormValues(next.document.metadata)
-            next.refusal = nil
-            next.metadataAsSaved = Self.asSaved(next.document.metadata, in: next.document)
+            next.showDocumentMetadata()
         }
         push(next)
         typingField = nil
@@ -262,11 +271,11 @@ public final class BookEditingSession {
 
     // MARK: Saving and other versions
 
-    /// What a save writes, with typing committed first; nil while EPUBCore refuses the form's metadata. `saved(_:as:)`
+    /// What a save writes, with typing committed first; nil while EPUBCore refuses the form's metadata or typing. `saved(_:as:)`
     /// takes the same value back once it is saved.
     public func versionToSave() -> SavedVersion? {
         commitTyping()
-        guard state.refusal == nil else { return nil }
+        guard refusal == nil else { return nil }
         return SavedVersion(state: state.committed)
     }
 
@@ -302,9 +311,16 @@ public final class BookEditingSession {
 
     private func compareWithSaved() { differsFromSaved = Self.differs(state, from: saved) }
 
-    private func newOperation() -> Int {
-        defer { nextOperation += 1 }
+    private func newOperation() -> OperationStamp {
+        nextOperation = nextOperation.next
         return nextOperation
+    }
+
+    /// Tells file operations apart: each gets a new one, and undo brings back the one the document held.
+    struct OperationStamp: Equatable, Sendable {
+        private let value: Int
+        static let none = OperationStamp(value: 0)
+        var next: OperationStamp { OperationStamp(value: value + 1) }
     }
 
     /// Whether a save of `state` would write other than `saved` holds: another file operation, other metadata, or other
@@ -337,7 +353,7 @@ public final class BookEditingSession {
     }
 
     /// `metadata` as the book reads it back once saved with it.
-    private static func asSaved(_ metadata: BookMetadata, in document: EPUBDocument) -> BookMetadata {
+    fileprivate nonisolated static func asSaved(_ metadata: BookMetadata, in document: EPUBDocument) -> BookMetadata {
         var document = document
         return (try? document.replaceMetadata(with: metadata.forSaving)).map { _ in document.metadata } ?? metadata
     }

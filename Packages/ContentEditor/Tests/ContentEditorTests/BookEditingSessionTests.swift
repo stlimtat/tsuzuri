@@ -138,18 +138,54 @@ import Testing
         #expect(session.text(of: Fixture.chapter) == chapter, "two keystrokes in one pause are one step")
     }
 
-    /// QA #64: on the real clock too, including a pause that ends after a commit cancelled it.
+    /// QA #64: on the real clock too, including a pause that ends after a commit cancelled it. Measured, not slept for a
+    /// fixed time, so a slow machine doesn't fail it.
     @Test func typingCommitsOnTheRealClock() async throws {
         let session = BookEditingSession(document: try Fixture.open(), base: FileRef("base"))
         let chapter = try #require(session.text(of: Fixture.chapter))
         session.type(chapter + "a", in: Fixture.chapter)
         session.commitTyping()
+        let clock = ContinuousClock()
+        let typed = clock.now
         session.type(chapter + "ab", in: Fixture.chapter)
-        try await Task.sleep(for: .milliseconds(150))
         #expect(session.hasUncommittedText)
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(!session.hasUncommittedText)
+        while session.hasUncommittedText, clock.now - typed < .seconds(5) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(clock.now - typed >= BookEditingSession.typingPause)
         #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "ab").utf8))
+    }
+
+    /// Review #64: the session removes the directory it owns when it ends, also with a commit still waiting.
+    @Test func theSessionRemovesItsDirectoryWhenItEnds() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ContentEditorTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var session: BookEditingSession? = BookEditingSession(document: try Fixture.open(), base: FileRef("b"), owning: directory)
+        session?.type("x", in: Fixture.style)
+        #expect(FileManager.default.fileExists(atPath: directory.path))
+        session = nil
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    /// Review #64: typing the book won't take stays shown and uncommitted, says why, and blocks a save.
+    @Test func typingTheBookRefusesStaysAndBlocksSaving() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        // The package stops listing the chapter, so its bytes can no longer be replaced.
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf.replacing(#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#, with: ""),
+                     in: Fixture.package)
+        session.commitTyping()
+        session.type(chapter + "typed", in: Fixture.chapter)
+        session.commitTyping()
+
+        #expect(session.text(of: Fixture.chapter) == chapter + "typed")
+        #expect(session.buffer(Fixture.chapter)?.refusal == .entryNotEditable(Fixture.chapter))
+        #expect(session.refusal == .entryNotEditable(Fixture.chapter))
+        #expect(session.hasUnsavedChanges)
+        #expect(session.versionToSave() == nil)
+
+        session.undoTyping(in: Fixture.chapter)
+        #expect(session.text(of: Fixture.chapter) == chapter)
+        #expect(session.refusal == nil)
     }
 
     @Test func typingCommitsBeforeAFileOperationAnUndoOrASave() async throws {

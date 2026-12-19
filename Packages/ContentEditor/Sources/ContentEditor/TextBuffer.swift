@@ -1,3 +1,4 @@
+import EPUBCore
 import Foundation
 
 /// How a text file's bytes encode its text: the encoding, whether they start with a byte order mark, and the line break
@@ -13,21 +14,31 @@ public struct TextFormat: Hashable, Sendable {
 }
 
 /// One file's text, open for editing. The text shows each line break as "\n"; writing it back restores the file's
-/// encoding, byte order mark and line breaks. Text that equals the file's as opened writes its original bytes, so
+/// encoding, byte order mark and line breaks. Text that equals the file's as opened writes the bytes it opened with, so
 /// opening a file, or typing and then undoing back to the start, changes nothing in it.
-public struct TextBuffer: Hashable, Sendable {
+public struct TextBuffer: Equatable, Sendable {
     public let path: String
-    /// Nil when the file doesn't decode as UTF-8 or UTF-16, declares another encoding, or isn't one the book lets be
-    /// edited: it is then read-only.
+    /// Why a file opens read-only.
+    public enum ReadOnlyReason: Equatable, Sendable {
+        /// It doesn't decode as UTF-8 or UTF-16, or declares another encoding.
+        case notText
+        /// The book doesn't let it be edited, such as `mimetype` or a file under `META-INF/`.
+        case notEditable
+    }
+
+    /// Nil when the file is read-only.
     public let format: TextFormat?
-    public var isReadOnly: Bool { format == nil }
+    public let readOnlyReason: ReadOnlyReason?
+    public var isReadOnly: Bool { readOnlyReason != nil }
+    /// Why the book refused the text when it was last committed: it stays shown, not committed, until typing changes.
+    public internal(set) var refusal: EPUBError?
     /// What the editor shows, including typing not yet committed to the book.
     public var text: String
     /// The text as the book holds it.
     public internal(set) var committed: String
-    /// The bytes the file had when opened, or when last saved or rewritten.
-    let original: Data
-    let originalText: String
+    /// The bytes the file had when it was opened, or rewritten by a file operation, and their text.
+    let openedBytes: Data
+    let openedText: String
     /// This file's typing undo: the committed texts before each commit, and those undone.
     var past: [String] = []
     var future: [String] = []
@@ -35,16 +46,13 @@ public struct TextBuffer: Hashable, Sendable {
     /// Opens `bytes` as the text of the file at `path`; read-only when they don't decode or `editable` is false.
     public init(path: String, bytes: Data, editable: Bool = true) {
         self.path = path
-        original = bytes
-        if editable, let (text, format) = Self.decode(bytes) {
-            self.format = format
-            originalText = text
-        } else {
-            format = nil
-            originalText = ""
-        }
-        text = originalText
-        committed = originalText
+        openedBytes = bytes
+        let decoded = editable ? Self.decode(bytes) : nil
+        format = decoded?.1
+        readOnlyReason = decoded != nil ? nil : editable ? .notText : .notEditable
+        openedText = decoded?.0 ?? ""
+        text = openedText
+        committed = openedText
     }
 
     public var hasUncommittedText: Bool { !Self.same(text, committed) }
@@ -55,7 +63,7 @@ public struct TextBuffer: Hashable, Sendable {
     public var bytes: Data { bytes(for: text) }
 
     func bytes(for text: String) -> Data {
-        guard let format, !Self.same(text, originalText) else { return original }
+        guard let format, !Self.same(text, openedText) else { return openedBytes }
         let lines = format.lineBreak == "\n" ? text : text.replacing("\n", with: format.lineBreak)
         switch format.encoding {
         case .utf8: return (format.hasByteOrderMark ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data(lines.utf8)
@@ -99,12 +107,14 @@ public struct TextBuffer: Hashable, Sendable {
     /// Whether the text has line breaks and each is CR LF. One that mixes them is shown as it is, so the lines not typed
     /// in keep theirs.
     private static func endsEveryLineWithCRLF(_ text: String) -> Bool {
-        var previous: Unicode.Scalar?, crlf = 0
+        var previous: Unicode.Scalar?, beforePrevious: Unicode.Scalar?, crlf = 0
         for scalar in text.unicodeScalars {
             if scalar == "\n" {
-                guard previous == "\r" else { return false }
+                // A CR before the CR LF is a character of the line, which the swap would join to the break.
+                guard previous == "\r", beforePrevious != "\r" else { return false }
                 crlf += 1
             }
+            beforePrevious = previous
             previous = scalar
         }
         return crlf > 0
