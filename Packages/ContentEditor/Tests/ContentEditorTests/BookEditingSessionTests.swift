@@ -488,6 +488,57 @@ import Testing
         #expect(try session.bytes(of: Fixture.chapter) == bytes, "typing back to the text writes the original bytes")
     }
 
+    // MARK: The file browser
+
+    /// A file is marked while its typing is uncommitted, and while its bytes differ from the saved book's.
+    @Test func eachFileSaysWhetherItHasUnsavedChanges() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        #expect(session.document.entries.allSatisfy { !session.fileHasUnsavedChanges($0) })
+
+        session.type(chapter + "x", in: Fixture.chapter)
+        #expect(session.fileHasUnsavedChanges(Fixture.chapter), "uncommitted")
+        session.commitTyping()
+        #expect(session.fileHasUnsavedChanges(Fixture.chapter), "committed")
+        #expect(!session.fileHasUnsavedChanges(Fixture.style))
+
+        let version = try #require(session.versionToSave())
+        session.saved(version, as: FileRef("saved"))
+        #expect(!session.fileHasUnsavedChanges(Fixture.chapter), "saved")
+
+        session.edit { $0.metadata.title = "Another" }
+        #expect(session.fileHasUnsavedChanges(Fixture.package), "a metadata edit changes the package document")
+        session.undo()
+        session.undo()
+        #expect(session.fileHasUnsavedChanges(Fixture.chapter), "undone past the save")
+    }
+
+    @Test func aFileAFileOperationAddedOrRenamedIsUnsaved() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let item = try #require(session.document.spine.items.first)
+        let added = try session.change { try $0.addSpineItem(after: item) }
+        #expect(session.fileHasUnsavedChanges(try #require(added.item.path)))
+        let renamed = try session.change { try $0.renameSpineItem(item, to: "one") }
+        #expect(session.fileHasUnsavedChanges(try #require(renamed.item.path)))
+    }
+
+    @Test func linksADeleteWouldBreakAreCountedWithoutDeleting() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let first = try #require(session.document.spine.items.first)
+        let added = try session.change { try $0.addSpineItem(after: first) }
+        let text = try #require(session.text(of: Fixture.chapter))
+        // Typing not yet committed counts: the link is there as the user sees the file.
+        session.type(text.replacingOccurrences(of: "</body>", with: #"<p><a href="untitled.xhtml">Next</a></p></body>"#),
+                     in: Fixture.chapter)
+        let links = try session.linksBrokenByDeleting(added)
+        #expect(links.map(\.path) == [Fixture.chapter])
+        #expect(session.document.spine.items.count == 2, "nothing was deleted")
+        #expect(throws: EPUBError.lastSpineItem) {
+            try session.change { try $0.deleteSpineItem(added) }
+            return try session.linksBrokenByDeleting(first)
+        }
+    }
+
     @Test func aFileTheBookDoesNotLetBeEditedOpensReadOnly() throws {
         let session = BookEditingSession(try Fixture.open())
         #expect(session.buffer("META-INF/container.xml")?.isReadOnly == true)
