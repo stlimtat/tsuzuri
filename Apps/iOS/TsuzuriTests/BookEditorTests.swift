@@ -664,7 +664,7 @@ import Testing
         await editor.libraryChanged()
         #expect(editor.newerVersion != nil)
 
-        session.undoTyping(in: path)
+        _ = session.undoTyping(in: path)
         await editor.libraryChanged()
         #expect(editor.metadata.title == "Theirs" && editor.newerVersion == nil)
     }

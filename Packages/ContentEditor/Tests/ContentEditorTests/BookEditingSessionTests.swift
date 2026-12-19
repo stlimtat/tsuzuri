@@ -90,14 +90,14 @@ import Testing
 
         // Back in the style sheet, its own typing undoes; the chapter's typing since doesn't.
         #expect(session.canUndoTyping(in: Fixture.style))
-        session.undoTyping(in: Fixture.style)
+        _ = session.undoTyping(in: Fixture.style)
         #expect(session.text(of: Fixture.style) == style)
         #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a --><!-- c -->")
         #expect(!session.canUndoTyping(in: Fixture.style))
 
-        session.undoTyping(in: Fixture.chapter)
+        _ = session.undoTyping(in: Fixture.chapter)
         #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a -->")
-        session.redoTyping(in: Fixture.chapter)
+        _ = session.redoTyping(in: Fixture.chapter)
         #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a --><!-- c -->")
 
         // A typing undo is a step of the book too.
@@ -115,7 +115,7 @@ import Testing
         session.type(chapter + "x", in: Fixture.chapter)
         #expect(session.canUndoTyping(in: Fixture.chapter))
         #expect(session.hasUnsavedChanges)
-        session.undoTyping(in: Fixture.chapter)
+        _ = session.undoTyping(in: Fixture.chapter)
         #expect(session.text(of: Fixture.chapter) == chapter)
         #expect(!session.canUndo)
         #expect(!session.hasUnsavedChanges)
@@ -183,7 +183,7 @@ import Testing
         #expect(session.hasUnsavedChanges)
         #expect(session.versionToSave() == nil)
 
-        session.undoTyping(in: Fixture.chapter)
+        _ = session.undoTyping(in: Fixture.chapter)
         #expect(session.text(of: Fixture.chapter) == chapter)
         #expect(session.refusal == nil)
     }
@@ -217,7 +217,7 @@ import Testing
     /// Review #64: and when it is put right by undoing the package's typing.
     @Test func refusedTypingCommitsAfterTheCauseIsUndone() throws {
         let (session, chapter, _) = try refusedChapterTyping()
-        session.undoTyping(in: Fixture.package)
+        _ = session.undoTyping(in: Fixture.package)
         #expect(session.refusal == nil)
         #expect(session.versionToSave() != nil)
         #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
@@ -258,7 +258,7 @@ import Testing
         session.undo()
         try #require(session.text(of: Fixture.chapter) == chapter + "typed")
         // The refused typing is uncommitted, which keeps redo back, as any typing does: undo it to redo.
-        session.undoTyping(in: Fixture.chapter)
+        _ = session.undoTyping(in: Fixture.chapter)
         session.redo()
         #expect(session.metadata.title == "New")
     }
@@ -288,12 +288,12 @@ import Testing
         session.commitTyping()
         session.type(opf, in: Fixture.package)
         session.commitTyping()
-        session.undoTyping(in: Fixture.package)
+        _ = session.undoTyping(in: Fixture.package)
         session.type(chapter + "typed", in: Fixture.chapter)
         session.commitTyping()
         try #require(session.refusal == .entryNotEditable(Fixture.chapter))
 
-        session.redoTyping(in: Fixture.package)
+        _ = session.redoTyping(in: Fixture.package)
         #expect(session.refusal == nil)
         #expect(!session.hasUncommittedText)
         #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
@@ -479,7 +479,7 @@ import Testing
         #expect(edited.prefix(2) == bytes.prefix(2))
         #expect(TextBuffer(path: "x", bytes: edited).text.contains("或日"))
 
-        session.undoTyping(in: Fixture.chapter)
+        _ = session.undoTyping(in: Fixture.chapter)
         #expect(try session.bytes(of: Fixture.chapter) == bytes)
         session.type(text + "x", in: Fixture.chapter)
         session.commitTyping()

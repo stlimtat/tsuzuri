@@ -254,8 +254,7 @@ public final class BookEditingSession {
     public func canRedoTyping(in path: String) -> Bool { state.buffers[path]?.canRedoTyping ?? false }
 
     /// Undoes the last typing in this file: what isn't committed yet, else its last committed typing, as a step. Returns
-    /// why the book refused it, when it did: nothing then changes.
-    @discardableResult
+    /// why the book refused it, when it did: nothing then changes, and the caller shows the reason.
     public func undoTyping(in path: String) -> EPUBError? {
         guard let buffer = state.buffers[path] else { return nil }
         if buffer.hasUncommittedText {
@@ -273,8 +272,7 @@ public final class BookEditingSession {
         return typingStep(previous, of: path, .undo)
     }
 
-    /// Returns why the book refused it, when it did: nothing then changes.
-    @discardableResult
+    /// Returns why the book refused it, when it did: nothing then changes, and the caller shows the reason.
     public func redoTyping(in path: String) -> EPUBError? {
         guard let buffer = state.buffers[path], !buffer.hasUncommittedText, let next = buffer.future.last else { return nil }
         commitTyping()
