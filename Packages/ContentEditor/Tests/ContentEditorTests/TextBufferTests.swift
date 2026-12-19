@@ -57,6 +57,22 @@ import Testing
         #expect(!TextBuffer(path: "a.xhtml", bytes: bytes).isReadOnly)
     }
 
+    /// QA #64: a file whose lines end in both ways keeps the line breaks of lines not typed in.
+    @Test func mixedLineBreaksStayAsTheyWere() {
+        let bytes = Data("one\r\ntwo\nthree\r\n".utf8)
+        var buffer = TextBuffer(path: "a.css", bytes: bytes)
+        buffer.text = buffer.text.replacing("two", with: "2")
+        #expect(buffer.bytes == Data("one\r\n2\nthree\r\n".utf8))
+    }
+
+    /// QA #64: UTF-16 with neither a byte order mark nor a declaration doesn't open as UTF-8 full of NULs.
+    @Test(arguments: [
+        "<p>猫</p>".data(using: .utf16LittleEndian)!, "body { }".data(using: .utf16BigEndian)!,
+    ])
+    func utf16WithoutAMarkOrDeclarationOpensReadOnly(_ bytes: Data) {
+        #expect(TextBuffer(path: "a.css", bytes: bytes).isReadOnly)
+    }
+
     /// Text equal to the original by Unicode's rules but not in its code points is a change, written as typed.
     @Test func aDifferentlyComposedLetterIsAChange() {
         var buffer = TextBuffer(path: "a.xhtml", bytes: Data("é".utf8))

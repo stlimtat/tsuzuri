@@ -204,6 +204,49 @@ import Testing
         #expect(session.hasUnsavedChanges, "the saved EPUB has the first edit")
     }
 
+    /// QA #64: two files typed in one pause undo in the order they were typed in, not by path.
+    @Test func filesTypedInOnePauseUndoInTypingOrder() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let style = try #require(session.text(of: Fixture.style))
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(style + "/* a */", in: Fixture.style)
+        session.type(chapter + "<!-- b -->", in: Fixture.chapter)
+        session.commitTyping()
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter, "the chapter, typed last, undoes first")
+        #expect(session.text(of: Fixture.style) == style + "/* a */")
+    }
+
+    /// A file typed back to the text it was saved with holds nothing unsaved, as a metadata field typed back doesn't.
+    @Test func aFileTypedBackToItsSavedTextLeavesNothingUnsaved() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(chapter + "x", in: Fixture.chapter)
+        session.commitTyping()
+        session.type(chapter, in: Fixture.chapter)
+        session.commitTyping()
+        #expect(!session.hasUnsavedChanges)
+
+        session.type(chapter + "saved", in: Fixture.chapter)
+        let version = try #require(session.versionToSave())
+        session.saved(version, as: FileRef("saved"))
+        session.type(chapter, in: Fixture.chapter)
+        session.commitTyping()
+        #expect(session.hasUnsavedChanges)
+        session.type(chapter + "saved", in: Fixture.chapter)
+        session.commitTyping()
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test func aFileOperationIsUnsavedUntilUndone() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let item = try #require(session.document.spine.items.first)
+        try session.change { _ = try $0.addSpineItem(after: item) }
+        #expect(session.hasUnsavedChanges)
+        session.undo()
+        #expect(!session.hasUnsavedChanges)
+    }
+
     @Test func typingBackToTheSavedTextLeavesNothingUnsaved() throws {
         let session = BookEditingSession(try Fixture.open())
         session.edit(typingIn: .title) { $0.metadata.title = "羅生門!" }

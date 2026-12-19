@@ -7,7 +7,8 @@ public struct TextFormat: Hashable, Sendable {
 
     public let encoding: Encoding
     public let hasByteOrderMark: Bool
-    /// "\r\n" when the file's lines end that way; otherwise "\n".
+    /// "\r\n" when every line of the file ends that way, and the text shows them as "\n"; otherwise "\n", and the text
+    /// shows line breaks as they are.
     public let lineBreak: String
 }
 
@@ -87,10 +88,26 @@ public struct TextBuffer: Hashable, Sendable {
         case .utf16LittleEndian: payload.count.isMultiple(of: 2) ? String(data: payload, encoding: .utf16LittleEndian) : nil
         case .utf16BigEndian: payload.count.isMultiple(of: 2) ? String(data: payload, encoding: .utf16BigEndian) : nil
         }
-        guard let decoded, declaredEncodingAgrees(in: decoded, with: encoding) else { return nil }
-        let lineBreak = decoded.contains("\r\n") ? "\r\n" : "\n"
+        // NULs are UTF-16 read as UTF-8, or not text at all.
+        guard let decoded, !decoded.unicodeScalars.contains("\0"), declaredEncodingAgrees(in: decoded, with: encoding)
+        else { return nil }
+        let lineBreak = endsEveryLineWithCRLF(decoded) ? "\r\n" : "\n"
         let text = lineBreak == "\n" ? decoded : decoded.replacing("\r\n", with: "\n")
         return (text, TextFormat(encoding: encoding, hasByteOrderMark: bom > 0, lineBreak: lineBreak))
+    }
+
+    /// Whether the text has line breaks and each is CR LF. One that mixes them is shown as it is, so the lines not typed
+    /// in keep theirs.
+    private static func endsEveryLineWithCRLF(_ text: String) -> Bool {
+        var previous: Unicode.Scalar?, crlf = 0
+        for scalar in text.unicodeScalars {
+            if scalar == "\n" {
+                guard previous == "\r" else { return false }
+                crlf += 1
+            }
+            previous = scalar
+        }
+        return crlf > 0
     }
 
     /// An XML declaration's encoding, if it names one, is the one the bytes are in.
