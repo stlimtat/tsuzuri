@@ -20,12 +20,12 @@ extension Work {
 
     /// The ID of the conflict copy that keeps this version: its EPUB file's UUID, so however often or wherever the same
     /// conflict is noticed, the copy is the same Work. Nil without an EPUB.
-    var conflictCopyID: Work.ID? { sources.first?.fileRef.uuid }
+    public var conflictCopyID: Work.ID? { sources.first?.fileRef.uuid }
 
     /// This version as a Work of its own, naming `files`' values in place of the files that are its keys.
     /// `updatedAt` is the version's, so any later save of the copy wins over the copy being made again. It is a moment
     /// earlier when the copy still shares a file, so the same copy made elsewhere with files of its own wins over it.
-    func conflictCopy(id: Work.ID, title: String, at now: Date, files: [FileRef: FileRef]) -> Work {
+    public func conflictCopy(id: Work.ID, title: String, at now: Date, files: [FileRef: FileRef]) -> Work {
         var copy = self
         copy.id = id
         copy.createdAt = now

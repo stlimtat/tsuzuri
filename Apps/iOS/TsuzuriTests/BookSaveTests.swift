@@ -280,6 +280,71 @@ import Testing
         #expect(try await store.isDownloaded(work.sources[0].fileRef))
     }
 
+    /// Another device's save of the Work, with an EPUB and cover of its own.
+    func theirs(of work: Work, in store: LocalLibraryStore, title: String, after seconds: TimeInterval = 60) async throws -> Work {
+        var theirs = work
+        theirs.title = title
+        theirs.updatedAt = work.updatedAt.addingTimeInterval(seconds)
+        theirs.sources[0].derivedFrom = work.sources[0].fileRef
+        theirs.sources[0].fileRef = try await store.store(file: epubFixture("epub2-reflowable"), kind: .source)
+        theirs.book?.cover = try await store.store(file: goldenPage, kind: .cover)
+        try await store.save(theirs)
+        // As the Library holds it, which keeps dates to the millisecond.
+        return try #require(try await store.works(kind: nil).first { $0.id == work.id })
+    }
+
+    /// ADR 0010: saving over the version the user was told of keeps it as a conflict copy with files of its own.
+    @Test func savingOverANewerVersionKeepsItAsAConflictCopy() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let theirs = try await theirs(of: work, in: store, title: "Theirs")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let saved = try await model.save(book, replacing: theirs, at: now)
+
+        #expect(saved.work.updatedAt == theirs.updatedAt.addingTimeInterval(0.002), "later than the version it replaces")
+        #expect(saved.work.sources[0].derivedFrom == work.sources[0].fileRef)
+        let works = try await store.works(kind: nil)
+        let copy = try #require(works.first { $0.id == theirs.conflictCopyID })
+        #expect(works.count == 2)
+        #expect(copy.title == BookFile.conflictCopyName("Theirs"))
+        #expect(copy.createdAt == now && copy.updatedAt == theirs.updatedAt)
+        #expect(copy.sources[0].fileRef != theirs.sources[0].fileRef && copy.book?.cover != theirs.book?.cover)
+        #expect(try Data(contentsOf: try await store.fileURL(for: copy.sources[0].fileRef))
+            == Data(contentsOf: epubFixture("epub2-reflowable")))
+        #expect(try Data(contentsOf: try await store.fileURL(for: try #require(copy.book?.cover))) == Data(contentsOf: goldenPage))
+        for ref in [theirs.sources[0].fileRef, theirs.book!.cover!, work.sources[0].fileRef] {
+            #expect(try await store.isDownloaded(ref) == false, "\(ref.id) is left behind")
+        }
+    }
+
+    /// A sync that noticed the same conflict made the copy already: it isn't made twice.
+    @Test func aConflictCopyTheLibraryHasIsNotMadeAgain() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let theirs = try await theirs(of: work, in: store, title: "Theirs")
+        let kept = theirs.conflictCopy(id: try #require(theirs.conflictCopyID), title: "Kept", at: Date(), files: [:])
+        try await store.save(kept)
+
+        _ = try await model.save(book, replacing: theirs)
+
+        let works = try await store.works(kind: nil)
+        #expect(works.count == 2)
+        #expect(works.contains(kept))
+        #expect(try await store.isDownloaded(theirs.sources[0].fileRef), "the copy the sync kept names this file")
+    }
+
+    /// A version that arrived after the one the user was told of isn't saved over.
+    @Test func aVersionAfterTheOneToKeepIsNotSavedOver() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let first = try await theirs(of: work, in: store, title: "First")
+        let second = try await theirs(of: first, in: store, title: "Second")
+
+        await #expect(throws: BookProblem.changedElsewhere) { try await model.save(book, replacing: first) }
+        #expect(try await store.works(kind: nil) == [second])
+    }
+
     /// #37, Persistence: another device replaced the EPUB and removed the old one, and this device's record still names
     /// the old one until it syncs.
     @Test func aStaleRecordsMissingEPUBIsOpenedAfterASync() async throws {

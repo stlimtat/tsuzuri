@@ -1,4 +1,5 @@
 import ComicStructure
+import ContentEditor
 import EPUBCore
 import Foundation
 import ImageIO
@@ -492,8 +493,8 @@ import Testing
         #expect(!(green > red + 0.2 && green > blue + 0.1), "The old green cover is still shown")
     }
 
-    /// The other device's version wins: the form shows it, and the unsaved edits go with a notice saying so.
-    @Test func aNewVersionReplacesUnsavedEditsAndSaysSo() async throws {
+    /// Unsaved edits stay over the other device's version, and the user is told.
+    @Test func aNewVersionKeepsUnsavedEditsAndSaysSo() async throws {
         let opened = try await Self.open()
         let editor = opened.editor
         editor.edit { $0.title = "Mine" }
@@ -507,9 +508,95 @@ import Testing
         await editor.libraryChanged()
 
         #expect(editor.notice == .changedElsewhere)
-        #expect(editor.metadata.title == "Theirs" && editor.metadata.publisher == "Their Publisher")
-        #expect(editor.seriesNumberText == SeriesNumber.text(Decimal(string: "2.5")))
-        #expect(!editor.hasUnsavedChanges && !editor.canSave && !editor.canUndo && !editor.canRedo)
+        #expect(editor.newerVersion?.title == "Theirs")
+        #expect(editor.metadata.title == "Mine" && editor.metadata.publisher != "Their Publisher")
+        #expect(editor.seriesNumberText == "abc")
+        #expect(editor.hasUnsavedChanges && editor.canUndo)
+    }
+
+    /// Save writes the edits over the other device's version and keeps that one as a conflict copy with files of its own.
+    @Test func savingKeepsTheOtherVersionAsAConflictCopy() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        let original = try await opened.work
+        editor.edit { $0.title = "Mine" }
+        try await replace(opened) {
+            $0.title = "Theirs"
+            $0.publisher = "Their Publisher"
+        }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        let theirs = try #require(editor.newerVersion)
+
+        editor.notice = nil
+        await editor.save()
+
+        #expect(editor.notice == nil)
+        #expect(editor.newerVersion == nil && !editor.hasUnsavedChanges && editor.canUndo)
+        let works = try await opened.store.works(kind: nil)
+        #expect(works.count == 2)
+        let mine = try #require(works.first { $0.id == original.id })
+        #expect(mine.title == "Mine")
+        #expect(mine.sources[0].derivedFrom == original.sources[0].fileRef, "built from the version the edits were made to")
+        let copy = try #require(works.first { $0.id != original.id })
+        #expect(copy.title == BookFile.conflictCopyName("Theirs"))
+        #expect(copy.sources[0].fileRef != theirs.sources[0].fileRef, "the copy has an EPUB of its own")
+        let copied = try EPUBDocument(contentsOf: try await opened.store.fileURL(for: copy.sources[0].fileRef))
+        #expect(copied.metadata.publisher == "Their Publisher")
+        await #expect(throws: (any Error).self) { try await opened.store.fileURL(for: theirs.sources[0].fileRef) }
+    }
+
+    /// Another version after the first the user was told of replaces it as the one Save keeps, without telling again.
+    @Test func aLaterVersionIsTheOneKept() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit { $0.title = "Mine" }
+        try await replace(opened) { $0.title = "First" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        editor.notice = nil
+        try await replace(opened) { $0.title = "Second" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        #expect(editor.notice == nil)
+        #expect(editor.newerVersion?.title == "Second")
+
+        await editor.save()
+        let titles = try await opened.store.works(kind: nil).map(\.title).sorted()
+        #expect(titles == [BookFile.conflictCopyName("Second"), "Mine"].sorted())
+    }
+
+    /// Once undo has taken away every unsaved edit, nothing is lost by showing the other device's version.
+    @Test func undoingEveryEditBringsInTheNewerVersion() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit { $0.title = "Mine" }
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        editor.undo()
+        try await waitUntil { editor.metadata.title == "Theirs" }
+        #expect(editor.newerVersion == nil && !editor.canUndo && !editor.hasUnsavedChanges)
+    }
+
+    /// The other device's version arrives before the Library screen has heard of it: nothing is saved over it, the edits
+    /// stay, and the next Save keeps it as a conflict copy.
+    @Test func savingOverAVersionNotYetSeenKeepsTheEditsAndSaysSo() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit { $0.title = "Mine" }
+        try await replace(opened) { $0.publisher = "Their Publisher" }
+
+        await editor.save()
+        #expect(editor.notice == .changedElsewhere)
+        #expect(try await opened.work.title == "The Sign of the Four", "Nothing is saved over a version the user hasn't seen")
+        #expect(editor.metadata.title == "Mine" && editor.hasUnsavedChanges)
+        #expect(editor.newerVersion != nil)
+
+        await editor.save()
+        let titles = try await opened.store.works(kind: nil).map(\.title).sorted()
+        #expect(titles == [BookFile.conflictCopyName("The Sign of the Four"), "Mine"].sorted())
     }
 
     /// A book open in the editor on a Library whose file reads the test can hold, and a way to save another device's
@@ -583,89 +670,30 @@ import Testing
         #expect(book.editor.metadata.title == "First")
     }
 
-    /// Edits the first version a reload brings in discarded are reported, also when a second version follows it.
-    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenASecondVersionFollows() async throws {
+    /// Edits made while a reload reads the other device's version keep the session they were made in.
+    @Test(.timeLimit(.minutes(1))) func editsMadeDuringAReloadStay() async throws {
         let book = try await gatedBook()
-        book.editor.edit { $0.title = "Mine" }
         try await book.theirs("First")
         let reload = await book.reloadHeld()
-        try await book.theirs("Second")
-        await book.editor.libraryChanged()
+        book.editor.edit { $0.title = "Mine" }
         await book.gate.letReadFinish()
         await reload.value
-        #expect(book.editor.metadata.title == "Second")
+        #expect(book.editor.metadata.title == "Mine" && book.editor.canUndo)
+        #expect(book.editor.newerVersion?.title == "First")
         #expect(book.editor.notice == .changedElsewhere)
     }
 
-    /// Edits are reported discarded as soon as they are, not once the versions after them are in.
-    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedBeforeTheNextVersionIsRead() async throws {
+    /// A version whose EPUB can't be read leaves the book as it is shown and says why.
+    @Test(.timeLimit(.minutes(1))) func aVersionThatCantBeReadSaysWhy() async throws {
         let book = try await gatedBook()
-        book.editor.edit { $0.title = "Mine" }
-        try await book.theirs("First")
-        let reload = await book.reloadHeld()
-        try await book.theirs("Second")
-        await book.editor.libraryChanged()
-        await book.gate.holdNextRead()
-        await book.gate.letReadFinish()
-        await book.gate.waitForHeldRead()
-        #expect(book.editor.metadata.title == "First")
-        #expect(book.editor.notice == .changedElsewhere)
-        await book.gate.letReadFinish()
-        await reload.value
-    }
-
-    /// Starts a reload that discards the edits, brings in a version, and then holds reading a version whose EPUB isn't
-    /// in the Library.
-    func reloadHeldBeforeAnUnreadableVersion(of book: GatedBook) async throws -> Task<Void, Never> {
-        book.editor.edit { $0.title = "Mine" }
-        try await book.theirs("First")
-        let reload = await book.reloadHeld()
         try await book.theirs("Broken", missingFile: true)
         await book.editor.libraryChanged()
-        await book.gate.holdNextRead()
-        await book.gate.letReadFinish()
-        await book.gate.waitForHeldRead()
-        return reload
-    }
-
-    /// Edits made after the user saw that a reload discarded others aren't reported as discarded when the next version
-    /// can't be read: they are still on screen, so the user is told why that version isn't.
-    @Test(.timeLimit(.minutes(1))) func editsMadeDuringAReloadAreNotReportedDiscarded() async throws {
-        let book = try await gatedBook()
-        let reload = try await reloadHeldBeforeAnUnreadableVersion(of: book)
-        book.editor.notice = nil
-        book.editor.edit { $0.title = "Again" }
-        await book.gate.letReadFinish()
-        await reload.value
-        #expect(book.editor.metadata.title == "Again")
         #expect(book.editor.notice == .fileUnavailable)
+        #expect(book.editor.metadata.title == "The Sign of the Four")
     }
 
-    /// A discard notice the user hasn't seen yet stays, even when an edit that finished late, such as a cover, lands
-    /// under it before the next version fails to read.
-    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeIsNotReplaced() async throws {
-        let book = try await gatedBook()
-        let reload = try await reloadHeldBeforeAnUnreadableVersion(of: book)
-        book.editor.edit { $0.title = "Again" }
-        await book.gate.letReadFinish()
-        await reload.value
-        #expect(book.editor.notice == .changedElsewhere)
-    }
-
-    /// A discard notice the user hasn't seen yet stays when a later reload can't read the version after it.
-    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeOutlastsTheNextReload() async throws {
-        let book = try await gatedBook()
-        book.editor.edit { $0.title = "Mine" }
-        try await book.theirs("First")
-        await book.editor.libraryChanged()
-        #expect(book.editor.notice == .changedElsewhere)
-        try await book.theirs("Broken", missingFile: true)
-        await book.editor.libraryChanged()
-        #expect(book.editor.notice == .changedElsewhere)
-    }
-
-    /// A discard notice the user hasn't seen yet stays when the book is then deleted.
-    @Test(.timeLimit(.minutes(1))) func anUnseenDiscardNoticeOutlastsADeletion() async throws {
+    /// A Work deleted elsewhere while edits wait over a newer version says so.
+    @Test(.timeLimit(.minutes(1))) func aDeletionAfterANewerVersionSaysSo() async throws {
         let book = try await gatedBook()
         book.editor.edit { $0.title = "Mine" }
         try await book.theirs("First")
@@ -673,35 +701,8 @@ import Testing
         try await book.local.delete(try #require(book.model.works.first).id)
         try await book.model.reload()
         await book.editor.libraryChanged()
-        #expect(book.editor.notice == .changedElsewhere)
-    }
-
-    /// Edits a reload discarded are still reported when bringing in a version after it fails.
-    @Test(.timeLimit(.minutes(1))) func discardedEditsAreReportedWhenTheNextVersionCantBeRead() async throws {
-        let book = try await gatedBook()
-        book.editor.edit { $0.title = "Mine" }
-        try await book.theirs("First")
-        let reload = await book.reloadHeld()
-        try await book.theirs("Broken", missingFile: true)
-        await book.editor.libraryChanged()
-        await book.gate.letReadFinish()
-        await reload.value
-        #expect(book.editor.metadata.title == "First")
-        #expect(book.editor.notice == .changedElsewhere)
-    }
-
-    /// The other device's version arrives before the Library screen has heard of it.
-    @Test func savingOverAVersionNotYetSeenShowsItAndSavesNothing() async throws {
-        let opened = try await Self.open()
-        let editor = opened.editor
-        editor.edit { $0.title = "Mine" }
-        try await replace(opened) { $0.publisher = "Their Publisher" }
-
-        await editor.save()
-        #expect(editor.notice == .changedElsewhere)
-        #expect(try await opened.work.title == "The Sign of the Four", "Nothing is saved over a version the user hasn't seen")
-        #expect(editor.metadata.title == "The Sign of the Four" && editor.metadata.publisher == "Their Publisher")
-        #expect(!editor.hasUnsavedChanges)
+        #expect(book.editor.notice == .deleted)
+        #expect(book.editor.metadata.title == "Mine")
     }
 
     @Test func aWorkDeletedElsewhereKeepsTheEditsAndNeverClaimsToSave() async throws {
@@ -721,4 +722,10 @@ import Testing
         #expect(editor.metadata.title == "Mine" && editor.hasUnsavedChanges)
         #expect(try await opened.store.works(kind: nil).isEmpty)
     }
+}
+
+/// Waits up to five seconds for `condition`, which work on the main actor makes true.
+@MainActor func waitUntil(_ condition: () -> Bool) async throws {
+    for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(condition())
 }

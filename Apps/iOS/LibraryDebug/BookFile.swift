@@ -16,7 +16,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case damaged
     /// The Work is no longer in the Library, as when another device deleted it.
     case deleted
-    /// Another version of the Work, from another device or another window, replaced the one being edited.
+    /// Another version of the Work, from another device or another window, replaced the one being edited while it had
+    /// unsaved edits.
     case changedElsewhere
     case uniqueIdentifierRemoved
     case obfuscatedFontsNeedUUID
@@ -51,7 +52,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .deleted:
             String(localized: "This Work is no longer in your Library. It may have been deleted on another device.")
         case .changedElsewhere:
-            String(localized: "This Work changed while you were editing it, so it now shows the latest version. Your unsaved edits were discarded.")
+            String(localized: "Your edits are still here. When you save, the version from the other device is kept beside yours as a conflict copy.")
         case .uniqueIdentifierRemoved:
             String(localized: "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.")
         case .obfuscatedFontsNeedUUID:
@@ -69,7 +70,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
 
     var headline: String {
         switch self {
-        case .changedElsewhere: String(localized: "This Work Changed")
+        case .changedElsewhere: String(localized: "This Work Changed on Another Device")
         case .deleted: String(localized: "Not in Your Library")
         default: String(localized: "Something went wrong")
         }
@@ -87,6 +88,31 @@ enum BookFile {
         do { return OpenBook(work: work, document: try EPUBDocument(contentsOf: file)) } catch { throw BookProblem.damaged }
     }
 
+    /// The book Work with this ID as `store` holds it now, and a copy of its saved EPUB for an editing session to read
+    /// from, alone in a new directory under the temporary directory: a save, or a version from another device, removes
+    /// the Library's file while undo still needs what it holds.
+    static func editingCopy(_ id: Work.ID, in store: any LibraryStore) async throws -> (Work, URL) {
+        let (work, file) = try await savedEPUB(id, in: store)
+        let directory = URL.temporaryDirectory.appending(path: "Editing-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let copy = directory.appending(path: "copy.epub")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: file, to: copy)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            // Gone since it was found: another version replaced it, which a sync brings in.
+            if !FileManager.default.fileExists(atPath: file.path) { throw PersistenceError.notFound(file.lastPathComponent) }
+            throw BookProblem.fileUnavailable
+        }
+        return (work, copy)
+    }
+
+    /// What the Library calls the version of a book kept beside the one that won, until it is next saved (ADR 0010).
+    nonisolated static func conflictCopyName(_ name: String) -> String {
+        String(localized: "\(name) (conflict copy)",
+               comment: "A Work saved on two devices at once: the name of the version kept beside the newer one.")
+    }
+
     /// The book Work with this ID as `store` holds it now, and its saved EPUB, downloaded if needed.
     static func savedEPUB(_ id: Work.ID, in store: any LibraryStore) async throws -> (Work, URL) {
         guard let work = try await store.works(kind: nil).first(where: { $0.id == id }) else { throw BookProblem.deleted }
@@ -95,12 +121,16 @@ enum BookFile {
     }
 
     /// Saves the book's document and what the Work record takes from it: its name, source language, authors, series and
-    /// cover. Refuses to overwrite a version of the Work that `book` was not opened from. Returns the book as saved.
-    static func save(_ book: OpenBook, in store: any LibraryStore, at now: Date) async throws(BookProblem) -> OpenBook {
+    /// cover. Refuses to overwrite a version of the Work that `book` was not opened from, unless it is `newer`, the one
+    /// the user was told of: that one is kept as a conflict copy with files of its own (ADR 0010). Returns the book as
+    /// saved.
+    static func save(_ book: OpenBook, replacing newer: Work? = nil, in store: any LibraryStore,
+                     at now: Date) async throws(BookProblem) -> OpenBook {
         let works: [Work]
         do { works = try await store.works(kind: nil) } catch { throw .notSaved }
         guard let current = works.first(where: { $0.id == book.work.id }) else { throw .deleted }
-        guard current == book.work else { throw .changedElsewhere }
+        guard current == book.work || current == newer else { throw .changedElsewhere }
+        let replaced = current == book.work ? nil : current
 
         let directory = URL.temporaryDirectory.appending(path: "Save-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -116,10 +146,11 @@ enum BookFile {
             let cover = try await BookImporter.storeCover(of: document, in: store)
             if let cover { added.insert(cover) }
 
+            if let replaced { added.formUnion(try await keepCopy(of: replaced, in: store, at: now)) }
             var work = book.work
             // Later than the version it replaces even if this device's clock is behind: last-writer-wins must not bring
             // back a record whose files this save removes. By 2 ms, as a conflict copy can be stamped 1 ms early (ADR 0010).
-            work.updatedAt = max(now, work.updatedAt.addingTimeInterval(0.002))
+            work.updatedAt = max(now, current.updatedAt.addingTimeInterval(0.002))
             work.title = BookImporter.name(of: document.metadata, inFileNamed: work.sources[0].fileName)
             work.sourceLanguage = BookImporter.sourceLanguage(from: document.metadata.languages)
             work.book = BookSummary(document.metadata, cover: cover)
@@ -139,8 +170,28 @@ enum BookFile {
             await removeUnnamed(added, in: store)
             throw .deleted
         }
-        await removeUnnamed(book.work.bookFiles, in: store)
+        await removeUnnamed(book.work.bookFiles.union(replaced?.bookFiles ?? []), in: store)
         return saved
+    }
+
+    /// Stores `version` as its conflict copy, with copies of its files, unless the Library has that copy already, as when
+    /// a sync kept it. Returns the files it stored. A save that fails after this leaves the copy, which a retry reuses.
+    private static func keepCopy(of version: Work, in store: any LibraryStore, at now: Date) async throws -> Set<FileRef> {
+        guard let id = version.conflictCopyID, try await !store.works(kind: nil).contains(where: { $0.id == id }) else {
+            return []
+        }
+        var files: [FileRef: FileRef] = [:]
+        do {
+            for ref in version.bookFiles.sorted(by: { $0.id < $1.id }) {
+                let kind: FileKind = version.book?.cover == ref ? .cover : .source
+                files[ref] = try await store.store(file: try await store.fileURL(for: ref), kind: kind)
+            }
+            try await store.save(version.conflictCopy(id: id, title: conflictCopyName(version.title), at: now, files: files))
+        } catch {
+            for ref in files.values { try? await store.removeFile(ref) }
+            throw error
+        }
+        return Set(files.values)
     }
 
     /// Removes the files that no stored Work names: a conflict copy can hold those of a version this save replaced (ADR

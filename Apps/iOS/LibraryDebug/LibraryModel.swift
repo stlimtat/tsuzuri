@@ -100,6 +100,13 @@ final class LibraryModel {
         return try await openNow(id)
     }
 
+    /// The book Work with this ID and a copy of its EPUB for an editing session, which removes the copy's directory when
+    /// it ends; once the changes already started on it are written.
+    func editingCopy(of id: Work.ID) async throws(BookProblem) -> (Work, URL) {
+        await bookChanges[id]?.value
+        return try await syncingIfReplaced { try await BookFile.editingCopy(id, in: self.store) }
+    }
+
     private func openNow(_ id: Work.ID) async throws(BookProblem) -> OpenBook {
         try await syncingIfReplaced { try await BookFile.open(id, in: self.store) }
     }
@@ -125,13 +132,16 @@ final class LibraryModel {
         return try await syncingIfReplaced { try await BookShare.copy(id, in: self.store) }
     }
 
-    /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved.
-    func save(_ book: OpenBook, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
-        try await oneChangeAtATime(to: book.work.id) { () throws(BookProblem) in try await self.saveNow(book, at: now) }
+    /// Saves the book's edited EPUB and the Work record derived from it, and returns the book as saved. When the Work
+    /// is now `newer`, a version the user was told replaced the one they edit, that version is kept as a conflict copy.
+    func save(_ book: OpenBook, replacing newer: Work? = nil, at now: Date = Date()) async throws(BookProblem) -> OpenBook {
+        try await oneChangeAtATime(to: book.work.id) { () throws(BookProblem) in
+            try await self.saveNow(book, replacing: newer, at: now)
+        }
     }
 
-    private func saveNow(_ book: OpenBook, at now: Date) async throws(BookProblem) -> OpenBook {
-        let saved = try await BookFile.save(book, in: store, at: now)
+    private func saveNow(_ book: OpenBook, replacing newer: Work? = nil, at now: Date) async throws(BookProblem) -> OpenBook {
+        let saved = try await BookFile.save(book, replacing: newer, in: store, at: now)
         try? await reload()
         return saved
     }

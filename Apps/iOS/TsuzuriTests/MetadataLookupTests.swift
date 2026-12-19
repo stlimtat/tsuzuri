@@ -1,4 +1,5 @@
 import BookLookup
+import ContentEditor
 import EPUBCore
 import Foundation
 import Testing

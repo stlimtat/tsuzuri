@@ -1,12 +1,14 @@
 import BookLookup
 import ComicStructure
+import ContentEditor
 import CoreGraphics
 import EPUBCore
 import Foundation
 import Observation
 import UniformTypeIdentifiers
 
-/// One book open in the metadata editor: the form's values with undo and redo, what stops them being saved, and Save.
+/// One book open for editing: its editing session, which holds the edits and their undo, what stops them being saved,
+/// Save, and versions from other devices.
 @MainActor @Observable
 final class BookEditor {
     enum State: Equatable {
@@ -16,19 +18,21 @@ final class BookEditor {
 
     private(set) var state = State.opening
     var isSaving: Bool { saving != nil }
-    /// The form differs from the saved EPUB in something a save would write.
-    private(set) var hasUnsavedChanges = false
+    /// The edits differ from the saved EPUB in something a save would write.
+    var hasUnsavedChanges: Bool { session?.hasUnsavedChanges ?? false }
     /// Why EPUBCore won't take the form's values as they are.
-    private(set) var refusal: BookProblem?
+    var refusal: BookProblem? { session?.refusal.map(BookProblem.init(refusal:)) }
     /// What the user has to be told, until they have seen it.
     var notice: BookProblem?
+    /// A version of the Work from another device replaced the one these unsaved edits were made to. Saving keeps it as a
+    /// conflict copy.
+    private(set) var newerVersion: Work?
 
     private let id: Work.ID
     private let library: LibraryModel
-    private var book: OpenBook?
-    private var history = MetadataHistory(MetadataFormValues(BookMetadata()))
-    /// The saved metadata as a save of it unchanged would read back.
-    private var saved = BookMetadata()
+    /// The Work as the session's EPUB was opened or last saved.
+    private var work: Work?
+    private(set) var session: BookEditingSession?
     private var isReloading = false
     /// The Library's Works changed while a reload was reading the book, so what it shows may be older already.
     private var changedWhileReloading = false
@@ -42,7 +46,7 @@ final class BookEditor {
         guard state != .editing else { return }
         state = .opening
         do {
-            show(try await library.openBook(id))
+            show(try await openSession())
             library.markOpened(id)
         } catch {
             state = .unavailable(error)
@@ -51,23 +55,16 @@ final class BookEditor {
 
     // MARK: Editing
 
-    var metadata: BookMetadata { history.current.metadata }
-    var canUndo: Bool { history.canUndo && !isSaving }
-    var canRedo: Bool { history.canRedo && !isSaving }
+    var metadata: BookMetadata { session?.metadata ?? BookMetadata() }
+    var canUndo: Bool { (session?.canUndo ?? false) && !isSaving }
+    var canRedo: Bool { (session?.canRedo ?? false) && !isSaving }
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
     func edit(typingIn field: MetadataField? = nil, _ change: (inout BookMetadata) -> Void) {
-        editValues(typingIn: field) { change(&$0.metadata) }
+        session?.edit(typingIn: field) { change(&$0.metadata) }
     }
 
-    private func editValues(typingIn field: MetadataField?, _ change: (inout MetadataFormValues) -> Void) {
-        var values = history.current
-        change(&values)
-        history.record(values, typingIn: field)
-        review()
-    }
-
-    func endTyping() { history.endTyping() }
+    func endTyping() { session?.endTyping() }
 
     /// Takes the review's chosen fields, as one edit that undoes whole.
     func apply(_ review: MetadataReview) {
@@ -75,13 +72,14 @@ final class BookEditor {
     }
 
     func undo() {
-        history.undo()
-        review()
+        guard !isSaving else { return }
+        session?.undo()
+        reloadIfNothingIsLost()
     }
 
     func redo() {
-        history.redo()
-        review()
+        guard !isSaving else { return }
+        session?.redo()
     }
 
     // MARK: ISBNs
@@ -122,12 +120,15 @@ final class BookEditor {
         isbnEntries.contains { $0.check == .invalid && !saved.identifiers.contains(metadata.identifiers[$0.index]) }
     }
 
+    /// The metadata as last saved, as the book reads it back.
+    private var saved: BookMetadata { session?.savedMetadata ?? BookMetadata() }
+
     // MARK: Series number
 
-    var seriesNumberText: String { history.current.seriesNumberText }
-    var isSeriesNumberInvalid: Bool { history.current.isSeriesNumberInvalid }
+    var seriesNumberText: String { session?.form.seriesNumberText ?? "" }
+    var isSeriesNumberInvalid: Bool { session?.form.isSeriesNumberInvalid ?? false }
 
-    func setSeriesNumber(_ text: String) { editValues(typingIn: .seriesNumber) { $0.setSeriesNumber(text) } }
+    func setSeriesNumber(_ text: String) { session?.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) } }
 
     // MARK: Cover
 
@@ -142,9 +143,7 @@ final class BookEditor {
             notice = .invalidCover
             return
         }
-        // A save under way settles the form as it writes it: an edit made meanwhile would be neither saved nor undoable.
-        // When that save finds a newer version and shows it instead, the cover still comes after, as an unsaved change:
-        // the user chose it last.
+        // After a save under way, so the cover is a change of its own: the user chose it last.
         await saving?.value
         edit { $0.cover = .image(jpeg, mediaType: UTType.jpeg.preferredMIMEType!) }
     }
@@ -165,11 +164,11 @@ final class BookEditor {
         let epub: FileRef?
     }
 
-    var coverSource: CoverSource { CoverSource(cover: metadata.cover, epub: book?.work.sources.first?.fileRef) }
+    var coverSource: CoverSource { CoverSource(cover: metadata.cover, epub: work?.sources.first?.fileRef) }
 
     /// The form's cover scaled to fit `maxPixelSize`, or nil when the book has none the system decodes.
     func coverPicture(maxPixelSize: Int) async -> CGImage? {
-        guard let document = book?.document, let cover = metadata.cover else { return nil }
+        guard let document = session?.document, let cover = metadata.cover else { return nil }
         return await Task.detached {
             switch cover {
             case let .image(data, _): return Picture.picture(data, maxPixelSize: maxPixelSize)
@@ -198,8 +197,8 @@ final class BookEditor {
 
     /// Writes the form to the Library. When it can't, the edits stay and `notice` says why.
     func save() async {
-        guard canSave, let book else { return }
-        let task = Task { await write(book) }
+        guard canSave, let session, let work, let version = session.versionToSave() else { return }
+        let task = Task { await write(version, of: work, in: session) }
         saving = task
         await task.value
         saving = nil
@@ -231,128 +230,87 @@ final class BookEditor {
         return await shareCopy()
     }
 
-    private func write(_ book: OpenBook) async {
+    private func write(_ version: BookEditingSession.SavedVersion, of work: Work, in session: BookEditingSession) async {
         do throws(BookProblem) {
-            var edited = book
-            do { try edited.document.replaceMetadata(with: metadata.forSaving) } catch { throw .init(refusal: error) }
-            // Read before the save removes the EPUB that holds it.
-            let replacedCover = book.document.coverItem.flatMap { item in
-                (try? book.document.data(for: item)).map { (item: item, data: $0) }
-            }
-            let newCover = metadata.cover
-            let result = try await library.save(edited)
-            let savedCover = result.document.metadata.cover
-            history.settle(as: result.document.metadata) { cover in
-                guard case .image? = newCover else { return cover }
-                if cover == newCover { return savedCover }
-                // The new cover's bytes took the old one's place, so the old one is now only here.
-                if let replacedCover, cover == .manifestItem(id: replacedCover.item.id), cover == savedCover {
-                    let mediaType = replacedCover.item.mediaType
-                    // EPUBs in the wild also use names such as image/jpg, which EPUBCore won't write.
-                    return .image(replacedCover.data, mediaType: UTType(mimeType: mediaType)?.preferredMIMEType ?? mediaType)
-                }
-                return cover
-            }
-            show(result, keepingHistory: true)
+            let result = try await library.save(OpenBook(work: work, document: version.document), replacing: newerVersion)
+            session.saved(version, as: result.work.sources[0].fileRef)
+            self.work = result.work
+            newerVersion = nil
         } catch {
-            if error == .changedElsewhere { await reload() } else { notice = error }
+            guard error == .changedElsewhere else {
+                notice = error
+                return
+            }
+            // A version the Library screen hasn't heard of yet: read it, so the next Save keeps it as a conflict copy.
+            try? await library.reload()
+            if let current = library.work(id), current != work { fallBehind(current) } else { notice = error }
         }
     }
 
     // MARK: Changes from elsewhere
 
-    /// Call when the Library's Works changed: brings in another device's version of this one.
+    /// Call when the Library's Works changed: brings in another device's version of this one, unless that would lose
+    /// unsaved edits, which stay, and the user is told.
     func libraryChanged() async {
         if isReloading { changedWhileReloading = true }
-        guard let book, !isSaving, !isReloading, library.isLoaded else { return }
-        guard let work = library.work(id) else {
-            report(.deleted)
+        guard let work, !isSaving, !isReloading, library.isLoaded else { return }
+        guard let current = library.work(id) else {
+            notice = .deleted
             return
         }
-        if work != book.work { await reload() }
+        guard current != work, current != newerVersion else { return }
+        if hasUnsavedChanges { fallBehind(current) } else { await reload() }
     }
 
-    /// Shows the Library's version of the book and clears undo, which belonged to the version it replaces. Unsaved
-    /// edits go too, and `notice` says so: the other device's version wins. A failure to bring in a version after it
-    /// doesn't replace that notice while the user hasn't seen it.
+    /// Keeps the unsaved edits over `current`, a version from elsewhere, and tells the user the first time.
+    private func fallBehind(_ current: Work) {
+        if newerVersion == nil { notice = .changedElsewhere }
+        newerVersion = current
+    }
+
+    /// Brings in the newer version once undo has taken away every unsaved edit.
+    private func reloadIfNothingIsLost() {
+        guard newerVersion != nil, !hasUnsavedChanges else { return }
+        Task { await reload() }
+    }
+
+    /// Opens the Library's version of the book in a new session, which clears undo: it belonged to the version that
+    /// one replaces. Edits made while it opens keep the session they were made in.
     private func reload() async {
-        guard book != nil, !isReloading else { return }
+        guard session != nil, !isReloading else { return }
         isReloading = true
         defer { isReloading = false }
-        var discarded = false
         do throws(BookProblem) {
             repeat {
                 changedWhileReloading = false
-                let newer = try await library.openBook(id)
-                let discarding = hasUnsavedChanges
-                show(newer)
-                if discarding {
-                    discarded = true
-                    notice = .changedElsewhere
+                let newer = try await openSession()
+                guard !hasUnsavedChanges else {
+                    if newer.work != work { fallBehind(newer.work) }
+                    return
                 }
-            } while changedWhileReloading && library.work(id) != book?.work
+                show(newer)
+            } while changedWhileReloading && library.work(id) != work
         } catch {
-            // Edits a pass discarded were reported then. Edits made since are still on screen, so say why the version
-            // after them isn't.
-            if !discarded || hasUnsavedChanges { report(error) }
+            notice = error
         }
     }
 
-    /// Tells the user about `problem`, unless they haven't yet seen that their edits were discarded: that notice stays,
-    /// and Save meets the problem again.
-    private func report(_ problem: BookProblem) {
-        let discardUnseen = notice == .changedElsewhere
-        if !discardUnseen { notice = problem }
+    private func openSession() async throws(BookProblem) -> (work: Work, session: BookEditingSession) {
+        let (work, file) = try await library.editingCopy(of: id)
+        let directory = file.deletingLastPathComponent()
+        do {
+            let document = try EPUBDocument(contentsOf: file)
+            return (work, BookEditingSession(document: document, base: work.sources[0].fileRef, owning: directory))
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw .damaged
+        }
     }
 
-    private func show(_ opened: OpenBook, keepingHistory: Bool = false) {
-        book = opened
-        saved = (try? Self.applying(opened.document.metadata, to: opened.document)) ?? opened.document.metadata
-        if !keepingHistory { history = MetadataHistory(MetadataFormValues(opened.document.metadata)) }
+    private func show(_ opened: (work: Work, session: BookEditingSession)) {
+        work = opened.work
+        session = opened.session
+        newerVersion = nil
         state = .editing
-        review()
-    }
-
-    /// Asks EPUBCore what saving the form would write, and whether it would.
-    private func review() {
-        guard let document = book?.document else { return }
-        do throws(EPUBError) {
-            hasUnsavedChanges = try Self.applying(metadata, to: document) != saved || isSeriesNumberInvalid
-            refusal = nil
-        } catch {
-            hasUnsavedChanges = true
-            refusal = BookProblem(refusal: error)
-        }
-    }
-
-    /// `metadata` as the book would read back once saved with it.
-    private static func applying(_ metadata: BookMetadata, to document: EPUBDocument) throws(EPUBError) -> BookMetadata {
-        var document = document
-        try document.replaceMetadata(with: metadata.forSaving)
-        return document.metadata
-    }
-}
-
-extension BookMetadata {
-    /// Without the ISBNs whose field is empty, and the rest without spaces around them.
-    fileprivate var forSaving: BookMetadata {
-        var metadata = self
-        metadata.identifiers = identifiers.compactMap { identifier in
-            guard identifier.isISBN else { return identifier }
-            var identifier = identifier
-            identifier.isbnText = identifier.isbnText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return identifier.isbnText.isEmpty ? nil : identifier
-        }
-        return metadata
-    }
-}
-
-extension BookMetadata.Identifier {
-    private static let isbnPrefix = "urn:isbn:"
-
-    /// The ISBN itself. Setting it keeps the `urn:isbn:` form of an identifier written that way.
-    var isbnText: String {
-        get { value.lowercased().hasPrefix(Self.isbnPrefix) ? String(value.dropFirst(Self.isbnPrefix.count)) : value }
-        set { value = value.prefix(value.count - isbnText.count) + newValue }
     }
 }

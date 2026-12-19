@@ -1,5 +1,6 @@
 import AVFoundation
 import BookLookup
+import ContentEditor
 import EPUBCore
 import SwiftUI
 import VisionKit
