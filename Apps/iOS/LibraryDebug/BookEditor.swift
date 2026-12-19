@@ -94,6 +94,22 @@ final class BookEditor {
 
     func fileHasUnsavedChanges(_ path: String) -> Bool { session?.fileHasUnsavedChanges(path) ?? false }
 
+    /// Opens the file at `path` for editing, if it isn't, and returns it; nil when the book has no such file.
+    @discardableResult
+    func openText(_ path: String) -> TextBuffer? { session?.buffer(path) }
+
+    /// The file at `path` as shown, once `openText` opened it; nil before, without opening it.
+    func openedText(_ path: String) -> TextBuffer? { session?.isOpen(path) == true ? session?.buffer(path) : nil }
+
+    /// Shows `text` as the file's; it becomes an undo step once typing pauses.
+    func type(_ text: String, in path: String) {
+        guard !isSaving else { return }
+        changeSession { $0.type(text, in: path) }
+    }
+
+    /// The bytes of the file at `path` in the book as edited.
+    func contents(of path: String) -> Data? { try? session?.document.contents(of: path) }
+
     /// Adds a blank file after `file` in the reading order, as one undo step. Returns it, or nil when the book refuses,
     /// and then `notice` says why.
     func addFile(after file: BookFiles.File) -> BookFiles.File? {

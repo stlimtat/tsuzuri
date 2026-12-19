@@ -23,6 +23,8 @@ struct LibraryView: View {
     @State private var viewing: PageFile?
     /// The book whose details are showing.
     @State private var viewingBook: Work.ID?
+    /// The book Work whose files open as its details do, from Edit Content.
+    @State private var openingContent: Work.ID?
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
@@ -97,7 +99,9 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
-            .navigationDestination(item: $viewingBook) { BookDetailView(id: $0, model: model, lookup: lookup) }
+            .navigationDestination(item: $viewingBook) {
+                BookDetailView(id: $0, model: model, lookup: lookup, opensContent: openingContent == $0)
+            }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
             .sheet(isPresented: $showingAbout) { AboutSheet() }
@@ -280,7 +284,10 @@ struct LibraryView: View {
     private func opener(for work: Work) -> (() -> Void)? {
         switch work.kind {
         case .book:
-            return work.sources.isEmpty ? nil : { viewingBook = work.id }
+            return work.sources.isEmpty ? nil : {
+                openingContent = nil
+                viewingBook = work.id
+            }
         case .comic:
             guard !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
             return {
@@ -294,7 +301,12 @@ struct LibraryView: View {
     }
 
     private func actions(for work: Work) -> WorkActions {
-        WorkActions(rename: { startRenaming(work) }, delete: { deleting = work })
+        let editsContent = work.kind == .book && !work.sources.isEmpty && Device.editsContent
+        return WorkActions(rename: { startRenaming(work) }, delete: { deleting = work },
+                           editContent: editsContent ? {
+                               openingContent = work.id
+                               viewingBook = work.id
+                           } : nil)
     }
 
     private func startRenaming(_ work: Work) {
@@ -325,8 +337,13 @@ struct LibraryView: View {
 struct WorkActions {
     let rename: () -> Void
     let delete: () -> Void
+    /// Opens a book Work's files, on iPad.
+    var editContent: (() -> Void)?
 
     @ViewBuilder var buttons: some View {
+        if let editContent {
+            Button("Edit Content", systemImage: "doc.text", action: editContent)
+        }
         Button("Rename", systemImage: "pencil", action: rename)
         Button("Delete", systemImage: "trash", role: .destructive, action: delete)
     }

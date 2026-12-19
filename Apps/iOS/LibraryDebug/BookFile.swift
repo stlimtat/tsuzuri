@@ -32,6 +32,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case otherVersionUnavailable
     /// A file in the reading order couldn't be added, renamed, moved or deleted.
     case fileNotChanged(FileRefusal)
+    /// The edits would make a book reading systems reject, here the first reason. Nothing was saved.
+    case saveBlocked(SaveProblem)
 
     /// Why EPUBCore refused a metadata edit.
     init(refusal error: EPUBError) {
@@ -73,6 +75,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
             String(localized: "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.")
         case .fileNotChanged(let refusal):
             refusal.explanation
+        case .saveBlocked(let problem):
+            String(localized: "\(problem.path) has a mistake on line \(problem.line): \(problem.message) Fix it, then save.")
         }
     }
 
@@ -81,6 +85,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .changedElsewhere: String(localized: "This Work Changed on Another Device")
         case .deleted: String(localized: "Not in Your Library")
         case .fileNotChanged: String(localized: "The File Can’t Be Changed")
+        case .saveBlocked: String(localized: "This Work Can’t Be Saved Yet")
         default: String(localized: "Something went wrong")
         }
     }
@@ -218,6 +223,7 @@ enum BookFile {
             saved = OpenBook(work: work, document: document)
         } catch {
             await removeUnnamed(added, in: store)
+            if case EPUBError.saveBlocked(let problems) = error, let first = problems.first { throw .saveBlocked(first) }
             throw error as? BookProblem ?? .notSaved
         }
 

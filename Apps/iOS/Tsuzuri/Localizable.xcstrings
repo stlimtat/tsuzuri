@@ -10,6 +10,7 @@
     "%@ Is Busy": {
       "comment": "A lookup was refused for asking too often: the catalog's name."
     },
+    "%@ has a mistake on line %lld: %@ Fix it, then save.": {},
     "%@ on this device": {
       "comment": "How much space the Library takes on this device, e.g. 24 kB on this device."
     },
@@ -65,6 +66,8 @@
     "Add": {},
     "Add Author": {},
     "Add Contributor": {},
+    "Add File": {},
+    "Add File After": {},
     "Add Language": {},
     "Add Sample Work": {
       "localizations": {
@@ -118,11 +121,13 @@
       "comment": "Sync status: the Library hasn't heard from iCloud yet."
     },
     "Checking whether your Library is up to date in iCloud.": {},
+    "Choose a file to open it.": {},
     "Choose from Files": {},
     "Choose from Photos": {},
     "Comics": {},
     "Compiler": {},
     "Connect to the internet, then try again.": {},
+    "Content": {},
     "Continue": {},
     "Contributors": {},
     "Cover": {},
@@ -164,9 +169,11 @@
         }
       }
     },
+    "Edit Content": {},
     "Editor": {},
     "Find Metadata": {},
     "Find by ISBN": {},
+    "Fonts": {},
     "Found": {},
     "Grid": {},
     "Hide": {},
@@ -192,11 +199,14 @@
     },
     "In Books, touch and hold the old copy, then choose Remove.": {},
     "Introduction": {},
+    "It keeps its extension, %@. Links to it in other files are updated.": {},
+    "Its text isn’t in an encoding Tsuzuri reads.": {},
     "Keep Editing": {},
     "Kobo, Files and other apps get the same EPUB, with your saved edits in it.": {},
     "Language": {},
     "Languages": {},
     "Library": {},
+    "Links to it in other files are updated.": {},
     "List": {},
     "Matches": {},
     "Move Down": {},
@@ -217,9 +227,11 @@
     "No Books": {},
     "No Comics": {},
     "No Cover": {},
+    "No File Open": {},
     "No Match": {},
     "No catalog knows this ISBN, name or author. Check what you typed, or search another way.": {},
     "No catalog knows this ISBN. These editions match the name and author above, each with its own ISBN.": {},
+    "No links in other files point to it. Its table of contents entries are removed.": {},
     "None": {},
     "Not in Your Library": {},
     "Number": {},
@@ -245,9 +257,12 @@
       }
     },
     "Other Apps": {},
+    "Other Files": {},
     "Photographer": {},
+    "Pictures": {},
     "Publisher": {},
     "Read Barcode": {},
+    "Reading Order": {},
     "Recently Added": {},
     "Recently Opened": {},
     "Redo": {},
@@ -263,6 +278,7 @@
         }
       }
     },
+    "Rename File": {},
     "Rename Work": {
       "localizations": {
         "en": {
@@ -321,6 +337,7 @@
     "Sort Name": {},
     "Sort Title": {},
     "Storage": {},
+    "Styles": {},
     "Subject": {},
     "Subjects": {},
     "Sync error": {
@@ -361,6 +378,7 @@
         }
       }
     },
+    "The package document has a mistake on line %lld. Files can’t be added, renamed, moved or deleted until it’s fixed.": {},
     "The package document has a mistake on line %lld. Fix it before you add, rename, move or delete files.": {},
     "The reading order needs at least one file, so its last file can’t be deleted.": {},
     "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.": {},
@@ -368,7 +386,11 @@
     "This EPUB uses a version Tsuzuri can’t open. Tsuzuri opens EPUB 2 and EPUB 3 books.": {},
     "This EPUB uses this ISBN as its unique identifier. You can change the ISBN, but you can’t remove it.": {},
     "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.": {},
+    "This File Can’t Be Edited": {},
+    "This File Doesn’t Open Here": {},
+    "This Picture Can’t Be Shown": {},
     "This Work Can’t Be Opened": {},
+    "This Work Can’t Be Saved Yet": {},
     "This Work Changed on Another Device": {},
     "This Work changed on another device. When you save, that version is kept beside yours as a conflict copy.": {},
     "This Work is no longer in your Library. It may have been deleted on another device.": {},
@@ -379,6 +401,7 @@
     "This isn’t a number. Enter one such as 2 or 2.5.": {},
     "This isn’t a valid ISBN.": {},
     "This isn’t a valid ISBN. Check each digit.": {},
+    "This part of the EPUB can’t be changed.": {},
     "This picture can’t be used as a cover. Choose another one.": {},
     "This removes the Work and its files from this device, your other devices and iCloud.": {
       "localizations": {
@@ -396,14 +419,17 @@
     "Try again later.": {},
     "Tsuzuri asks Open Library, and openBD for Japanese ISBNs. Only the ISBN, or the name and author you search for, leaves this device.": {},
     "Tsuzuri can’t change this EPUB’s metadata, because the part of the file that holds it is damaged.": {},
+    "Tsuzuri can’t draw pictures of this kind.": {},
     "Tsuzuri couldn’t add this EPUB to your Library. Make sure this device has enough free storage, then try again.": {},
     "Tsuzuri couldn’t change this file.": {},
     "Tsuzuri couldn’t make a copy of this Work to share. Make sure this device has enough free storage, then try again.": {},
     "Tsuzuri couldn’t open this Work’s EPUB. The file is damaged.": {},
     "Tsuzuri couldn’t read this file. Try importing it again.": {},
     "Tsuzuri couldn’t save this Work. Make sure this device has enough free storage, then try again.": {},
+    "Tsuzuri opens markup, styles and pictures.": {},
     "Unchanged": {},
     "Undo": {},
+    "Unsaved changes": {},
     "Untitled": {},
     "Valid ISBN": {},
     "View As": {},
@@ -433,6 +459,7 @@
       }
     },
     "You’re Offline": {},
+    "^[%lld link](inflect: true) in other files will point to nothing. Its table of contents entries are removed.": {},
     "iCloud": {},
     "iCloud full": {
       "comment": "Sync status: the user's iCloud storage is full.",

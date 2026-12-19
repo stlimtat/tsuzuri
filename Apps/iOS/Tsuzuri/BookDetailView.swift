@@ -22,11 +22,16 @@ struct BookDetailView: View {
     /// The copy to share once the guide is closed.
     @State private var sharingAfterGuide: SharedFile?
     @AppStorage("sawBooksGuide") private var sawGuide = false
+    /// The Work's files are open, on iPad.
+    @State private var editingContent = false
+    /// Opens the Work's files as soon as it opens, as the Library's Edit Content does.
+    private let opensContent: Bool
 
-    init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
+    init(id: Work.ID, model: LibraryModel, lookup: BookLookup, opensContent: Bool = false) {
         self.id = id
         self.model = model
         self.lookup = lookup
+        self.opensContent = opensContent
         _editor = State(initialValue: BookEditor(id, in: model))
     }
 
@@ -36,7 +41,10 @@ struct BookDetailView: View {
             case .opening:
                 ProgressView()
             case .editing:
-                MetadataForm(editor: editor, lookup: lookup, focus: $focus, share: share) { guide = GuidePresentation(then: nil) }
+                MetadataForm(editor: editor, lookup: lookup, focus: $focus, share: share,
+                             editContent: Device.editsContent ? { focus = nil; editingContent = true } : nil) {
+                    guide = GuidePresentation(then: nil)
+                }
                     .disabled(editor.isSaving)
             case .unavailable(let problem):
                 ContentUnavailableView {
@@ -54,7 +62,11 @@ struct BookDetailView: View {
         // Hiding the system's button also turns off the swipe back, so unsaved edits can't be swiped away.
         .navigationBarBackButtonHidden(asksBeforeLeaving)
         .toolbar { toolbar }
-        .task { await editor.open() }
+        .task {
+            await editor.open()
+            if opensContent, Device.editsContent, editor.state == .editing { editingContent = true }
+        }
+        .navigationDestination(isPresented: $editingContent) { BookContentView(editor: editor) }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
         // Edits gone back to the saved book bring in a newer version that waits.
         .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }
@@ -92,7 +104,8 @@ struct BookDetailView: View {
                 .presentationDetents([.medium, .large])
                 .ignoresSafeArea()
         }
-        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil } set: { if !$0 { editor.notice = nil } }) {
+        // While the Work's files are open, their page tells of it.
+        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !editingContent } set: { if !$0 { editor.notice = nil } }) {
             Button("OK") {}
         } message: {
             Text(verbatim: editor.notice?.explanation ?? "")
@@ -131,31 +144,7 @@ struct BookDetailView: View {
                     .accessibilityIdentifier("backToLibrary")
             }
         }
-        if editor.state == .editing {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
-                    .disabled(!editor.canUndo)
-                    .keyboardShortcut("z")
-                    .accessibilityIdentifier("undoEdit")
-                Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
-                    .disabled(!editor.canRedo)
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .accessibilityIdentifier("redoEdit")
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                if editor.isSaving {
-                    ProgressView()
-                } else {
-                    Button("Save") {
-                        focus = nil
-                        Task { await editor.save() }
-                    }
-                    .disabled(!editor.canSave)
-                    .keyboardShortcut("s")
-                    .accessibilityIdentifier("saveMetadata")
-                }
-            }
-        }
+        EditorToolbar(editor: editor) { focus = nil }
     }
 }
 
@@ -166,6 +155,8 @@ private struct MetadataForm: View {
     @State private var choosingLanguage: LanguageSlot?
     @State private var findingMetadata = false
     let share: () -> Void
+    /// Opens the Work's files, where they can be edited: on iPad only.
+    let editContent: (() -> Void)?
     let showGuide: () -> Void
 
     var body: some View {
@@ -186,6 +177,10 @@ private struct MetadataForm: View {
                 Button("Share EPUB", systemImage: "square.and.arrow.up", action: share)
                     .disabled(!editor.canShare)
                     .accessibilityIdentifier("shareWork")
+                if let editContent {
+                    Button("Edit Content", systemImage: "doc.text", action: editContent)
+                        .accessibilityIdentifier("editContent")
+                }
             }
             CoverSection(editor: editor)
             titles

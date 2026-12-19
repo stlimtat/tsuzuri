@@ -99,6 +99,24 @@ import Testing
         #expect(editor.notice == .fileNotChanged(.packageBroken(line: 2)))
     }
 
+    /// Typing can leave a file that isn't well-formed: Save then says which file and line, not that storage ran out.
+    @Test func aSaveTheBookBlocksSaysWhereTheMistakeIs() async throws {
+        let opened = try await BookEditorTests.open()
+        let editor = opened.editor
+        editor.openText("OEBPS/chapter.xhtml")
+        editor.type("<html>\n<body>\n<p>open", in: "OEBPS/chapter.xhtml")
+        await editor.save()
+        guard case .saveBlocked(let problem) = editor.notice else {
+            Issue.record("\(String(describing: editor.notice))")
+            return
+        }
+        #expect(problem.path == "OEBPS/chapter.xhtml" && problem.line == 3)
+        let explanation = BookProblem.saveBlocked(problem).explanation
+        #expect(explanation.contains("chapter.xhtml") && explanation.contains("3"), "\(explanation)")
+        #expect(editor.hasUnsavedChanges)
+        #expect(try await opened.work.title == "The Sign of the Four")
+    }
+
     @Test(.timeLimit(.minutes(1))) func filesDontChangeWhileASaveWrites() async throws {
         let root = emptyLibraryRoot()
         let local = try LocalLibraryStore(root: root)

@@ -234,6 +234,9 @@ public final class BookEditingSession {
         return buffer
     }
 
+    /// The file at `path` is open for editing, so `buffer` returns it without opening it.
+    public func isOpen(_ path: String) -> Bool { state.buffers[path] != nil }
+
     /// Shows `text` as the file's, and commits it as a step once typing has paused for `typingPause`.
     public func type(_ text: String, in path: String) {
         guard let buffer = buffer(path), !buffer.isReadOnly else { return }
