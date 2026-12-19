@@ -245,7 +245,7 @@ public final class BookEditingSession {
             typingOrder.removeAll()
             for path in order {
                 guard let buffer = state.buffers[path], buffer.hasUncommittedText else { continue }
-                if setCommitted(buffer.text, of: path, typing: .commit) { committed = true }
+                if case .success = setCommitted(buffer.text, of: path, typing: .commit) { committed = true }
             }
         }
     }
@@ -253,9 +253,11 @@ public final class BookEditingSession {
     public func canUndoTyping(in path: String) -> Bool { state.buffers[path]?.canUndoTyping ?? false }
     public func canRedoTyping(in path: String) -> Bool { state.buffers[path]?.canRedoTyping ?? false }
 
-    /// Undoes the last typing in this file: what isn't committed yet, else its last committed typing, as a step.
-    public func undoTyping(in path: String) {
-        guard let buffer = state.buffers[path] else { return }
+    /// Undoes the last typing in this file: what isn't committed yet, else its last committed typing, as a step. Returns
+    /// why the book refused it, when it did: nothing then changes.
+    @discardableResult
+    public func undoTyping(in path: String) -> EPUBError? {
+        guard let buffer = state.buffers[path] else { return nil }
         if buffer.hasUncommittedText {
             state.buffers[path]?.text = buffer.committed
             state.buffers[path]?.refusal = nil
@@ -264,34 +266,49 @@ public final class BookEditingSession {
                 cancelPendingCommit?()
                 cancelPendingCommit = nil
             }
-            return
+            return nil
         }
-        guard let previous = buffer.past.last else { return }
+        guard let previous = buffer.past.last else { return nil }
         commitTyping()
-        if setCommitted(previous, of: path, typing: .undo) { commitTyping() }
+        return typingStep(previous, of: path, .undo)
     }
 
-    public func redoTyping(in path: String) {
-        guard let buffer = state.buffers[path], !buffer.hasUncommittedText, let next = buffer.future.last else { return }
+    /// Returns why the book refused it, when it did: nothing then changes.
+    @discardableResult
+    public func redoTyping(in path: String) -> EPUBError? {
+        guard let buffer = state.buffers[path], !buffer.hasUncommittedText, let next = buffer.future.last else { return nil }
         commitTyping()
-        if setCommitted(next, of: path, typing: .redo) { commitTyping() }
+        return typingStep(next, of: path, .redo)
+    }
+
+    /// A typing undo or redo, after which typing the book refused before may be taken.
+    private func typingStep(_ text: String, of path: String, _ step: TypingStep) -> EPUBError? {
+        switch setCommitted(text, of: path, typing: step) {
+        case .success:
+            commitTyping()
+            return nil
+        case .failure(let error):
+            return error
+        }
     }
 
     private enum TypingStep { case commit, undo, redo }
 
-    /// Whether the book took the text.
+    /// Whether the book took the text. A refused commit stays shown with its reason, to be tried again; a refused undo or
+    /// redo leaves the file as it was.
     @discardableResult
-    private func setCommitted(_ text: String, of path: String, typing step: TypingStep) -> Bool {
-        guard var buffer = state.buffers[path] else { return false }
+    private func setCommitted(_ text: String, of path: String, typing step: TypingStep) -> Result<Void, EPUBError> {
+        guard var buffer = state.buffers[path] else { return .success(()) }
         var next = state
         do throws(EPUBError) {
             try next.document.replaceContents(of: path, with: buffer.bytes(for: text))
         } catch {
-            // The file can't take these bytes: the text stays shown and uncommitted, which blocks a save, and says why.
-            // It is tried again at the next commit.
+            // The file can't take these bytes. Typing stays shown and uncommitted, which blocks a save, says why, and is
+            // tried again at the next commit.
+            guard step == .commit else { return .failure(error) }
             state.buffers[path]?.refusal = error
-            if step == .commit, !typingOrder.contains(path) { typingOrder.append(path) }
-            return false
+            if !typingOrder.contains(path) { typingOrder.append(path) }
+            return .failure(error)
         }
         buffer.refusal = nil
         switch step {
@@ -314,7 +331,7 @@ public final class BookEditingSession {
         }
         push(next)
         typingField = nil
-        return true
+        return .success(())
     }
 
     // MARK: Saving and other versions

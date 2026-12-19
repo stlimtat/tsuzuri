@@ -251,6 +251,71 @@ import Testing
         #expect(session.refusal == .entryNotEditable(Fixture.style))
     }
 
+    /// Review #64: redo keeps refused typing shown too.
+    @Test func aBookRedoKeepsRefusedTyping() throws {
+        let (session, chapter, _) = try refusedChapterTyping()
+        session.edit { $0.metadata.title = "New" }
+        session.undo()
+        try #require(session.text(of: Fixture.chapter) == chapter + "typed")
+        // The refused typing is uncommitted, which keeps redo back, as any typing does: undo it to redo.
+        session.undoTyping(in: Fixture.chapter)
+        session.redo()
+        #expect(session.metadata.title == "New")
+    }
+
+    /// Review #64: a file operation that makes the book take refused typing lets it commit.
+    @Test func aFileOperationThatPutsRightARefusalLetsTheTypingCommit() throws {
+        let (session, chapter, _) = try refusedChapterTyping()
+        try session.change { document throws(EPUBError) in
+            let opf = try document.contents(of: Fixture.package)
+            let listed = String(decoding: opf, as: UTF8.self).replacing(
+                "</manifest>", with: #"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>"#)
+            try document.replaceContents(of: Fixture.package, with: Data(listed.utf8))
+        }
+        #expect(session.refusal == nil)
+        _ = try #require(session.versionToSave())
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
+    }
+
+    /// Review #64: a typing redo in the package that makes the book take refused typing commits it.
+    @Test func aTypingRedoThatPutsRightARefusalCommitsIt() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        let opf = try #require(session.text(of: Fixture.package))
+        let unlisted = opf.replacing(#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#, with: "")
+        // The package drops the chapter, typing restores it, and typing undo drops it again.
+        session.type(unlisted, in: Fixture.package)
+        session.commitTyping()
+        session.type(opf, in: Fixture.package)
+        session.commitTyping()
+        session.undoTyping(in: Fixture.package)
+        session.type(chapter + "typed", in: Fixture.chapter)
+        session.commitTyping()
+        try #require(session.refusal == .entryNotEditable(Fixture.chapter))
+
+        session.redoTyping(in: Fixture.package)
+        #expect(session.refusal == nil)
+        #expect(!session.hasUncommittedText)
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
+    }
+
+    /// Review #64: a typing undo the book refuses says why, and leaves nothing to block a save.
+    @Test func aRefusedTypingUndoSaysWhy() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(chapter + "typed", in: Fixture.chapter)
+        session.commitTyping()
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf.replacing(#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#, with: ""),
+                     in: Fixture.package)
+        session.commitTyping()
+
+        #expect(session.undoTyping(in: Fixture.chapter) == .entryNotEditable(Fixture.chapter))
+        #expect(session.text(of: Fixture.chapter) == chapter + "typed")
+        #expect(session.refusal == nil && session.buffer(Fixture.chapter)?.refusal == nil)
+        #expect(session.versionToSave() != nil)
+    }
+
     @Test func typingCommitsBeforeAFileOperationAnUndoOrASave() async throws {
         let session = BookEditingSession(try Fixture.open())
         let chapter = try #require(session.text(of: Fixture.chapter))

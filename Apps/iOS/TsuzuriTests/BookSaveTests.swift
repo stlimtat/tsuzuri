@@ -375,9 +375,12 @@ import Testing
         let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
         let stored = try await theirs(of: work, in: local, title: "Theirs")
         await failing.fail(stored.sources[0].fileRef)
+        let cover = try #require(stored.book?.cover)
+        let covers = try await coverFiles(beside: cover, in: local)
 
         await #expect(throws: BookProblem.otherVersionUnavailable) { try await model.save(book, replacing: stored) }
         #expect(try await local.works(kind: nil) == [stored])
+        #expect(try await coverFiles(beside: cover, in: local) == covers, "the copy of the cover made first is removed")
     }
 
     /// A version that arrived after the one the user was told of isn't saved over.
