@@ -87,6 +87,69 @@ final class BookEditor {
         changeSession { $0.redo() }
     }
 
+    // MARK: Files
+
+    /// The book's files as the file browser lists them.
+    var files: BookFiles { session.map { BookFiles($0.document) } ?? .empty }
+
+    func fileHasUnsavedChanges(_ path: String) -> Bool { session?.fileHasUnsavedChanges(path) ?? false }
+
+    /// Adds a blank file after `file` in the reading order, as one undo step. Returns it, or nil when the book refuses,
+    /// and then `notice` says why.
+    func addFile(after file: BookFiles.File) -> BookFiles.File? {
+        changeFiles(file) { document, item throws(EPUBError) in try document.addSpineItem(after: item) }
+    }
+
+    /// Renames `file` to `name`, its extension kept, as one undo step. Returns it renamed, or nil when the book refuses,
+    /// and then `notice` says why.
+    func renameFile(_ file: BookFiles.File, to name: String) -> BookFiles.File? {
+        changeFiles(file) { document, item throws(EPUBError) in try document.renameSpineItem(item, to: name) }
+    }
+
+    /// Moves `file` to `position` in the reading order, counted without it, as one undo step.
+    func moveFile(_ file: BookFiles.File, to position: Int) {
+        _ = changeFiles(file) { document, item throws(EPUBError) in
+            try document.moveSpineItem(item, to: position)
+            return item
+        }
+    }
+
+    /// How many links in other files deleting `file` would break; nil when it can't be deleted, and then `notice` says
+    /// why.
+    func linksBrokenByDeleting(_ file: BookFiles.File) -> Int? {
+        guard let session, let item = file.spineItem, !isSaving else { return nil }
+        do throws(EPUBError) {
+            return try session.linksBrokenByDeleting(item).count
+        } catch {
+            notice = .fileNotChanged(FileRefusal(error))
+            return nil
+        }
+    }
+
+    /// Deletes `file` from the book, as one undo step.
+    func deleteFile(_ file: BookFiles.File) {
+        _ = changeFiles(file) { document, item throws(EPUBError) in
+            try document.deleteSpineItem(item)
+            return item
+        }
+    }
+
+    /// Makes one file operation on the reading-order file `file`, unless a save is under way. Returns the file the
+    /// operation gives back as the browser now lists it, or nil when the book refused, and then `notice` says why.
+    private func changeFiles(_ file: BookFiles.File,
+                             _ operation: (inout EPUBDocument, SpineItem) throws(EPUBError) -> SpineItem) -> BookFiles.File? {
+        guard let item = file.spineItem, !isSaving else { return nil }
+        var result: SpineItem?
+        changeSession { session in
+            do throws(EPUBError) {
+                result = try session.change { document throws(EPUBError) in try operation(&document, item) }
+            } catch {
+                notice = .fileNotChanged(FileRefusal(error))
+            }
+        }
+        return result.flatMap { item in files.groups.flatMap(\.files).first { $0.spineItem?.item.id == item.item.id } }
+    }
+
     // MARK: ISBNs
 
     enum ISBNCheck { case blank, valid, invalid }

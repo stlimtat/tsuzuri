@@ -42,6 +42,14 @@ public struct BookFiles: Equatable, Sendable {
     /// when it last did, and nothing that rewrites it can run.
     public let packageProblem: SaveProblem?
 
+    /// Every section, with no files in it.
+    public static let empty = BookFiles(groups: Section.allCases.map { Group(section: $0, files: []) }, packageProblem: nil)
+
+    private init(groups: [Group], packageProblem: SaveProblem?) {
+        self.groups = groups
+        self.packageProblem = packageProblem
+    }
+
     public init(_ document: EPUBDocument) {
         var sections = Dictionary(uniqueKeysWithValues: Section.allCases.map { ($0, [File]()) })
         var listed: Set<String> = []
