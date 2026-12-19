@@ -116,10 +116,11 @@ final class BookEditor {
         changeFiles(file) { document, item throws(EPUBError) in try document.addSpineItem(after: item) }
     }
 
-    /// Renames `file` to `name`, its extension kept, as one undo step. Returns it renamed, or nil when the book refuses,
+    /// Renames `file` to `name` without the spaces around it, its extension kept, as one undo step. Returns it renamed, or nil when the book refuses,
     /// and then `notice` says why.
     func renameFile(_ file: BookFiles.File, to name: String) -> BookFiles.File? {
-        changeFiles(file) { document, item throws(EPUBError) in try document.renameSpineItem(item, to: name) }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return changeFiles(file) { document, item throws(EPUBError) in try document.renameSpineItem(item, to: name) }
     }
 
     /// Moves `file` to `position` in the reading order, counted without it, as one undo step.

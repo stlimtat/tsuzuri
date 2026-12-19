@@ -22,16 +22,19 @@ struct BookDetailView: View {
     /// The copy to share once the guide is closed.
     @State private var sharingAfterGuide: SharedFile?
     @AppStorage("sawBooksGuide") private var sawGuide = false
-    /// The Work's files are open, on iPad.
+    /// The Work's files are open, on iPad, from the Edit Content button.
     @State private var editingContent = false
-    /// Opens the Work's files as soon as it opens, as the Library's Edit Content does.
-    private let opensContent: Bool
 
-    init(id: Work.ID, model: LibraryModel, lookup: BookLookup, opensContent: Bool = false) {
+    /// A book Work's details, pushed by value.
+    struct Page: Hashable { let id: Work.ID }
+    /// Its files, on iPad: pushed with its details by the Library's Edit Content, and shown by them. A page the
+    /// details pushed as they appeared could be dropped while they were still being pushed (QA #65).
+    struct ContentPage: Hashable { let id: Work.ID }
+
+    init(id: Work.ID, model: LibraryModel, lookup: BookLookup) {
         self.id = id
         self.model = model
         self.lookup = lookup
-        self.opensContent = opensContent
         _editor = State(initialValue: BookEditor(id, in: model))
     }
 
@@ -62,11 +65,9 @@ struct BookDetailView: View {
         // Hiding the system's button also turns off the swipe back, so unsaved edits can't be swiped away.
         .navigationBarBackButtonHidden(asksBeforeLeaving)
         .toolbar { toolbar }
-        .task {
-            await editor.open()
-            if opensContent, Device.editsContent, editor.state == .editing { editingContent = true }
-        }
+        .task { await editor.open() }
         .navigationDestination(isPresented: $editingContent) { BookContentView(editor: editor) }
+        .navigationDestination(for: ContentPage.self) { _ in BookContentView(editor: editor) }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
         // Edits gone back to the saved book bring in a newer version that waits.
         .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }

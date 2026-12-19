@@ -21,10 +21,8 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var deleting: Work?
     @State private var viewing: PageFile?
-    /// The book whose details are showing.
-    @State private var viewingBook: Work.ID?
-    /// The book Work whose files open as its details do, from Edit Content.
-    @State private var openingContent: Work.ID?
+    /// The pages pushed over the Library: a book's details, and over them its files.
+    @State private var path = NavigationPath()
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
@@ -43,7 +41,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 switch style {
                 case .grid: grid
@@ -99,8 +97,8 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
-            .navigationDestination(item: $viewingBook) {
-                BookDetailView(id: $0, model: model, lookup: lookup, opensContent: openingContent == $0)
+            .navigationDestination(for: BookDetailView.Page.self) {
+                BookDetailView(id: $0.id, model: model, lookup: lookup)
             }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
@@ -284,10 +282,7 @@ struct LibraryView: View {
     private func opener(for work: Work) -> (() -> Void)? {
         switch work.kind {
         case .book:
-            return work.sources.isEmpty ? nil : {
-                openingContent = nil
-                viewingBook = work.id
-            }
+            return work.sources.isEmpty ? nil : { path.append(BookDetailView.Page(id: work.id)) }
         case .comic:
             guard !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
             return {
@@ -303,9 +298,10 @@ struct LibraryView: View {
     private func actions(for work: Work) -> WorkActions {
         let editsContent = work.kind == .book && !work.sources.isEmpty && Device.editsContent
         return WorkActions(rename: { startRenaming(work) }, delete: { deleting = work },
+                           // Pushed together, so going back from the files shows the details.
                            editContent: editsContent ? {
-                               openingContent = work.id
-                               viewingBook = work.id
+                               path.append(BookDetailView.Page(id: work.id))
+                               path.append(BookDetailView.ContentPage(id: work.id))
                            } : nil)
     }
 

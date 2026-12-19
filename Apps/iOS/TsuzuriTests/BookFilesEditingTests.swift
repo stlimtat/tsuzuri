@@ -56,6 +56,13 @@ import Testing
         #expect(readingOrder(editor) == ["chapter.xhtml"], "the refused rename made no step")
     }
 
+    /// QA #65: spaces around a typed name aren't part of it.
+    @Test func spacesAroundANameAreDropped() async throws {
+        let editor = try await BookEditorTests.open().editor
+        let renamed = try #require(editor.renameFile(try file("chapter.xhtml", in: editor), to: "  notes \n"))
+        #expect(renamed.name == "notes.xhtml")
+    }
+
     @Test func movingIsOneUndoStep() async throws {
         let editor = try await BookEditorTests.open().editor
         _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
@@ -113,6 +120,8 @@ import Testing
         #expect(problem.path == "OEBPS/chapter.xhtml" && problem.line == 3)
         let explanation = BookProblem.saveBlocked(problem).explanation
         #expect(explanation.contains("chapter.xhtml") && explanation.contains("3"), "\(explanation)")
+        // QA #65: the parser's message is a sentence of its own.
+        #expect(explanation.contains(". Fix it, then save."), "\(explanation)")
         #expect(editor.hasUnsavedChanges)
         #expect(try await opened.work.title == "The Sign of the Four")
     }

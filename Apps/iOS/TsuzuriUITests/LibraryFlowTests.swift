@@ -525,16 +525,26 @@ final class LibraryFlowTests: XCTestCase {
 
     func testEditContentIsOnlyOnIPad() throws {
         app = launchApp(imports: ["epub3-calibre.epub"])
-        openImportedBook("The Sign of the Four")
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        closeImport()
+        XCTAssertTrue(waitForRow(named: "The Sign of the Four"))
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        XCTAssertTrue(scroll(to: "shareWork").exists)
-        XCTAssertEqual(element("editContent").exists, isPad, "Edit Content shows only on iPad")
-        leaveBook()
+        // From the Library first, before any Work was opened since launch (QA #65).
         XCTAssertEqual(openContextMenu().buttons["Edit Content"].exists, isPad, "The context menu offers it only on iPad")
         if isPad {
             app.buttons["Edit Content"].tap()
             XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout), "Edit Content didn't open the files")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout), "Back from the files isn't the details")
+        } else {
+            app.buttons["Rename"].firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 0, dy: -200)).tap()
+            workRow.tap()
+            XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
         }
+        XCTAssertTrue(scroll(to: "shareWork").exists)
+        XCTAssertEqual(element("editContent").exists, isPad, "Edit Content shows only on iPad")
     }
 
     func testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep() throws {
@@ -601,11 +611,28 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: Self.timeout), "The file didn't open")
         XCTAssertNotEqual(fileRow("style.css").value as? String, "Unsaved changes")
         text.tap()
-        text.typeText(" ")
+        // Typed as it is: markup breaks when quotes turn curly or two hyphens a dash (QA #65).
+        text.typeText(" /* \"a\" -- 'b' */")
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains(" /* \"a\" -- 'b' */") }, "\(text.value ?? "")")
         XCTAssertTrue(eventually { self.fileRow("style.css").value as? String == "Unsaved changes" }, "No mark")
         XCTAssertNotEqual(fileRow("chapter.xhtml").value as? String, "Unsaved changes")
         saveAndWait()
         XCTAssertTrue(eventually { self.fileRow("style.css").value as? String != "Unsaved changes" }, "Still marked")
+
+        // An open file stays open through a rename and its undo.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        fileAction("Rename", on: "chapter.xhtml")
+        let alert = app.alerts["Rename File"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        clear(alert.textFields.firstMatch)
+        alert.textFields.firstMatch.typeText("opening")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(fileRow("opening.xhtml").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(text.exists, "The renamed file closed")
+        undo()
+        XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(text.exists, "The file closed when its rename was undone")
 
         // What refuses a file operation is told on this page.
         fileAction("Delete", on: "chapter.xhtml")

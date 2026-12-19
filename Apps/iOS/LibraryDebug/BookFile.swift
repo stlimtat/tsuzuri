@@ -76,7 +76,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .fileNotChanged(let refusal):
             refusal.explanation
         case .saveBlocked(let problem):
-            String(localized: "\(problem.path) has a mistake on line \(problem.line): \(problem.message) Fix it, then save.")
+            // The parser's messages lack a full stop.
+            String(localized: "\(problem.path) has a mistake on line \(problem.line): \(problem.endedMessage) Fix it, then save.")
         }
     }
 
@@ -91,6 +92,14 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     }
 
     var errorDescription: String? { explanation }
+}
+
+extension SaveProblem {
+    /// The message, ending as a sentence does.
+    var endedMessage: String {
+        let message = self.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return message.hasSuffix(".") ? message : message + "."
+    }
 }
 
 /// Why a file in the reading order couldn't be added, renamed, moved or deleted.

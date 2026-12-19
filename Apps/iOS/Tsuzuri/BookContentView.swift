@@ -14,30 +14,17 @@ struct BookContentView: View {
 
     var body: some View {
         Group {
-            // At the accessibility text sizes a file's name needs the whole width.
-            if sizeClass == .compact || dynamicTypeSize.isAccessibilitySize {
-                FileBrowser(editor: editor, selection: Binding { pushed } set: { pushed = $0 })
-                    .navigationDestination(item: $pushed) { path in
-                        FileDetail(editor: editor, path: path)
-                            .toolbar {
-                                ToolbarItem(placement: .principal) {
-                                    if let file = editor.files.file(path) {
-                                        Text(verbatim: file.name).font(.headline)
-                                            .accessibilityLabel(Text(verbatim: file.spokenName))
-                                            .accessibilityAddTraits(.isHeader)
-                                    }
-                                }
-                                EditorToolbar(editor: editor)
-                            }
-                    }
-            } else {
-                HStack(spacing: 0) {
-                    FileBrowser(editor: editor, selection: $selection)
-                        .frame(width: 340)
-                    Divider()
-                    FileDetail(editor: editor, path: selection)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            switch editor.state {
+            case .opening:
+                ProgressView()
+            case .unavailable(let problem):
+                ContentUnavailableView {
+                    Label("This Work Can’t Be Opened", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: problem.explanation)
                 }
+            case .editing:
+                files
             }
         }
         .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil } set: { if !$0 { editor.notice = nil } }) {
@@ -48,13 +35,50 @@ struct BookContentView: View {
         .navigationTitle("Content")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditorToolbar(editor: editor) }
-        // A file an undo or a delete took away closes.
-        .onChange(of: editor.files) {
-            if let selection, !editor.files.contains(selection) { self.selection = nil }
-            if let pushed, !editor.files.contains(pushed) { self.pushed = nil }
+        // The open file stays open under a new name, as after a rename or its undo; one an undo or a delete took away
+        // closes.
+        .onChange(of: editor.files) { old, new in
+            selection = Self.follow(selection, from: old, to: new)
+            pushed = Self.follow(pushed, from: old, to: new)
         }
     }
 
+    /// The layouts: the browser beside the open file, or at the accessibility text sizes and in a narrow window, where
+    /// a file's name needs the whole width, the browser alone.
+    @ViewBuilder private var files: some View {
+        if sizeClass == .compact || dynamicTypeSize.isAccessibilitySize {
+            FileBrowser(editor: editor, selection: Binding { pushed } set: { pushed = $0 })
+                .navigationDestination(item: $pushed) { path in
+                    FileDetail(editor: editor, path: path)
+                        .toolbar {
+                            ToolbarItem(placement: .principal) {
+                                if let file = editor.files.file(path) {
+                                    Text(verbatim: file.name).font(.headline)
+                                        .accessibilityLabel(Text(verbatim: file.spokenName))
+                                        .accessibilityAddTraits(.isHeader)
+                                }
+                            }
+                            EditorToolbar(editor: editor)
+                        }
+                }
+        } else {
+            HStack(spacing: 0) {
+                FileBrowser(editor: editor, selection: $selection)
+                    .frame(width: 340)
+                Divider()
+                FileDetail(editor: editor, path: selection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    /// Where the file at `path` is in `new`: the same path, or for a reading-order file the path of the same item.
+    static func follow(_ path: String?, from old: BookFiles, to new: BookFiles) -> String? {
+        guard let path else { return nil }
+        if new.contains(path) { return path }
+        guard let id = old.file(path)?.spineItem?.item.id else { return nil }
+        return new.groups.lazy.flatMap(\.files).first { $0.spineItem?.item.id == id }?.path
+    }
 }
 
 /// Undo, Redo and Save, for every page of a Work that edits it.
@@ -159,7 +183,7 @@ private struct FileBrowser: View {
                 .accessibilityIdentifier("fileNameField")
             Button("Cancel", role: .cancel) {}
             Button("Rename") {
-                if let renamed = editor.renameFile(file, to: newName), selection == file.path { selection = renamed.path }
+                _ = editor.renameFile(file, to: newName)
             }
         } message: { file in
             if file.fileExtension.isEmpty {
@@ -302,12 +326,8 @@ private struct TextFile: View {
                     ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
                                            description: Text(reason == .notText ? "Its text isn’t in an encoding Tsuzuri reads." : "This part of the EPUB can’t be changed."))
                 } else {
-                    TextEditor(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) })
-                        .font(.body.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(editor.isSaving)
-                        .accessibilityIdentifier("fileText")
+                    MarkupTextView(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
+                                   isEditable: !editor.isSaving)
                 }
             } else {
                 ProgressView()
@@ -318,6 +338,46 @@ private struct TextFile: View {
             editor.openText(path)
             opened = path
         }
+    }
+}
+
+/// Text typed as it is: markup breaks when quotes turn curly or two hyphens a dash, which SwiftUI's `TextEditor` can't be
+/// told not to do.
+private struct MarkupTextView: UIViewRepresentable {
+    @Binding var text: String
+    let isEditable: Bool
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
+        view.adjustsFontForContentSizeCategory = true
+        view.autocapitalizationType = .none
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.inlinePredictionType = .no
+        view.backgroundColor = .systemBackground
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
+        view.accessibilityIdentifier = "fileText"
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.text = $text
+        // Only text from elsewhere, such as an undo: setting it moves the cursor to the end.
+        if view.text != text { view.text = text }
+        view.isEditable = isEditable
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
     }
 }
 
