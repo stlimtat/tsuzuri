@@ -24,9 +24,13 @@ final class BookEditor {
     var refusal: BookProblem? { session?.refusal.map(BookProblem.init(refusal:)) }
     /// What the user has to be told, until they have seen it.
     var notice: BookProblem?
-    /// A version of the Work from another device replaced the one these unsaved edits were made to. Saving keeps it as a
-    /// conflict copy.
+    /// A version of the Work from another device replaced the one these edits were made to. With unsaved edits, saving
+    /// keeps it as a conflict copy; without, it comes in once typing in a field ends.
     private(set) var newerVersion: Work?
+    /// The user was told of `newerVersion`.
+    private var toldOfNewerVersion = false
+    /// A newer version waits while there are unsaved edits, which a save writes beside it.
+    var isBehindWithEdits: Bool { newerVersion != nil && hasUnsavedChanges }
 
     private let id: Work.ID
     private let library: LibraryModel
@@ -62,12 +66,12 @@ final class BookEditor {
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
     func edit(typingIn field: MetadataField? = nil, _ change: (inout BookMetadata) -> Void) {
         session?.edit(typingIn: field) { change(&$0.metadata) }
-        reloadIfNothingIsLost()
+        followNewerVersion()
     }
 
     func endTyping() {
         session?.endTyping()
-        reloadIfNothingIsLost()
+        followNewerVersion()
     }
 
     /// Takes the review's chosen fields, as one edit that undoes whole.
@@ -78,13 +82,13 @@ final class BookEditor {
     func undo() {
         guard !isSaving else { return }
         session?.undo()
-        reloadIfNothingIsLost()
+        followNewerVersion()
     }
 
     func redo() {
         guard !isSaving else { return }
         session?.redo()
-        reloadIfNothingIsLost()
+        followNewerVersion()
     }
 
     // MARK: ISBNs
@@ -135,7 +139,7 @@ final class BookEditor {
 
     func setSeriesNumber(_ text: String) {
         session?.edit(typingIn: .seriesNumber) { $0.setSeriesNumber(text) }
-        reloadIfNothingIsLost()
+        followNewerVersion()
     }
 
     // MARK: Cover
@@ -244,6 +248,7 @@ final class BookEditor {
             session.saved(version, as: result.work.sources[0].fileRef)
             self.work = result.work
             newerVersion = nil
+            toldOfNewerVersion = false
         } catch {
             guard error == .changedElsewhere else {
                 notice = error
@@ -279,15 +284,25 @@ final class BookEditor {
 
     /// Keeps the unsaved edits over `current`, a version from elsewhere, and tells the user the first time.
     private func fallBehind(_ current: Work) {
-        if newerVersion == nil { notice = .changedElsewhere }
         newerVersion = current
+        tellOfNewerVersion()
     }
 
-    /// Brings in the newer version once edits have gone back to the saved book, by undo or by typing, and the user isn't
-    /// typing in a field.
-    private func reloadIfNothingIsLost() {
-        guard newerVersion != nil, !hasUnsavedChanges, !isReloading, session?.isTypingInAField != true else { return }
-        Task { await reload() }
+    private func tellOfNewerVersion() {
+        guard !toldOfNewerVersion else { return }
+        notice = .changedElsewhere
+        toldOfNewerVersion = true
+    }
+
+    /// After an edit while a newer version waits: brings it in once the edits have gone back to the saved book, by undo
+    /// or by typing, and the user isn't typing in a field; or tells the user of it once there are edits to keep.
+    private func followNewerVersion() {
+        guard newerVersion != nil, !isReloading else { return }
+        if hasUnsavedChanges {
+            tellOfNewerVersion()
+        } else if session?.isTypingInAField != true {
+            Task { await reload() }
+        }
     }
 
     /// Opens the Library's version of the book in a new session, which clears undo: it belonged to the version that
@@ -327,6 +342,7 @@ final class BookEditor {
         work = opened.work
         session = opened.session
         newerVersion = nil
+        toldOfNewerVersion = false
         state = .editing
     }
 }

@@ -615,6 +615,22 @@ import Testing
         try await waitUntil { editor.metadata.title == "Theirs" }
     }
 
+    /// QA #64: a newer version held while the user typed a field back is told of once typing makes real edits again.
+    @Test func aNewerVersionHeldDuringTypingIsToldOfOnceThereAreEdits() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        editor.edit(typingIn: .title) { $0.title = "Mine" }
+        editor.edit(typingIn: .title) { $0.title = "The Sign of the Four" }
+        try await replace(opened) { $0.title = "Theirs" }
+        try await opened.model.reload()
+        await editor.libraryChanged()
+        #expect(editor.notice == nil && !editor.isBehindWithEdits, "nothing to lose, so nothing to say")
+
+        editor.edit(typingIn: .title) { $0.title = "The Sign of the Four!" }
+        #expect(editor.notice == .changedElsewhere)
+        #expect(editor.isBehindWithEdits)
+    }
+
     /// Edits that went from the session some other way than the form, such as a file's typing undo, bring it in when the
     /// Library is next looked at.
     @Test func aCleanSessionBehindANewerVersionReloadsWhenTheLibraryIsLookedAt() async throws {

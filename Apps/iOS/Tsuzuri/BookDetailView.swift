@@ -170,7 +170,7 @@ private struct MetadataForm: View {
 
     var body: some View {
         FormPage {
-            if editor.newerVersion != nil {
+            if editor.isBehindWithEdits {
                 FormSection {
                     ProblemLabel(text: Text("This Work changed on another device. When you save, that version is kept beside yours as a conflict copy."))
                         .accessibilityIdentifier("changedOnAnotherDevice")
