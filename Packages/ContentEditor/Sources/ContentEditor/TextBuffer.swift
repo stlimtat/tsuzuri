@@ -1,0 +1,107 @@
+import Foundation
+
+/// How a text file's bytes encode its text: the encoding, whether they start with a byte order mark, and the line break
+/// they use.
+public struct TextFormat: Hashable, Sendable {
+    public enum Encoding: Hashable, Sendable { case utf8, utf16LittleEndian, utf16BigEndian }
+
+    public let encoding: Encoding
+    public let hasByteOrderMark: Bool
+    /// "\r\n" when the file's lines end that way; otherwise "\n".
+    public let lineBreak: String
+}
+
+/// One file's text, open for editing. The text shows each line break as "\n"; writing it back restores the file's
+/// encoding, byte order mark and line breaks. Text that equals the file's as opened writes its original bytes, so
+/// opening a file, or typing and then undoing back to the start, changes nothing in it.
+public struct TextBuffer: Hashable, Sendable {
+    public let path: String
+    /// Nil when the file doesn't decode as UTF-8 or UTF-16, declares another encoding, or isn't one the book lets be
+    /// edited: it is then read-only.
+    public let format: TextFormat?
+    public var isReadOnly: Bool { format == nil }
+    /// What the editor shows, including typing not yet committed to the book.
+    public var text: String
+    /// The text as the book holds it.
+    public internal(set) var committed: String
+    /// The bytes the file had when opened, or when last saved or rewritten.
+    let original: Data
+    let originalText: String
+    /// This file's typing undo: the committed texts before each commit, and those undone.
+    var past: [String] = []
+    var future: [String] = []
+
+    /// Opens `bytes` as the text of the file at `path`; read-only when they don't decode or `editable` is false.
+    public init(path: String, bytes: Data, editable: Bool = true) {
+        self.path = path
+        original = bytes
+        if editable, let (text, format) = Self.decode(bytes) {
+            self.format = format
+            originalText = text
+        } else {
+            format = nil
+            originalText = ""
+        }
+        text = originalText
+        committed = originalText
+    }
+
+    public var hasUncommittedText: Bool { !Self.same(text, committed) }
+    public var canUndoTyping: Bool { !past.isEmpty || hasUncommittedText }
+    public var canRedoTyping: Bool { !future.isEmpty }
+
+    /// The file's bytes with `text`.
+    public var bytes: Data { bytes(for: text) }
+
+    func bytes(for text: String) -> Data {
+        guard let format, !Self.same(text, originalText) else { return original }
+        let lines = format.lineBreak == "\n" ? text : text.replacing("\n", with: format.lineBreak)
+        switch format.encoding {
+        case .utf8: return (format.hasByteOrderMark ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data(lines.utf8)
+        case .utf16LittleEndian:
+            return (format.hasByteOrderMark ? Data([0xFF, 0xFE]) : Data()) + Data(lines.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        case .utf16BigEndian:
+            return (format.hasByteOrderMark ? Data([0xFE, 0xFF]) : Data()) + Data(lines.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
+        }
+    }
+
+    /// The same code points: Swift's `==` treats differently composed letters as equal, and those write other bytes.
+    static func same(_ a: String, _ b: String) -> Bool { a.unicodeScalars.elementsEqual(b.unicodeScalars) }
+
+    /// The text and format of `bytes`, from the byte order mark, else from how `<?xml` is encoded and what the
+    /// declaration names, else UTF-8.
+    static func decode(_ bytes: Data) -> (String, TextFormat)? {
+        let start = Array(bytes.prefix(4))
+        let encoding: TextFormat.Encoding, bom: Int
+        switch start {
+        case let s where s.starts(with: [0xEF, 0xBB, 0xBF]): (encoding, bom) = (.utf8, 3)
+        case let s where s.starts(with: [0xFF, 0xFE]): (encoding, bom) = (.utf16LittleEndian, 2)
+        case let s where s.starts(with: [0xFE, 0xFF]): (encoding, bom) = (.utf16BigEndian, 2)
+        case [0x3C, 0x00, 0x3F, 0x00]: (encoding, bom) = (.utf16LittleEndian, 0)
+        case [0x00, 0x3C, 0x00, 0x3F]: (encoding, bom) = (.utf16BigEndian, 0)
+        default: (encoding, bom) = (.utf8, 0)
+        }
+        let payload = bytes.dropFirst(bom)
+        let decoded: String? = switch encoding {
+        case .utf8: String(data: payload, encoding: .utf8)
+        case .utf16LittleEndian: payload.count.isMultiple(of: 2) ? String(data: payload, encoding: .utf16LittleEndian) : nil
+        case .utf16BigEndian: payload.count.isMultiple(of: 2) ? String(data: payload, encoding: .utf16BigEndian) : nil
+        }
+        guard let decoded, declaredEncodingAgrees(in: decoded, with: encoding) else { return nil }
+        let lineBreak = decoded.contains("\r\n") ? "\r\n" : "\n"
+        let text = lineBreak == "\n" ? decoded : decoded.replacing("\r\n", with: "\n")
+        return (text, TextFormat(encoding: encoding, hasByteOrderMark: bom > 0, lineBreak: lineBreak))
+    }
+
+    /// An XML declaration's encoding, if it names one, is the one the bytes are in.
+    private static func declaredEncodingAgrees(in text: String, with encoding: TextFormat.Encoding) -> Bool {
+        guard text.hasPrefix("<?xml"), let end = text.firstRange(of: "?>") else { return true }
+        let declaration = text[..<end.lowerBound]
+        guard let match = declaration.firstMatch(of: /encoding\s*=\s*["']([^"']*)["']/) else { return true }
+        let name = match.output.1.lowercased()
+        return switch encoding {
+        case .utf8: name == "utf-8" || name == "utf8"
+        case .utf16LittleEndian, .utf16BigEndian: name.hasPrefix("utf-16") || name.hasPrefix("utf16")
+        }
+    }
+}

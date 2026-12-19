@@ -1,0 +1,264 @@
+import ComicStructure
+import ContentEditor
+import EPUBCore
+import Foundation
+import Testing
+
+/// specs: the book editing session (#64), one per open book.
+@MainActor @Suite struct BookEditingSessionTests {
+    @Test func metadataARenameTypingAndAnOPFEditUndoAndRedoInOrder() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let opened = session.document
+
+        session.edit(typingIn: .title) { $0.metadata.title = "Rashōmon" }
+        session.endTyping()
+        let chapter = try #require(session.document.spine.items.first)
+        try session.change { try $0.renameSpineItem(chapter, to: "one") }
+        let renamed = "OEBPS/one.xhtml"
+        let typed = try #require(session.text(of: renamed)).replacing("<body>", with: "<body><p>typed</p>")
+        session.type(typed, in: renamed)
+        session.commitTyping()
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf.replacing("<dc:language>ja</dc:language>", with: "<dc:language>en</dc:language>"),
+                     in: Fixture.package)
+        session.commitTyping()
+
+        #expect(session.document.metadata.languages == ["en"])
+        #expect(session.metadata.languages == ["en"], "the form shows what the package now says")
+        #expect(session.metadata.title == "Rashōmon")
+
+        session.undo()
+        #expect(session.document.metadata.languages == ["ja"])
+        #expect(try session.bytes(of: renamed) == Data(typed.utf8))
+        session.undo()
+        #expect(try String(decoding: session.bytes(of: renamed), as: UTF8.self) != typed)
+        #expect(session.document.entries.contains(renamed))
+        session.undo()
+        #expect(session.document.entries.contains(Fixture.chapter))
+        #expect(!session.document.entries.contains(renamed))
+        #expect(session.metadata.title == "Rashōmon")
+        session.undo()
+        #expect(session.metadata.title == opened.metadata.title)
+        #expect(!session.canUndo)
+        #expect(!session.hasUnsavedChanges)
+
+        session.redo()
+        #expect(session.metadata.title == "Rashōmon")
+        session.redo()
+        #expect(session.document.entries.contains(renamed))
+        session.redo()
+        #expect(try session.bytes(of: renamed) == Data(typed.utf8))
+        session.redo()
+        #expect(session.metadata.languages == ["en"])
+        #expect(!session.canRedo)
+    }
+
+    @Test func typingInOneFieldIsOneStepUntilTypingEnds() {
+        let session = BookEditingSession(try! Fixture.open())
+        for title in ["R", "Ra", "Ras"] { session.edit(typingIn: .title) { $0.metadata.title = title } }
+        session.endTyping()
+        session.edit(typingIn: .title) { $0.metadata.title = "Rash" }
+        session.undo()
+        #expect(session.metadata.title == "Ras")
+        session.undo()
+        #expect(session.metadata.title == "羅生門")
+    }
+
+    @Test func typingUndoIsPerFileAndSurvivesSwitchingFiles() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        let style = try #require(session.text(of: Fixture.style))
+        session.type(chapter + "<!-- a -->", in: Fixture.chapter)
+        session.commitTyping()
+        session.type(style + "/* b */", in: Fixture.style)
+        session.commitTyping()
+        session.type(chapter + "<!-- a --><!-- c -->", in: Fixture.chapter)
+        session.commitTyping()
+
+        // Back in the style sheet, its own typing undoes; the chapter's typing since doesn't.
+        #expect(session.canUndoTyping(in: Fixture.style))
+        session.undoTyping(in: Fixture.style)
+        #expect(session.text(of: Fixture.style) == style)
+        #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a --><!-- c -->")
+        #expect(!session.canUndoTyping(in: Fixture.style))
+
+        session.undoTyping(in: Fixture.chapter)
+        #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a -->")
+        session.redoTyping(in: Fixture.chapter)
+        #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a --><!-- c -->")
+
+        // A typing undo is a step of the book too.
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter + "<!-- a -->")
+        session.undo()
+        #expect(session.text(of: Fixture.style) == style)
+        session.undo()
+        #expect(session.text(of: Fixture.style) == style + "/* b */")
+    }
+
+    @Test func typingNotYetCommittedUndoesWithoutAStep() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(chapter + "x", in: Fixture.chapter)
+        #expect(session.canUndoTyping(in: Fixture.chapter))
+        #expect(session.hasUnsavedChanges)
+        session.undoTyping(in: Fixture.chapter)
+        #expect(session.text(of: Fixture.chapter) == chapter)
+        #expect(!session.canUndo)
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test func typingCommitsWhenItHasPausedFor300Milliseconds() async throws {
+        let pause = ManualPause()
+        let session = BookEditingSession(try Fixture.open(), pause: pause)
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(chapter + "a", in: Fixture.chapter)
+        session.type(chapter + "ab", in: Fixture.chapter)
+        #expect(try session.bytes(of: Fixture.chapter) == Data(chapter.utf8), "nothing is committed while typing goes on")
+        #expect(session.hasUncommittedText)
+        await pause.end()
+        #expect(!pause.durations.isEmpty)
+        #expect(pause.durations.allSatisfy { $0 == .milliseconds(300) })
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "ab").utf8))
+        #expect(!session.hasUncommittedText)
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter, "two keystrokes in one pause are one step")
+    }
+
+    @Test func typingCommitsBeforeAFileOperationAnUndoOrASave() async throws {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+
+        session.type(chapter + "a", in: Fixture.chapter)
+        let item = try #require(session.document.spine.items.first)
+        try session.change { _ = try $0.addSpineItem(after: item) }
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter + "a", "the typing was a step before the file operation")
+
+        session.type(chapter + "ab", in: Fixture.chapter)
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter + "a")
+
+        session.type(chapter + "abc", in: Fixture.chapter)
+        let version = try #require(session.versionToSave())
+        #expect(try version.document.contents(of: Fixture.chapter) == Data((chapter + "abc").utf8))
+
+        session.type(chapter + "abcd", in: Fixture.chapter)
+        session.edit { $0.metadata.subjects.append("Fiction") }
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter + "abcd")
+    }
+
+    @Test func aFileOperationThatRewritesAnOpenFileReloadsItAndClearsItsTypingUndo() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let nav = try #require(session.text(of: Fixture.nav))
+        session.type(nav + "<!-- typed -->", in: Fixture.nav)
+        session.commitTyping()
+        #expect(session.canUndoTyping(in: Fixture.nav))
+
+        let chapter = try #require(session.document.spine.items.first)
+        try session.change { try $0.renameSpineItem(chapter, to: "one") }
+        #expect(session.text(of: Fixture.nav)?.contains("one.xhtml") == true)
+        #expect(!session.canUndoTyping(in: Fixture.nav))
+        #expect(session.text(of: Fixture.chapter) == nil, "the renamed file's old path is gone")
+
+        session.undo()
+        #expect(session.text(of: Fixture.nav) == nav + "<!-- typed -->")
+        #expect(session.canUndoTyping(in: Fixture.nav), "undo brings back the typing undo the file had")
+    }
+
+    @Test func aMetadataEditRewritesAnOpenPackageDocument() throws {
+        let session = BookEditingSession(try Fixture.open())
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf + "\n", in: Fixture.package)
+        session.commitTyping()
+        session.edit { $0.metadata.title = "Rashōmon" }
+        #expect(session.text(of: Fixture.package)?.contains("Rashōmon") == true)
+        #expect(!session.canUndoTyping(in: Fixture.package))
+    }
+
+    @Test func aRefusedEditStaysInTheFormAndBlocksSaving() throws {
+        let session = BookEditingSession(try Fixture.open())
+        session.edit { $0.metadata.identifiers.removeAll() }
+        #expect(session.refusal == .uniqueIdentifierRemoved)
+        #expect(session.versionToSave() == nil)
+        #expect(session.hasUnsavedChanges)
+        #expect(!session.document.metadata.identifiers.isEmpty, "the book keeps the metadata it can hold")
+        session.undo()
+        #expect(session.refusal == nil)
+        #expect(!session.hasUnsavedChanges)
+    }
+
+    @Test func aSaveKeepsUndoAndEditsSinceStayUnsaved() throws {
+        let session = BookEditingSession(try Fixture.open())
+        session.edit { $0.metadata.title = "One" }
+        let version = try #require(session.versionToSave())
+        session.edit { $0.metadata.title = "Two" }
+        session.saved(version, as: FileRef("saved"))
+        #expect(session.base == FileRef("saved"))
+        #expect(session.hasUnsavedChanges)
+        session.undo()
+        #expect(!session.hasUnsavedChanges)
+        session.undo()
+        #expect(session.metadata.title == "羅生門")
+        #expect(session.hasUnsavedChanges, "the saved EPUB has the first edit")
+    }
+
+    @Test func typingBackToTheSavedTextLeavesNothingUnsaved() throws {
+        let session = BookEditingSession(try Fixture.open())
+        session.edit(typingIn: .title) { $0.metadata.title = "羅生門!" }
+        session.edit(typingIn: .title) { $0.metadata.title = "羅生門" }
+        #expect(!session.hasUnsavedChanges)
+        #expect(session.canUndo)
+    }
+}
+
+/// Opening a file, or typing and undoing back, keeps its original bytes.
+@MainActor @Suite struct SessionEncodingTests {
+    nonisolated static let fixtures: [(String, Data)] = [
+        ("UTF-8 with a BOM", Data([0xEF, 0xBB, 0xBF]) + Data(page.utf8)),
+        ("UTF-16", Data([0xFF, 0xFE]) + page.replacing("UTF-8", with: "UTF-16").data(using: .utf16LittleEndian)!),
+        ("UTF-16 big-endian", Data([0xFE, 0xFF]) + page.replacing("UTF-8", with: "UTF-16").data(using: .utf16BigEndian)!),
+        ("CRLF", Data(page.replacing("\n", with: "\r\n").utf8)),
+    ]
+    nonisolated static let page = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja" lang="ja">
+        <head><title>羅生門</title></head>
+        <body><p>ある日の暮方の事である。</p></body>
+        </html>
+
+        """
+
+    @Test(arguments: fixtures.map(\.0))
+    func openingTypingAndUndoingKeepTheFilesBytes(_ name: String) throws {
+        let bytes = try #require(Self.fixtures.first { $0.0 == name }?.1)
+        let session = BookEditingSession(try Fixture.withChapter(bytes))
+        let text = try #require(session.text(of: Fixture.chapter))
+        #expect(session.buffer(Fixture.chapter)?.isReadOnly == false)
+        #expect(try session.versionToSave()?.document.contents(of: Fixture.chapter) == bytes)
+
+        session.type(text.replacing("ある日", with: "或日"), in: Fixture.chapter)
+        session.commitTyping()
+        let edited = try session.bytes(of: Fixture.chapter)
+        #expect(edited != bytes)
+        #expect(edited.prefix(2) == bytes.prefix(2))
+        #expect(TextBuffer(path: "x", bytes: edited).text.contains("或日"))
+
+        session.undoTyping(in: Fixture.chapter)
+        #expect(try session.bytes(of: Fixture.chapter) == bytes)
+        session.type(text + "x", in: Fixture.chapter)
+        session.commitTyping()
+        session.type(text, in: Fixture.chapter)
+        session.commitTyping()
+        #expect(try session.bytes(of: Fixture.chapter) == bytes, "typing back to the text writes the original bytes")
+    }
+
+    @Test func aFileTheBookDoesNotLetBeEditedOpensReadOnly() throws {
+        let session = BookEditingSession(try Fixture.open())
+        #expect(session.buffer("META-INF/container.xml")?.isReadOnly == true)
+        #expect(session.buffer("mimetype")?.isReadOnly == true)
+        session.type("x", in: "mimetype")
+        #expect(!session.hasUncommittedText)
+    }
+}
