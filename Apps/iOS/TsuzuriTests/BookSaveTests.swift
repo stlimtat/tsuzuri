@@ -280,6 +280,120 @@ import Testing
         #expect(try await store.isDownloaded(work.sources[0].fileRef))
     }
 
+    /// Another device's save of the Work, with an EPUB and cover of its own.
+    func theirs(of work: Work, in store: LocalLibraryStore, title: String, after seconds: TimeInterval = 60) async throws -> Work {
+        var theirs = work
+        theirs.title = title
+        theirs.updatedAt = work.updatedAt.addingTimeInterval(seconds)
+        theirs.sources[0].derivedFrom = work.sources[0].fileRef
+        theirs.sources[0].fileRef = try await store.store(file: epubFixture("epub2-reflowable"), kind: .source)
+        theirs.book?.cover = try await store.store(file: goldenPage, kind: .cover)
+        try await store.save(theirs)
+        // As the Library holds it, which keeps dates to the millisecond.
+        return try #require(try await store.works(kind: nil).first { $0.id == work.id })
+    }
+
+    /// ADR 0010: saving over the version the user was told of keeps it as a conflict copy with files of its own.
+    @Test func savingOverANewerVersionKeepsItAsAConflictCopy() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let theirs = try await theirs(of: work, in: store, title: "Theirs")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let saved = try await model.save(book, replacing: theirs, at: now)
+
+        #expect(saved.work.updatedAt == theirs.updatedAt.addingTimeInterval(0.002), "later than the version it replaces")
+        #expect(saved.work.sources[0].derivedFrom == work.sources[0].fileRef)
+        let works = try await store.works(kind: nil)
+        let copy = try #require(works.first { $0.id == theirs.conflictCopyID })
+        #expect(works.count == 2)
+        #expect(copy.title == BookFile.conflictCopyName("Theirs"))
+        #expect(copy.createdAt == now && copy.updatedAt == theirs.updatedAt)
+        #expect(copy.sources[0].fileRef != theirs.sources[0].fileRef && copy.book?.cover != theirs.book?.cover)
+        #expect(try Data(contentsOf: try await store.fileURL(for: copy.sources[0].fileRef))
+            == Data(contentsOf: epubFixture("epub2-reflowable")))
+        #expect(try Data(contentsOf: try await store.fileURL(for: try #require(copy.book?.cover))) == Data(contentsOf: goldenPage))
+        for ref in [theirs.sources[0].fileRef, theirs.book!.cover!, work.sources[0].fileRef] {
+            #expect(try await store.isDownloaded(ref) == false, "\(ref.id) is left behind")
+        }
+    }
+
+    /// A sync that noticed the same conflict made the copy already: it isn't made twice.
+    @Test func aConflictCopyTheLibraryHasIsNotMadeAgain() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let theirs = try await theirs(of: work, in: store, title: "Theirs")
+        let kept = theirs.conflictCopy(id: try #require(theirs.conflictCopyID), title: "Kept", at: Date(), files: [:])
+        try await store.save(kept)
+
+        _ = try await model.save(book, replacing: theirs)
+
+        let works = try await store.works(kind: nil)
+        #expect(works.count == 2)
+        #expect(works.contains(kept))
+        #expect(try await store.isDownloaded(theirs.sources[0].fileRef), "the copy the sync kept names this file")
+    }
+
+    /// ADR 0010: when the version to keep can't be read, as offline before its EPUB reached iCloud, the copy shares its
+    /// files, as a sync's does, so Save still writes the edits.
+    @Test func aVersionToKeepThatCantBeReadIsKeptSharingItsFiles() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        var theirs = try await theirs(of: work, in: store, title: "Theirs")
+        let missing = FileRef("source/\(UUID().uuidString).epub")
+        theirs.sources[0].fileRef = missing
+        try await store.save(theirs)
+        let stored = try #require(try await store.works(kind: nil).first)
+
+        let cover = try #require(stored.book?.cover)
+        let covers = try await coverFiles(beside: cover, in: store)
+        let saved = try await model.save(book, replacing: stored)
+        let works = try await store.works(kind: nil)
+        #expect(works.count == 2)
+        let copy = try #require(works.first { $0.id != saved.work.id })
+        #expect(copy.title == BookFile.conflictCopyName("Theirs"))
+        #expect(copy.sources[0].fileRef == missing)
+        #expect(copy.book?.cover == stored.book?.cover, "it shares all the version's files, the cover too")
+        #expect(copy.updatedAt < saved.work.updatedAt)
+        #expect(try await coverFiles(beside: cover, in: store) == covers, "the copy of the cover made before the EPUB was missed is removed")
+    }
+
+    /// How many cover files the Library holds beside `cover`.
+    func coverFiles(beside cover: FileRef, in store: LocalLibraryStore) async throws -> Int {
+        let directory = try await store.fileURL(for: cover).deletingLastPathComponent()
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).count
+    }
+
+    /// ADR 0010: when the version to keep can't be downloaded for another reason, Save waits and says why, as sync does.
+    @Test func aVersionToKeepThatCantBeDownloadedIsUnavailable() async throws {
+        let root = emptyLibraryRoot()
+        let local = try LocalLibraryStore(root: root)
+        let failing = FailingReadStore(local: local)
+        let model = libraryModel(failing, root: root)
+        await model.importEPUBs([epubFixture("epub3-calibre")])
+        let work = try #require(model.works.first)
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let stored = try await theirs(of: work, in: local, title: "Theirs")
+        await failing.fail(stored.sources[0].fileRef)
+        let cover = try #require(stored.book?.cover)
+        let covers = try await coverFiles(beside: cover, in: local)
+
+        await #expect(throws: BookProblem.otherVersionUnavailable) { try await model.save(book, replacing: stored) }
+        #expect(try await local.works(kind: nil) == [stored])
+        #expect(try await coverFiles(beside: cover, in: local) == covers, "the copy of the cover made first is removed")
+    }
+
+    /// A version that arrived after the one the user was told of isn't saved over.
+    @Test func aVersionAfterTheOneToKeepIsNotSavedOver() async throws {
+        let (store, model, work) = try await library()
+        let book = try edited(try await model.openBook(work.id)) { $0.title = "Mine" }
+        let first = try await theirs(of: work, in: store, title: "First")
+        let second = try await theirs(of: first, in: store, title: "Second")
+
+        await #expect(throws: BookProblem.changedElsewhere) { try await model.save(book, replacing: first) }
+        #expect(try await store.works(kind: nil) == [second])
+    }
+
     /// #37, Persistence: another device replaced the EPUB and removed the old one, and this device's record still names
     /// the old one until it syncs.
     @Test func aStaleRecordsMissingEPUBIsOpenedAfterASync() async throws {
@@ -313,7 +427,7 @@ import Testing
     @Test func everyProblemExplainsItself() {
         let problems: [BookProblem] = [
             .fileUnavailable, .damaged, .deleted, .changedElsewhere, .uniqueIdentifierRemoved, .obfuscatedFontsNeedUUID,
-            .invalidCover, .notEditable, .notSaved, .notShared,
+            .invalidCover, .notEditable, .notSaved, .notShared, .otherVersionUnavailable,
         ]
         #expect(Set(problems.map(\.localizedDescription)).count == problems.count)
         for problem in problems { #expect(problem.localizedDescription == problem.explanation) }
@@ -386,5 +500,28 @@ actor DroppingSaveStore: LibraryStore {
         removed.append(ref)
         try await local.removeFile(ref)
     }
+    nonisolated var syncStatus: AsyncStream<SyncStatus> { local.syncStatus }
+}
+
+/// A Library whose reads of some files fail as a download does when iCloud can't be reached.
+actor FailingReadStore: LibraryStore {
+    let local: LocalLibraryStore
+    private var failing: Set<FileRef> = []
+    init(local: LocalLibraryStore) { self.local = local }
+
+    func fail(_ ref: FileRef) { failing.insert(ref) }
+
+    func fileURL(for ref: FileRef) async throws -> URL {
+        if failing.contains(ref) { throw URLError(.notConnectedToInternet) }
+        return try await local.fileURL(for: ref)
+    }
+
+    func save(_ work: Work) async throws { try await local.save(work) }
+    func works(kind: WorkKind?) async throws -> [Work] { try await local.works(kind: kind) }
+    func delete(_ workID: Work.ID) async throws { try await local.delete(workID) }
+    func isDownloaded(_ ref: FileRef) async throws -> Bool { try await local.isDownloaded(ref) }
+    func store(file: URL, kind: FileKind) async throws -> FileRef { try await local.store(file: file, kind: kind) }
+    func evictLocalCopy(_ ref: FileRef) async throws { try await local.evictLocalCopy(ref) }
+    func removeFile(_ ref: FileRef) async throws { try await local.removeFile(ref) }
     nonisolated var syncStatus: AsyncStream<SyncStatus> { local.syncStatus }
 }

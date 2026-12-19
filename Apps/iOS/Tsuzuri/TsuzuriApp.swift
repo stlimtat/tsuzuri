@@ -50,7 +50,7 @@ final class SyncedLibrary {
         if case .uiTesting(let root, let seeded, let imports, let catalog) = LibraryLaunch(
             arguments: process.arguments, environment: process.environment, temporaryDirectory: .temporaryDirectory) {
             guard let store = try? CloudLibraryStore(root: root, records: UnavailableICloud(), files: UnavailableICloud(),
-                                                     nameConflictCopy: conflictCopyName),
+                                                     nameConflictCopy: BookFile.conflictCopyName),
                   let defaults = UserDefaults(suiteName: "TsuzuriUITesting.\(root.lastPathComponent)")
             else { return nil }
             let library = SyncedLibrary(store: store, root: root, defaults: defaults)
@@ -71,15 +71,9 @@ final class SyncedLibrary {
             root: root,
             records: CloudKitRecordBackend(configuration: configuration),
             files: ICloudDriveFileContainer(containerIdentifier: configuration.containerIdentifier),
-            nameConflictCopy: conflictCopyName)
+            nameConflictCopy: BookFile.conflictCopyName)
         else { return nil }
         return SyncedLibrary(store: store, root: root, defaults: .standard)
-    }
-
-    /// What the Library calls the version of a book kept beside the one that won, until it is next saved (ADR 0010).
-    private nonisolated static func conflictCopyName(_ name: String) -> String {
-        String(localized: "\(name) (conflict copy)",
-               comment: "A Work saved on two devices at once: the name of the version kept beside the newer one.")
     }
 
     private init(store: CloudLibraryStore, root: URL, defaults: UserDefaults) {

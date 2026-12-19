@@ -25,6 +25,8 @@
 		A10000000000000000000029 /* EPUBCore in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000002B /* EPUBCore */; };
 		A1000000000000000000002E /* BookLookup in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000002C /* BookLookup */; };
 		A1000000000000000000002F /* BookLookup in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000002D /* BookLookup */; };
+		A100000000000000000000B7 /* ContentEditor in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000B5 /* ContentEditor */; };
+		A100000000000000000000B8 /* ContentEditor in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000B6 /* ContentEditor */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,6 +74,7 @@
 				A10000000000000000000025 /* Persistence in Frameworks */,
 				A10000000000000000000028 /* EPUBCore in Frameworks */,
 				A1000000000000000000002E /* BookLookup in Frameworks */,
+				A100000000000000000000B7 /* ContentEditor in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -83,6 +86,7 @@
 				A10000000000000000000027 /* Persistence in Frameworks */,
 				A10000000000000000000029 /* EPUBCore in Frameworks */,
 				A1000000000000000000002F /* BookLookup in Frameworks */,
+				A100000000000000000000B8 /* ContentEditor in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,6 +159,7 @@
 				A10000000000000000000021 /* Persistence */,
 				A1000000000000000000002A /* EPUBCore */,
 				A1000000000000000000002C /* BookLookup */,
+				A100000000000000000000B5 /* ContentEditor */,
 			);
 			productName = Tsuzuri;
 			productReference = A10000000000000000000009 /* Tsuzuri.app */;
@@ -181,6 +186,7 @@
 				A10000000000000000000023 /* Persistence */,
 				A1000000000000000000002B /* EPUBCore */,
 				A1000000000000000000002D /* BookLookup */,
+				A100000000000000000000B6 /* ContentEditor */,
 			);
 			productName = TsuzuriTests;
 			productReference = A1000000000000000000000A /* TsuzuriTests.xctest */;
@@ -235,6 +241,7 @@
 				A10000000000000000000031 /* XCLocalSwiftPackageReference "../../Packages/Persistence" */,
 				A10000000000000000000032 /* XCLocalSwiftPackageReference "../../Packages/EPUBCore" */,
 				A10000000000000000000033 /* XCLocalSwiftPackageReference "../../Packages/BookLookup" */,
+				A100000000000000000000B4 /* XCLocalSwiftPackageReference "../../Packages/ContentEditor" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000008 /* Products */;
@@ -522,6 +529,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../Packages/BookLookup;
 		};
+		A100000000000000000000B4 /* XCLocalSwiftPackageReference "../../Packages/ContentEditor" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../Packages/ContentEditor;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -556,6 +567,14 @@
 		A1000000000000000000002D /* BookLookup */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BookLookup;
+		};
+		A100000000000000000000B5 /* ContentEditor */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ContentEditor;
+		};
+		A100000000000000000000B6 /* ContentEditor */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ContentEditor;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

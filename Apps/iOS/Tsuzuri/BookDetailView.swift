@@ -1,5 +1,6 @@
 import BookLookup
 import ComicStructure
+import ContentEditor
 import EPUBCore
 import PhotosUI
 import SwiftUI
@@ -55,6 +56,8 @@ struct BookDetailView: View {
         .toolbar { toolbar }
         .task { await editor.open() }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
+        // Edits gone back to the saved book bring in a newer version that waits.
+        .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }
         .onChange(of: focus) { editor.endTyping() }
         .alert("Discard your unsaved changes?", isPresented: $confirmingDiscard) {
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -167,6 +170,12 @@ private struct MetadataForm: View {
 
     var body: some View {
         FormPage {
+            if editor.isBehindWithEdits {
+                FormSection {
+                    ProblemLabel(text: Text("This Work changed on another device. When you save, that version is kept beside yours as a conflict copy."))
+                        .accessibilityIdentifier("changedOnAnotherDevice")
+                }
+            }
             FormSection {
                 Button("Find Metadata", systemImage: "magnifyingglass") {
                     focus.wrappedValue = nil
