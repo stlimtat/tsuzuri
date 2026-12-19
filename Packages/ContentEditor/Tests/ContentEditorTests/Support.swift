@@ -26,36 +26,31 @@ enum Fixture {
     static let package = "OEBPS/content.opf"
 }
 
-/// Stands in for the clock: typing waits until the test lets the pause end.
-final class ManualPause: @unchecked Sendable {
-    private let lock = NSLock()
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+/// Stands in for the clock: typing waits until the test ends the pause.
+@MainActor final class ManualPause {
+    private var waiting: [(id: Int, action: @MainActor () -> Void)] = []
+    private var nextID = 0
     private(set) var durations: [Duration] = []
 
-    func wait(_ duration: Duration) async throws {
-        await withCheckedContinuation { continuation in
-            lock.withLock {
-                durations.append(duration)
-                waiting.append(continuation)
-            }
-        }
+    func schedule(_ duration: Duration, _ action: @escaping @MainActor () -> Void) -> BookEditingSession.Cancel {
+        durations.append(duration)
+        let id = nextID
+        nextID += 1
+        waiting.append((id, action))
+        return { [weak self] in self?.waiting.removeAll { $0.id == id } }
     }
 
-    /// Ends every pause under way, then lets what waited on them run.
-    @MainActor func end() async {
-        for _ in 0..<20 { await Task.yield() }
-        let ended = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            defer { waiting.removeAll() }
-            return waiting
-        }
-        ended.forEach { $0.resume() }
-        for _ in 0..<20 { await Task.yield() }
+    /// Ends every pause under way that wasn't cancelled.
+    func end() {
+        let ended = waiting
+        waiting.removeAll()
+        ended.forEach { $0.action() }
     }
 }
 
 extension BookEditingSession {
     convenience init(_ document: EPUBDocument, pause: ManualPause = ManualPause()) {
-        self.init(document: document, base: FileRef("base"), wait: { try await pause.wait($0) })
+        self.init(document: document, base: FileRef("base"), schedule: pause.schedule)
     }
 
     func text(of path: String) -> String? { buffer(path)?.text }

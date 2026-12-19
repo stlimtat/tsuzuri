@@ -53,26 +53,29 @@ public final class BookEditingSession {
 
     /// How long typing waits after the last keystroke before it becomes a step.
     public static let typingPause = Duration.milliseconds(300)
-    private let wait: @Sendable (Duration) async throws -> Void
-    private var pendingCommit: Task<Void, Never>?
+    /// Runs an action once a duration has passed, returning what cancels it.
+    public typealias Schedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Cancel
+    public typealias Cancel = @MainActor () -> Void
+    private let schedule: Schedule
+    /// Cancels the commit that waits for typing to pause.
+    private var cancelPendingCommit: Cancel?
     /// The directory of the EPUB the document reads unchanged files from, which the session removes when it ends.
     private let directory: URL?
 
     /// Edits `document`, opened from `base`. When `owning` is given, the session removes that directory when it ends:
     /// every step's document reads from the file there, so it has to outlast the steps, also across a save.
     public init(document: EPUBDocument, base: FileRef, owning directory: URL? = nil,
-                wait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                schedule: @escaping Schedule = BookEditingSession.afterDelay) {
         let opened = State(document: document, form: MetadataFormValues(document.metadata),
                            metadataAsSaved: Self.asSaved(document.metadata, in: document))
         state = opened
         saved = opened
         self.base = base
         self.directory = directory
-        self.wait = wait
+        self.schedule = schedule
     }
 
-    isolated deinit {
-        pendingCommit?.cancel()
+    deinit {
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
@@ -135,6 +138,9 @@ public final class BookEditingSession {
 
     public func endTyping() { typingField = nil }
 
+    /// A metadata field is being typed in, until `endTyping` or another step.
+    public var isTypingInAField: Bool { typingField != nil }
+
     // MARK: File operations
 
     /// Makes one undoable change to the book's files, such as moving, adding, renaming or deleting a file in the
@@ -171,12 +177,9 @@ public final class BookEditingSession {
         state.buffers[path]?.text = text
         typingOrder.removeAll { $0 == path }
         typingOrder.append(path)
-        pendingCommit?.cancel()
-        pendingCommit = Task { [wait] in
-            do { try await wait(Self.typingPause) } catch { return }
-            guard !Task.isCancelled else { return }
-            self.commitTyping()
-        }
+        cancelPendingCommit?()
+        // Weak, so a pause under way doesn't keep a closed book's session, and its files, alive.
+        cancelPendingCommit = schedule(Self.typingPause) { [weak self] in self?.commitTyping() }
     }
 
     /// Typing shown in any file but not yet a step.
@@ -184,8 +187,8 @@ public final class BookEditingSession {
 
     /// Makes typing not yet committed a step now. Every other step, and saving, does this first.
     public func commitTyping() {
-        pendingCommit?.cancel()
-        pendingCommit = nil
+        cancelPendingCommit?()
+        cancelPendingCommit = nil
         let order = typingOrder
         typingOrder.removeAll()
         for path in order {
@@ -203,7 +206,10 @@ public final class BookEditingSession {
         if buffer.hasUncommittedText {
             state.buffers[path]?.text = buffer.committed
             typingOrder.removeAll { $0 == path }
-            if !hasUncommittedText { pendingCommit?.cancel() }
+            if !hasUncommittedText {
+                cancelPendingCommit?()
+                cancelPendingCommit = nil
+            }
             return
         }
         guard let previous = buffer.past.last else { return }
@@ -276,6 +282,15 @@ public final class BookEditingSession {
     }
 
     // MARK: Internals
+
+    /// The real clock: `action` runs on the main queue once `delay` has passed. On Dispatch, not in a task: awaiting a
+    /// sleep in a task here crashed Swift 6.3's debug builds ("freed pointer was not the last allocation").
+    public static func afterDelay(_ delay: Duration, _ action: @escaping @MainActor () -> Void) -> Cancel {
+        let item = DispatchWorkItem { MainActor.assumeIsolated { action() } }
+        let seconds = Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+        return { item.cancel() }
+    }
 
     private func push(_ next: State, replacingLast: Bool = false) {
         if !replacingLast { past.append(state.committed) }

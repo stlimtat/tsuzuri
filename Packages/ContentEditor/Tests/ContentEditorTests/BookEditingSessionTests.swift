@@ -116,13 +116,27 @@ import Testing
         session.type(chapter + "ab", in: Fixture.chapter)
         #expect(try session.bytes(of: Fixture.chapter) == Data(chapter.utf8), "nothing is committed while typing goes on")
         #expect(session.hasUncommittedText)
-        await pause.end()
+        pause.end()
         #expect(!pause.durations.isEmpty)
         #expect(pause.durations.allSatisfy { $0 == .milliseconds(300) })
         #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "ab").utf8))
         #expect(!session.hasUncommittedText)
         session.undo()
         #expect(session.text(of: Fixture.chapter) == chapter, "two keystrokes in one pause are one step")
+    }
+
+    /// QA #64: on the real clock too, including a pause that ends after a commit cancelled it.
+    @Test func typingCommitsOnTheRealClock() async throws {
+        let session = BookEditingSession(document: try Fixture.open(), base: FileRef("base"))
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        session.type(chapter + "a", in: Fixture.chapter)
+        session.commitTyping()
+        session.type(chapter + "ab", in: Fixture.chapter)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(session.hasUncommittedText)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!session.hasUncommittedText)
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "ab").utf8))
     }
 
     @Test func typingCommitsBeforeAFileOperationAnUndoOrASave() async throws {
