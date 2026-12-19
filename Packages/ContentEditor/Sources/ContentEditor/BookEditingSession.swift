@@ -96,7 +96,8 @@ public final class BookEditingSession {
     public var form: MetadataFormValues { state.form }
     public var metadata: BookMetadata { state.form.metadata }
     /// Why the book won't take the form's metadata, or typing in a file.
-    public var refusal: EPUBError? { state.refusal ?? state.buffers.values.lazy.compactMap(\.refusal).first }
+    /// With more than one file refused, the one typed in first.
+    public var refusal: EPUBError? { state.refusal ?? typingOrder.lazy.compactMap { self.state.buffers[$0]?.refusal }.first }
 
     public var canUndo: Bool { !past.isEmpty || hasUncommittedText }
     public var canRedo: Bool { !future.isEmpty && !hasUncommittedText }
@@ -109,8 +110,10 @@ public final class BookEditingSession {
     public func undo() {
         commitTyping()
         guard let previous = past.popLast() else { return }
-        future.append(state)
+        let current = state
+        future.append(current.committed)
         state = previous
+        keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
     }
@@ -118,10 +121,46 @@ public final class BookEditingSession {
     public func redo() {
         commitTyping()
         guard let next = future.popLast() else { return }
-        past.append(state)
+        let current = state
+        past.append(current.committed)
         state = next
+        keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
+    }
+
+    /// Typing the book refused belongs to no step, so it stays shown across one, and is tried on the book as it is then.
+    private func keepRefusedTyping(from old: State) {
+        for path in typingOrder {
+            guard let buffer = old.buffers[path], buffer.refusal != nil, state.buffers[path] != nil else { continue }
+            state.buffers[path]?.text = buffer.text
+            state.buffers[path]?.refusal = buffer.refusal
+        }
+        recheckRefusedTyping()
+    }
+
+    /// Tries typing the book refused on the book as it now is: when the book would take it, the refusal goes and the
+    /// typing commits after the usual pause.
+    private func recheckRefusedTyping() {
+        var taken = false
+        for path in typingOrder {
+            guard let buffer = state.buffers[path], buffer.refusal != nil, buffer.hasUncommittedText else { continue }
+            var probe = state.document
+            do throws(EPUBError) {
+                try probe.replaceContents(of: path, with: buffer.bytes(for: buffer.text))
+                state.buffers[path]?.refusal = nil
+                taken = true
+            } catch {
+                state.buffers[path]?.refusal = error
+            }
+        }
+        if taken { scheduleCommit() }
+    }
+
+    private func scheduleCommit() {
+        cancelPendingCommit?()
+        // Weak, so a pause under way doesn't keep a closed book's session, and its files, alive.
+        cancelPendingCommit = schedule(Self.typingPause) { [weak self] in self?.commitTyping() }
     }
 
     // MARK: Metadata
@@ -165,6 +204,7 @@ public final class BookEditingSession {
         next.operation = newOperation()
         reloadChangedBuffers(in: &next, paths: Array(next.buffers.keys))
         push(next)
+        recheckRefusedTyping()
         typingField = nil
         return result
     }
@@ -187,23 +227,26 @@ public final class BookEditingSession {
         state.buffers[path]?.refusal = nil
         typingOrder.removeAll { $0 == path }
         typingOrder.append(path)
-        cancelPendingCommit?()
-        // Weak, so a pause under way doesn't keep a closed book's session, and its files, alive.
-        cancelPendingCommit = schedule(Self.typingPause) { [weak self] in self?.commitTyping() }
+        scheduleCommit()
     }
 
     /// Typing shown in any file but not yet a step.
     public var hasUncommittedText: Bool { state.buffers.values.contains(where: \.hasUncommittedText) }
 
-    /// Makes typing not yet committed a step now. Every other step, and saving, does this first.
+    /// Makes typing not yet committed a step now. Every other step, and saving, does this first. Typing the book
+    /// refuses stays to be tried again, here once another file's typing changed the book, and at each later commit.
     public func commitTyping() {
         cancelPendingCommit?()
         cancelPendingCommit = nil
-        let order = typingOrder
-        typingOrder.removeAll()
-        for path in order {
-            guard let buffer = state.buffers[path], buffer.hasUncommittedText else { continue }
-            setCommitted(buffer.text, of: path, typing: .commit)
+        var committed = true
+        while committed, !typingOrder.isEmpty {
+            committed = false
+            let order = typingOrder
+            typingOrder.removeAll()
+            for path in order {
+                guard let buffer = state.buffers[path], buffer.hasUncommittedText else { continue }
+                if setCommitted(buffer.text, of: path, typing: .commit) { committed = true }
+            }
         }
     }
 
@@ -225,26 +268,30 @@ public final class BookEditingSession {
         }
         guard let previous = buffer.past.last else { return }
         commitTyping()
-        setCommitted(previous, of: path, typing: .undo)
+        if setCommitted(previous, of: path, typing: .undo) { commitTyping() }
     }
 
     public func redoTyping(in path: String) {
         guard let buffer = state.buffers[path], !buffer.hasUncommittedText, let next = buffer.future.last else { return }
         commitTyping()
-        setCommitted(next, of: path, typing: .redo)
+        if setCommitted(next, of: path, typing: .redo) { commitTyping() }
     }
 
     private enum TypingStep { case commit, undo, redo }
 
-    private func setCommitted(_ text: String, of path: String, typing step: TypingStep) {
-        guard var buffer = state.buffers[path] else { return }
+    /// Whether the book took the text.
+    @discardableResult
+    private func setCommitted(_ text: String, of path: String, typing step: TypingStep) -> Bool {
+        guard var buffer = state.buffers[path] else { return false }
         var next = state
         do throws(EPUBError) {
             try next.document.replaceContents(of: path, with: buffer.bytes(for: text))
         } catch {
             // The file can't take these bytes: the text stays shown and uncommitted, which blocks a save, and says why.
+            // It is tried again at the next commit.
             state.buffers[path]?.refusal = error
-            return
+            if step == .commit, !typingOrder.contains(path) { typingOrder.append(path) }
+            return false
         }
         buffer.refusal = nil
         switch step {
@@ -267,6 +314,7 @@ public final class BookEditingSession {
         }
         push(next)
         typingField = nil
+        return true
     }
 
     // MARK: Saving and other versions

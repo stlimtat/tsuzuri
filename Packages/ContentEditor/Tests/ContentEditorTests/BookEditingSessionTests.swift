@@ -188,6 +188,69 @@ import Testing
         #expect(session.refusal == nil)
     }
 
+    /// A session whose package stops listing the chapter, and typing in the chapter the book refused.
+    private func refusedChapterTyping() throws -> (session: BookEditingSession, chapter: String, opf: String) {
+        let session = BookEditingSession(try Fixture.open())
+        let chapter = try #require(session.text(of: Fixture.chapter))
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf.replacing(#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#, with: ""),
+                     in: Fixture.package)
+        session.commitTyping()
+        session.type(chapter + "typed", in: Fixture.chapter)
+        session.commitTyping()
+        #expect(session.refusal == .entryNotEditable(Fixture.chapter))
+        return (session, chapter, opf)
+    }
+
+    /// Review #64: once what the book refused for is put right, the refusal goes, and the typing commits.
+    @Test func refusedTypingCommitsOnceTheBookTakesIt() throws {
+        let (session, chapter, opf) = try refusedChapterTyping()
+        session.type(opf, in: Fixture.package)
+        session.commitTyping()
+
+        #expect(session.refusal == nil)
+        #expect(!session.hasUncommittedText)
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
+        #expect(session.versionToSave() != nil)
+    }
+
+    /// Review #64: and when it is put right by undoing the package's typing.
+    @Test func refusedTypingCommitsAfterTheCauseIsUndone() throws {
+        let (session, chapter, _) = try refusedChapterTyping()
+        session.undoTyping(in: Fixture.package)
+        #expect(session.refusal == nil)
+        #expect(session.versionToSave() != nil)
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
+    }
+
+    /// QA #64: a book undo keeps refused typing shown, so a later edit doesn't lose it.
+    @Test func aBookUndoKeepsRefusedTyping() throws {
+        let (session, chapter, _) = try refusedChapterTyping()
+        session.undo()
+        #expect(session.text(of: Fixture.chapter) == chapter + "typed")
+        session.edit { $0.metadata.title = "New" }
+        session.commitTyping()
+        #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "typed").utf8))
+        #expect(session.refusal == nil)
+    }
+
+    /// Review #64: with more than one file refused, the one typed in first is the reason given, read after read.
+    @Test func theFirstRefusedFileIsTheReasonGiven() throws {
+        let session = BookEditingSession(try Fixture.open())
+        // Opened while the package still lists them.
+        _ = try #require(session.text(of: Fixture.style))
+        _ = try #require(session.text(of: Fixture.chapter))
+        let opf = try #require(session.text(of: Fixture.package))
+        session.type(opf.replacing(#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>"#, with: "")
+            .replacing(#"<item id="style" href="style.css" media-type="text/css"/>"#, with: ""), in: Fixture.package)
+        session.commitTyping()
+        try #require(session.refusal == nil, "the package itself is taken")
+        session.type("x", in: Fixture.style)
+        session.type("y", in: Fixture.chapter)
+        session.commitTyping()
+        #expect(session.refusal == .entryNotEditable(Fixture.style))
+    }
+
     @Test func typingCommitsBeforeAFileOperationAnUndoOrASave() async throws {
         let session = BookEditingSession(try Fixture.open())
         let chapter = try #require(session.text(of: Fixture.chapter))
