@@ -1,0 +1,253 @@
+import ContentEditor
+import EPUBCore
+import Foundation
+import Network
+import Testing
+import WebKit
+
+/// The live preview (#66), in a real `WKWebView`: it shows the working copy with typing not yet committed, keeps its last
+/// render while the markup is broken, follows the cursor, shows a stylesheet's edits, and loads nothing from outside.
+@MainActor @Suite(.serialized) struct BookPreviewTests {
+    static let chapter = Fixture.chapter
+
+    /// A page with one paragraph per line from line 5, each `<p id="pN">` on line N.
+    static func longPage(_ count: Int = 200) -> String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Long</title><link rel="stylesheet" href="style.css" type="text/css"/></head>
+        <body>
+
+        """ + (5..<(5 + count)).map { "<p id=\"p\($0)\">Paragraph \($0)</p>" }.joined(separator: "\n") + "\n</body>\n</html>\n"
+    }
+
+    func preview(_ page: String? = nil) async throws -> (BookEditingSession, BookPreview) {
+        let document = try page.map { try Fixture.withChapter(Data($0.utf8)) } ?? Fixture.open()
+        let session = BookEditingSession(document)
+        let preview = BookPreview(session: session)
+        preview.webView.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        return (session, preview)
+    }
+
+    /// Runs `script` in a world of the test's own: the page's scripts are off.
+    func evaluate(_ preview: BookPreview, _ script: String) async throws -> Any? {
+        try await preview.webView.callAsyncJavaScript(script, contentWorld: .defaultClient)
+    }
+
+    func text(_ preview: BookPreview, of id: String) async throws -> String? {
+        try await evaluate(preview, "return document.getElementById('\(id)')?.textContent ?? null") as? String
+    }
+
+    // MARK: The working copy
+
+    @Test func typingNotYetCommittedShowsAfterARefresh() async throws {
+        let (session, preview) = try await preview()
+        let opened = try #require(session.text(of: Self.chapter))
+        preview.show(Self.chapter)
+        session.type(opened.replacing("<body>", with: "<body><p id=\"typed\">Typed</p>"), in: Self.chapter)
+        #expect(session.hasUncommittedText)
+
+        await preview.refresh()
+        #expect(preview.page == Self.chapter)
+        #expect(preview.pausedLine == nil)
+        #expect(try await text(preview, of: "typed") == "Typed")
+    }
+
+    @Test func brokenMarkupKeepsTheLastRenderAndTellsItsLine() async throws {
+        let (session, preview) = try await preview()
+        let opened = try #require(session.text(of: Self.chapter))
+        preview.show(Self.chapter)
+        session.type(opened.replacing("<body>", with: "<body><p id=\"good\">Good</p>"), in: Self.chapter)
+        await preview.refresh()
+        #expect(try await text(preview, of: "good") == "Good")
+
+        let broken = opened.replacing("<body>", with: "<body><p id=\"bad\">Bad</b>")
+        session.type(broken, in: Self.chapter)
+        await preview.refresh()
+        let line = try #require(broken.split(separator: "\n", omittingEmptySubsequences: false)
+            .firstIndex { $0.contains("Bad</b>") }) + 1
+        #expect(preview.pausedLine == line)
+        #expect(try await text(preview, of: "good") == "Good", "The last render went")
+        #expect(try await text(preview, of: "bad") == nil)
+
+        session.type(opened, in: Self.chapter)
+        await preview.refresh()
+        #expect(preview.pausedLine == nil)
+    }
+
+    @Test func theSavedFileNeverGainsTheLineAttribute() async throws {
+        let (session, preview) = try await preview()
+        let opened = try #require(session.text(of: Self.chapter))
+        preview.show(Self.chapter)
+        session.type(opened.replacing("<body>", with: "<body><p>Kept</p>"), in: Self.chapter)
+        await preview.refresh()
+        #expect(try await evaluate(preview, "return document.querySelectorAll('[\(PreviewCopy.lineAttribute)]').length") as? Int ?? 0 > 0)
+
+        let saved = try #require(session.versionToSave()).document
+        let bytes = String(decoding: try saved.contents(of: Self.chapter), as: UTF8.self)
+        #expect(bytes.contains("<p>Kept</p>"))
+        #expect(!bytes.contains(PreviewCopy.lineAttribute))
+    }
+
+    // MARK: Following the cursor
+
+    @Test func theElementOnTheCursorsLineIsAtTheTop() async throws {
+        let (_, preview) = try await preview(Self.longPage())
+        preview.show(Self.chapter)
+        await preview.refresh()
+
+        for line in [150, 60] {
+            await preview.scroll(toLine: line)
+            let top = try await evaluate(preview, "return document.getElementById('p\(line)').getBoundingClientRect().top") as? Double
+            #expect(abs(try #require(top)) < 1, "p\(line) is at \(top ?? .nan)")
+        }
+        // A line between elements, as a blank line or an end tag, scrolls to the element that starts before it.
+        await preview.scroll(toLine: 1_000)
+        let last = try await evaluate(preview, "return document.getElementById('p204').getBoundingClientRect().bottom") as? Double
+        #expect(try #require(last) <= 400, "The last paragraph isn't shown")
+    }
+
+    // MARK: Stylesheets
+
+    @Test func aStylesheetsEditShowsOnAPageThatUsesIt() async throws {
+        let (session, preview) = try await preview(Self.longPage(3))
+        let style = Fixture.style
+        let opened = try #require(session.text(of: style))
+        preview.show(style)
+        session.type(opened + "\np { color: rgb(1, 2, 3); }\n", in: style)
+        await preview.refresh()
+
+        #expect(preview.page == Self.chapter, "No page that uses the stylesheet is shown")
+        let color = try await evaluate(preview, "return getComputedStyle(document.getElementById('p5')).color") as? String
+        #expect(color == "rgb(1, 2, 3)")
+    }
+
+    @Test func aStylesheetKeepsThePageShownLastWhenItUsesIt() async throws {
+        let (session, preview) = try await preview()
+        preview.show(Fixture.nav)
+        await preview.refresh()
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.page == Fixture.nav, "The page shown last, which uses the stylesheet, went")
+
+        // Once the nav document no longer uses it, the first reading-order file that does shows it.
+        let nav = try #require(session.text(of: Fixture.nav))
+        session.type(nav.replacing(#"<link rel="stylesheet" href="style.css" type="text/css"/>"#, with: ""), in: Fixture.nav)
+        session.commitTyping()
+        preview.show(Fixture.nav)
+        await preview.refresh()
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.page == Self.chapter)
+
+        preview.show(Fixture.package)
+        await preview.refresh()
+        #expect(preview.page == Self.chapter, "The package document was shown")
+    }
+
+    // MARK: What it serves
+
+    @Test func onlyEntriesOfTheBookAreServedAndNothingAbove() async throws {
+        let (_, preview) = try await preview()
+        let chapter = preview.url(of: Self.chapter)
+        #expect(preview.resource(at: chapter)?.mediaType == "application/xhtml+xml")
+        #expect(preview.resource(at: preview.url(of: Fixture.style))?.mediaType == "text/css")
+
+        let root = chapter.absoluteString.replacing(Self.chapter, with: "")
+        for path in ["OEBPS/../OEBPS/chapter.xhtml", "OEBPS/%2E%2E/OEBPS/chapter.xhtml", "OEBPS/./chapter.xhtml",
+                     "OEBPS//chapter.xhtml", "META-INF/container.xml", "mimetype", "OEBPS/missing.xhtml", "../../etc/passwd"] {
+            let url = try #require(URL(string: root + path))
+            #expect(preview.resource(at: url) == nil, "\(path) was served")
+        }
+        let otherBook = try #require(URL(string: chapter.absoluteString.replacing("://", with: "://other")))
+        #expect(preview.resource(at: otherBook) == nil, "Another preview's file was served")
+    }
+
+    @Test func aHostileBookConnectsNowhereAndRunsNoScript() async throws {
+        let listener = try ConnectionCounter()
+        defer { listener.stop() }
+        try await listener.checkItCounts()
+        let remote = "http://127.0.0.1:\(listener.port)"
+        let page = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><title>Hostile</title>
+            <meta http-equiv="refresh" content="0;url=\(remote)/refresh"/>
+            <link rel="stylesheet" href="\(remote)/remote.css" type="text/css"/>
+            <link rel="stylesheet" href="style.css" type="text/css"/>
+            <style>@import url("\(remote)/import.css"); body { background-image: url("\(remote)/background.png"); }</style>
+            <script>document.title = 'ran'; fetch('\(remote)/fetch');</script>
+            </head>
+            <body onload="document.title = 'ran onload'">
+            <img src="\(remote)/image.png" alt="remote"/>
+            <iframe src="\(remote)/frame.html"></iframe>
+            <object data="\(remote)/object.svg"></object>
+            <a id="link" href="\(remote)/link">Link</a>
+            <form action="\(remote)/form" method="get"><button id="send" type="submit">Send</button></form>
+            </body>
+            </html>
+            """
+        let (_, preview) = try await preview(page)
+        preview.show(Self.chapter)
+        await preview.refresh()
+        // A link or a form leaving the page is the reader's doing, not the book's, and it goes nowhere either.
+        _ = try await evaluate(preview, "document.getElementById('link').click(); document.getElementById('send').click(); return null")
+        try await Task.sleep(for: .seconds(2))
+
+        #expect(listener.connections == 0, "The preview connected out: \(listener.requests)")
+        #expect(try await evaluate(preview, "return document.title") as? String == "Hostile", "The book's script ran")
+        #expect(preview.webView.url == preview.url(of: Self.chapter), "The preview left the page")
+    }
+}
+
+/// A listener on 127.0.0.1 that counts the connections made to it.
+final class ConnectionCounter: Sendable {
+    private final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        private var asked: [String] = []
+        var current: Int { lock.withLock { value } }
+        var requests: [String] { lock.withLock { asked } }
+        func add() { lock.withLock { value += 1 } }
+        func heard(_ request: String) { lock.withLock { asked.append(request) } }
+        func reset() { lock.withLock { value = 0; asked = [] } }
+    }
+
+    private let listener: NWListener
+    private let count = Count()
+    var connections: Int { count.current }
+    /// The first line of what each connection sent, as far as it came.
+    var requests: [String] { count.requests }
+    let port: UInt16
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        listener.newConnectionHandler = { [count] connection in
+            count.add()
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
+                count.heard(data.map { String(decoding: $0, as: UTF8.self).components(separatedBy: "\r\n")[0] } ?? "")
+                connection.cancel()
+            }
+        }
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        listener.start(queue: .global())
+        _ = ready.wait(timeout: .now() + 10)
+        port = listener.port?.rawValue ?? 0
+    }
+
+    /// A connection made on purpose is counted, so a count of none means none was made. The count then starts over.
+    func checkItCounts() async throws {
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        connection.start(queue: .global())
+        for _ in 0..<100 where connections == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        connection.cancel()
+        #expect(connections == 1, "The listener counts nothing")
+        count.reset()
+    }
+
+    func stop() { listener.cancel() }
+}

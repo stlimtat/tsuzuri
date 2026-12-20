@@ -31,6 +31,9 @@ public struct BookFiles: Equatable, Sendable {
         public var name: String { path.split(separator: "/").last.map(String.init) ?? path }
         /// A picture drawn from shapes, SVG, which a browser draws and UIKit can't.
         public var isVector: Bool { mediaType == "image/svg+xml" }
+        /// The preview shows it: an XHTML file as itself, a stylesheet on a page that uses it. The package document and
+        /// the NCX have none.
+        public var hasPreview: Bool { mediaType == "application/xhtml+xml" || mediaType == "text/css" }
     }
 
     public struct Group: Hashable, Sendable {
