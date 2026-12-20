@@ -213,8 +213,17 @@ import Testing
         #expect(readingOrder(editor) == ["chapter.xhtml"] && undo.canRedo)
         undo.redo()
         #expect(readingOrder(editor) == ["chapter.xhtml", "untitled.xhtml"])
-        undo.registerUndo(withTarget: editor) { _ in Issue.record("the text's own step ran") }
-        undo.undo()
-        #expect(readingOrder(editor) == ["chapter.xhtml"], "the text registers no steps of its own")
+        #expect(!undo.isUndoRegistrationEnabled, "the text registers no steps of its own")
+    }
+
+    // MARK: Vector pictures
+
+    /// Code review #65: an SVG is shown as an image on a page allowed nothing else, so it runs no script and loads nothing.
+    @Test func anSVGIsShownOnAPageAllowedNothingElse() throws {
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#.utf8)
+        let html = VectorPicturePage.html(svg, mediaType: "image/svg+xml")
+        #expect(html.contains(#"content="default-src 'none'; img-src data:; style-src 'unsafe-inline'""#))
+        #expect(html.contains("src=\"data:image/svg+xml;base64,\(svg.base64EncodedString())\""))
+        #expect(!html.contains("<script"), "the SVG's markup isn't on the page itself")
     }
 }

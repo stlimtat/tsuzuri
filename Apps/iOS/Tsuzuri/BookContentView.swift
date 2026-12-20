@@ -39,31 +39,37 @@ struct BookContentView: View {
             selection = Self.openPath(selection, from: old, to: new)
             pushed = Self.openPath(pushed, from: old, to: new)
         }
-        .onChange(of: browsesAlone) { _, alone in if !alone { pushed = nil } }
     }
 
-    private var browsesAlone: Bool { sizeClass == .compact || dynamicTypeSize.isAccessibilitySize }
+    private var browsesAlone: Bool { BrowsesAlone.when(sizeClass, dynamicTypeSize) }
 
     /// The layouts: the browser beside the open file, or at the accessibility text sizes and in a narrow window, where
     /// a file's name needs the whole width, the browser alone.
-    @ViewBuilder private var files: some View {
+    private var files: some View {
+        layout
+            // Outside the layouts, so the page goes when the layout that pushed it does (QA #65).
+            .navigationDestination(item: $pushed) { path in
+                FileDetail(editor: editor, path: path)
+                    // Its own: the browser's is beneath it, where an alert doesn't show.
+                    .noticeAlert(editor)
+                    // The page watches for the side-by-side layout itself: the page beneath sees no change (QA #65).
+                    .modifier(BrowsesAlone { pushed = nil })
+                    .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            if let file = editor.files.file(path) {
+                                Text(verbatim: file.name).font(.headline)
+                                    .accessibilityLabel(Text(verbatim: file.spokenName))
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                        }
+                        EditorToolbar(editor: editor)
+                    }
+            }
+    }
+
+    @ViewBuilder private var layout: some View {
         if browsesAlone {
             FileBrowser(editor: editor, selection: Binding { pushed } set: { pushed = $0; if let path = $0 { selection = path } })
-                .navigationDestination(item: $pushed) { path in
-                    FileDetail(editor: editor, path: path)
-                        // Its own: the browser's is beneath it, where an alert doesn't show.
-                        .noticeAlert(editor)
-                        .toolbar {
-                            ToolbarItem(placement: .principal) {
-                                if let file = editor.files.file(path) {
-                                    Text(verbatim: file.name).font(.headline)
-                                        .accessibilityLabel(Text(verbatim: file.spokenName))
-                                        .accessibilityAddTraits(.isHeader)
-                                }
-                            }
-                            EditorToolbar(editor: editor)
-                        }
-                }
         } else {
             HStack(spacing: 0) {
                 FileBrowser(editor: editor, selection: $selection)
@@ -81,8 +87,8 @@ struct BookContentView: View {
     static func openPath(_ path: String?, from old: BookFiles, to new: BookFiles) -> String? {
         guard let path else { return nil }
         if new.contains(path) { return path }
-        guard let id = old.file(path)?.spineItem?.item.id else { return nil }
-        if let same = new.files(in: .readingOrder).first(where: { $0.spineItem?.item.id == id }) { return same.path }
+        guard let item = old.file(path)?.spineItem else { return nil }
+        if let same = new.file(for: item) { return same.path }
         let (before, after) = (old.files(in: .readingOrder), new.files(in: .readingOrder))
         guard before.count == after.count, let index = before.firstIndex(where: { $0.path == path }),
               !old.contains(after[index].path) else { return nil }
@@ -400,25 +406,20 @@ private struct PictureFile: View {
     let editor: BookEditor
     let file: BookFiles.File
     @State private var picture: UIImage?
+    /// An SVG's bytes, which UIImage doesn't draw: SVG is common for covers in EPUB 3.
+    @State private var vector: Data?
     @State private var loaded = false
 
     var body: some View {
-        if file.isVector {
-            // UIImage doesn't draw SVG, common for covers in EPUB 3.
-            VectorPicture(svg: editor.contents(of: file.path) ?? Data(), mediaType: file.mediaType)
-                .padding()
-                .accessibilityElement()
-                .accessibilityLabel(Text(verbatim: file.name))
-                .accessibilityAddTraits(.isImage)
-                .accessibilityIdentifier("filePicture")
-        } else {
-            raster
-        }
-    }
-
-    private var raster: some View {
         Group {
-            if let picture {
+            if let vector {
+                VectorPicture(svg: vector, mediaType: file.mediaType)
+                    .padding()
+                    .accessibilityElement()
+                    .accessibilityLabel(Text(verbatim: file.name))
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityIdentifier("filePicture")
+            } else if let picture {
                 Image(uiImage: picture).resizable().scaledToFit().padding()
                     .accessibilityLabel(Text(verbatim: file.name))
                     .accessibilityIdentifier("filePicture")
@@ -430,16 +431,19 @@ private struct PictureFile: View {
             }
         }
         .task(id: file.path) {
-            loaded = false
+            (loaded, picture, vector) = (false, nil, nil)
             let data = editor.contents(of: file.path)
-            picture = await Task.detached { data.flatMap { UIImage(data: $0)?.preparingForDisplay() } }.value
+            if file.isVector {
+                vector = data
+            } else {
+                picture = await Task.detached { data.flatMap { UIImage(data: $0)?.preparingForDisplay() } }.value
+            }
             loaded = true
         }
     }
 }
 
-/// An SVG picture, drawn by WebKit as an image: an SVG an `<img>` shows runs no script and loads nothing, and the page
-/// around it is allowed nothing but the picture itself.
+/// An SVG picture, drawn by WebKit on a `VectorPicturePage`.
 private struct VectorPicture: UIViewRepresentable {
     let svg: Data
     let mediaType: String
@@ -458,21 +462,12 @@ private struct VectorPicture: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         guard context.coordinator.shown != svg else { return }
         context.coordinator.shown = svg
-        view.loadHTMLString(Self.page(svg, mediaType: mediaType), baseURL: nil)
+        view.loadHTMLString(VectorPicturePage.html(svg, mediaType: mediaType), baseURL: nil)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator { var shown: Data? }
-
-    static func page(_ svg: Data, mediaType: String) -> String {
-        """
-        <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-        <meta name="viewport" content="width=device-width"><style>html,body{margin:0;height:100%}\
-        img{width:100%;height:100%;object-fit:contain}</style>
-        <img alt="" src="data:\(mediaType);base64,\(svg.base64EncodedString())">
-        """
-    }
 }
 
 extension BookFiles.File {
@@ -531,4 +526,20 @@ struct NoticeAlert: ViewModifier {
 
 extension View {
     func noticeAlert(_ editor: BookEditor) -> some View { modifier(NoticeAlert(editor: editor)) }
+}
+
+/// Whether the files are browsed alone, at the accessibility text sizes and in a narrow window, where a file's name
+/// needs the whole width. On a page shown only then, `leave` runs once the window has room for both again.
+private struct BrowsesAlone: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let leave: () -> Void
+
+    static func when(_ sizeClass: UserInterfaceSizeClass?, _ size: DynamicTypeSize) -> Bool {
+        sizeClass == .compact || size.isAccessibilitySize
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: Self.when(sizeClass, dynamicTypeSize)) { _, alone in if !alone { leave() } }
+    }
 }

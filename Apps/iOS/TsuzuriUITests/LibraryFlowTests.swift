@@ -707,7 +707,16 @@ final class LibraryFlowTests: XCTestCase {
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(app.textViews["fileText"].waitForExistence(timeout: Self.timeout))
         XCTAssertFalse(app.buttons["addFile"].isHittable, "The files are still beside the open one")
-        try audit(.all.subtracting(.dynamicType))
+        // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
+        // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
+
+        // A save this file's mistake blocks is told on its page (code review #65).
+        let text = app.textViews["fileText"]
+        text.tap()
+        text.typeText("<")
+        XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        saveMetadata.tap()
+        XCTAssertTrue(app.alerts["This Work Can’t Be Saved Yet"].waitForExistence(timeout: Self.timeout), "No reason given")
     }
 
     // MARK: - Finding metadata
