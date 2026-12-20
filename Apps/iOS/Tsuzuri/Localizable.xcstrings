@@ -260,6 +260,12 @@
     "Other Apps": {},
     "Photographer": {},
     "Pictures": {},
+    "Preview": {
+      "comment": "The live preview of the open file's page: the switch to it, and its spoken name."
+    },
+    "Preview paused: line %lld": {
+      "comment": "The open file's markup is broken at this line, so the preview keeps its last good page."
+    },
     "Publisher": {},
     "Read Barcode": {},
     "Reading Order": {},
@@ -364,6 +370,9 @@
           }
         }
       }
+    },
+    "Text": {
+      "comment": "The switch back to the open file's text from its preview."
     },
     "That name is too long. Choose a shorter one.": {},
     "The Camera Isn’t Available": {},

@@ -644,6 +644,33 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The delete didn't undo")
     }
 
+    func testTypingShowsInThePreviewAndBrokenMarkupPausesIt() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("chapter.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        let preview = app.webViews.firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: Self.timeout), "No preview beside the text")
+        // The first page waits for WebKit to start its web content process, which a busy machine takes a while over.
+        XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
+            .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
+
+        text.tap()
+        text.typeKey("a", modifierFlags: .command)
+        text.typeText(#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#)
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: Self.timeout), "Typing isn't in the preview")
+
+        text.typeText("<")
+        let paused = element("previewPaused")
+        XCTAssertTrue(paused.waitForExistence(timeout: Self.timeout), "No word of the pause")
+        XCTAssertEqual(paused.label, "Preview paused: line 1")
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The last good page went")
+        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
+    }
+
     func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
         app = launchApp(imports: ["epub3-calibre.epub"])
@@ -707,6 +734,11 @@ final class LibraryFlowTests: XCTestCase {
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(app.textViews["fileText"].waitForExistence(timeout: Self.timeout))
         XCTAssertFalse(app.buttons["addFile"].isHittable, "The files are still beside the open one")
+        // With no room beside the text, the preview is a switch away.
+        XCTAssertFalse(app.webViews.firstMatch.exists, "The preview is beside the text")
+        app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: Self.timeout), "The switch shows no preview")
+        app.segmentedControls["previewSwitch"].buttons["Text"].tap()
         // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
         // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
 
