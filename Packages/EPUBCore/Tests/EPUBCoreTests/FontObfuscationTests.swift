@@ -128,6 +128,25 @@ import Testing
                 == ArchiveReader(contentsOf: url).data(for: "serif.otf"))
     }
 
+    /// Code review #65: a font rekeyed alike in two values of a book matches, without its bytes compared, so the file
+    /// browser's unsaved marks don't read every font on each change.
+    @Test(arguments: Scheme.allCases)
+    func aFontRekeyedAlikeMatchesAndOneRekeyedOtherwiseDoesNot(_ scheme: Scheme) throws {
+        let url = try Self.book([Self.uuid, Self.otherUUID], fonts: [("serif.otf", scheme)], key: Self.uuid)
+        let opened = try EPUBDocument(contentsOf: url)
+        var rekeyed = opened
+        var metadata = rekeyed.metadata
+        metadata.identifiers[0].value = Self.isbn
+        try rekeyed.replaceMetadata(with: metadata)
+        #expect(!rekeyed.contentsMatch(of: "serif.otf", in: opened) && !opened.contentsMatch(of: "serif.otf", in: rekeyed))
+
+        var renamed = rekeyed
+        metadata.title = "Reset"
+        try renamed.replaceMetadata(with: metadata)
+        #expect(renamed.contentsMatch(of: "serif.otf", in: rekeyed), "Rekeyed alike")
+        #expect(try renamed.contents(of: "serif.otf") == rekeyed.contents(of: "serif.otf"))
+    }
+
     /// Adobe's key is a UUID, so taking a book's only one away would leave its fonts unreadable for good.
     @Test func anAdobeObfuscatedBookCannotLoseItsOnlyUUID() throws {
         let url = try Self.book([Self.uuid, "urn:isbn:9781861972712"], fonts: [("serif.otf", .adobe)], key: Self.uuid)

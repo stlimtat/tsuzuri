@@ -110,13 +110,16 @@ public struct EPUBDocument: Sendable {
     public func contentsMatch(of path: String, in other: EPUBDocument) -> Bool {
         let (here, there) = (entries.contains(path), other.entries.contains(path))
         guard here, there else { return here == there }
-        if source == other.source, !hasNewBytes(path), !other.hasNewBytes(path) { return sources[path] == other.sources[path] }
+        // A font rekeyed alike in both is the same source bytes under the same change: not read, as fonts can be large.
+        if source == other.source, !hasNewBytes(path), !other.hasNewBytes(path), revision.fonts[path] == other.revision.fonts[path] {
+            return sources[path] == other.sources[path]
+        }
         return (try? currentBytes(of: path)) == (try? other.currentBytes(of: path))
     }
 
-    /// The entry's bytes aren't those of its source entry as they are.
+    /// The entry's bytes aren't those of its source entry, or a rekeying of them.
     private func hasNewBytes(_ path: String) -> Bool {
-        path == packagePath || replaced[path] != nil || revision.cover?.path == path || revision.fonts[path] != nil
+        path == packagePath || replaced[path] != nil || revision.cover?.path == path
     }
 
     public func data(for item: ManifestItem) throws(EPUBError) -> Data {

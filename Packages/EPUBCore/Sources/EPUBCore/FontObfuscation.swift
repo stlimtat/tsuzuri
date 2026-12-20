@@ -44,7 +44,7 @@ enum FontObfuscation: String, Sendable {
 }
 
 /// Undoes one key and applies another in one pass: `mask` is the two XORed together.
-struct FontRekeying: Sendable {
+struct FontRekeying: Equatable, Sendable {
     let mask: [UInt8]
     let length: Int
 
