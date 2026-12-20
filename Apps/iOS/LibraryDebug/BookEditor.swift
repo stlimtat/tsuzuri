@@ -87,6 +87,10 @@ final class BookEditor {
         changeSession { $0.redo() }
     }
 
+    /// The undo of a file's text view, a shake or a three-finger swipe: the session's, so the text registers no steps of
+    /// its own that would disagree with it.
+    @ObservationIgnored private(set) lazy var textUndoManager: UndoManager = SessionUndoManager(editor: self)
+
     // MARK: Files
 
     /// The book's files as the file browser lists them.
@@ -164,7 +168,7 @@ final class BookEditor {
                 notice = .fileNotChanged(FileRefusal(error))
             }
         }
-        return result.flatMap { item in files.groups.flatMap(\.files).first { $0.spineItem?.item.id == item.item.id } }
+        return result.flatMap { files.file(for: $0) }
     }
 
     // MARK: ISBNs
@@ -436,4 +440,20 @@ final class BookEditor {
         toldOfNewerVersion = false
         state = .editing
     }
+}
+
+/// An undo manager whose undo and redo are the editor's, and which takes no steps registered with it.
+private final class SessionUndoManager: UndoManager {
+    private weak var editor: BookEditor?
+
+    @MainActor init(editor: BookEditor) {
+        self.editor = editor
+        super.init()
+        disableUndoRegistration()
+    }
+
+    override var canUndo: Bool { MainActor.assumeIsolated { editor?.canUndo ?? false } }
+    override var canRedo: Bool { MainActor.assumeIsolated { editor?.canRedo ?? false } }
+    override func undo() { MainActor.assumeIsolated { editor?.undo() } }
+    override func redo() { MainActor.assumeIsolated { editor?.redo() } }
 }

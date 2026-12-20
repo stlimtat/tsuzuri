@@ -33,7 +33,20 @@ xcrun simctl bootstatus "$udid" -b
 destination="platform=iOS Simulator,id=$udid"
 
 out="${TMPDIR:-/tmp}/tsuzuri-ui-test"
+results="$out/results-$(date +%Y%m%d-%H%M%S).xcresult"
 xcodebuild test -project Tsuzuri.xcodeproj -scheme TsuzuriUITests -configuration Debug \
-  -destination "$destination" -derivedDataPath "$out/derived" \
-  -resultBundlePath "$out/results-$(date +%Y%m%d-%H%M%S).xcresult" \
+  -destination "$destination" -derivedDataPath "$out/derived" -resultBundlePath "$results" \
   ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO "$@"
+
+# With UI_TEST_RUN_ALL_LISTED=1, every test named with -only-testing must have run, not been skipped: a renamed test
+# matches nothing, and a test that skips on this device proves nothing, yet either leaves the run green.
+if [[ "${UI_TEST_RUN_ALL_LISTED:-}" == 1 ]]; then
+  listed=0
+  for arg in "$@"; do [[ "$arg" == -only-testing:* ]] && listed=$((listed + 1)); done
+  ran="$(xcrun xcresulttool get test-results summary --path "$results" --compact \
+    | python3 -c 'import json, sys; s = json.load(sys.stdin); print(s["passedTests"] + s["failedTests"] + s["expectedFailures"])')"
+  if ((ran != listed)); then
+    echo "$listed tests were listed with -only-testing, but $ran ran." >&2
+    exit 1
+  fi
+fi

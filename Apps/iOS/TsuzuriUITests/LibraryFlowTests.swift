@@ -577,7 +577,7 @@ final class LibraryFlowTests: XCTestCase {
         app = launchApp(imports: ["epub3-calibre.epub"])
         openContent("The Sign of the Four")
         XCTAssertEqual(readingOrder, ["chapter.xhtml"])
-        for section in ["Reading Order", "Styles", "Pictures", "Fonts", "Other Files"] {
+        for section in ["Reading Order", "Styles", "Pictures", "Fonts", "Other"] {
             XCTAssertTrue(app.staticTexts[section].exists, "No \(section) section")
         }
 
@@ -617,6 +617,22 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "Move Up didn't move it")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] })
+
+        // Links to a file are counted before it goes.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        text.tap()
+        text.typeKey("a", modifierFlags: .command)
+        text.typeText(#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
+                      + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
+        fileAction("Delete", on: "notes.xhtml")
+        XCTAssertTrue(app.staticTexts["Delete “notes.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "2 links in other files")).firstMatch.exists,
+                      "The confirmation doesn't count the links")
+        // On iPad the confirmation is a popover, which a tap outside cancels.
+        app.otherElements["PopoverDismissRegion"].firstMatch.tap()
+        XCTAssertTrue(eventually { !self.app.staticTexts["Delete “notes.xhtml”?"].exists }, "The confirmation stayed")
+        XCTAssertEqual(readingOrder, ["chapter.xhtml", "notes.xhtml"], "Cancelling deleted it")
 
         fileAction("Delete", on: "chapter.xhtml")
         XCTAssertTrue(app.staticTexts["Delete “chapter.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
@@ -1307,7 +1323,6 @@ final class LibraryFlowTests: XCTestCase {
         return app
     }
 
-    /// Long-presses the first Work and returns the app, once the context menu is showing.
     /// Chooses Edit Content in the context menu of the Work named `name`.
     private func editContentFromMenu(of name: String) {
         work(named: name).press(forDuration: 1.2)
@@ -1316,6 +1331,7 @@ final class LibraryFlowTests: XCTestCase {
         edit.tap()
     }
 
+    /// Long-presses the first Work and returns the app, once the context menu is showing.
     private func openContextMenu() -> XCUIApplication {
         workRow.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: Self.timeout), "No context menu")

@@ -23,8 +23,6 @@ struct BookDetailView: View {
     /// The copy to share once the guide is closed.
     @State private var sharingAfterGuide: SharedFile?
     @AppStorage("sawBooksGuide") private var sawGuide = false
-    /// A page is pushed over the details, as the files are, so their alerts would be hidden.
-    @State private var isCovered = false
     /// The Work's files are open, on iPad, from the Edit Content button.
     @State private var editingContent = false
 
@@ -79,8 +77,6 @@ struct BookDetailView: View {
         .navigationDestination(for: ContentPage.self) { [editors] page in
             if let editor = editors[page.id] { BookContentView(editor: editor) }
         }
-        .onAppear { isCovered = false }
-        .onDisappear { isCovered = true }
         .onChange(of: model.work(id)) { Task { await editor.libraryChanged() } }
         // Edits gone back to the saved book bring in a newer version that waits.
         .onChange(of: editor.hasUnsavedChanges) { Task { await editor.libraryChanged() } }
@@ -119,11 +115,7 @@ struct BookDetailView: View {
                 .ignoresSafeArea()
         }
         // While the Work's files are open, their page tells of it.
-        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !isCovered } set: { if !$0 { editor.notice = nil } }) {
-            Button("OK") {}
-        } message: {
-            Text(verbatim: editor.notice?.explanation ?? "")
-        }
+        .noticeAlert(editor)
     }
 
     private var asksBeforeLeaving: Bool { editor.hasUnsavedChanges || editor.isSaving }

@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: >-
-          scripts/ui-test.sh "iPad Air 11-inch (M4)"
+          UI_TEST_RUN_ALL_LISTED=1 scripts/ui-test.sh "iPad Air 11-inch (M4)"
           -only-testing:TsuzuriUITests/LibraryFlowTests/testEditContentIsOnlyOnIPad
           -only-testing:TsuzuriUITests/LibraryFlowTests/testEditContentFromTheLibraryEditsThatWorkWithItsDetails
           -only-testing:TsuzuriUITests/LibraryFlowTests/testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep

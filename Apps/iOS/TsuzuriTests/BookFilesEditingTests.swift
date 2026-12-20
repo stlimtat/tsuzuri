@@ -1,3 +1,4 @@
+import ComicStructure
 import ContentEditor
 import EPUBCore
 import Foundation
@@ -7,11 +8,11 @@ import Testing
 /// M3.5: the file browser's operations through `BookEditor`, each one undo step, with what refuses them said.
 @MainActor @Suite struct BookFilesEditingTests {
     func readingOrder(_ editor: BookEditor) -> [String] {
-        editor.files.groups.first { $0.section == .readingOrder }?.files.map(\.name) ?? []
+        editor.files.files(in: .readingOrder).map(\.name)
     }
 
     func file(_ name: String, in editor: BookEditor) throws -> BookFiles.File {
-        try #require(editor.files.groups.flatMap(\.files).first { $0.name == name })
+        try #require(editor.files.groups.lazy.flatMap(\.files).first { $0.name == name })
     }
 
     @Test func theFilesAreTheOpenBooks() async throws {
@@ -50,10 +51,39 @@ import Testing
         _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
         #expect(editor.renameFile(try file("chapter.xhtml", in: editor), to: name) == nil)
         #expect(editor.notice == .fileNotChanged(refusal))
-        #expect(!BookProblem.fileNotChanged(refusal).explanation.isEmpty)
         #expect(readingOrder(editor) == ["chapter.xhtml", "untitled.xhtml"])
         editor.undo()
         #expect(readingOrder(editor) == ["chapter.xhtml"], "the refused rename made no step")
+    }
+
+    /// Code review #65: each refusal says why in its own words.
+    @Test func eachRefusalIsExplainedInItsOwnWords() {
+        let refusals: [FileRefusal] = [.nameEmpty, .nameTooLong, .nameEndsWithDot, .nameHasCharacter("/"),
+                                       .nameHasCharacter(":"), .nameTaken, .packageBroken(line: 3), .packageBroken(line: 4),
+                                       .lastFile, .tableOfContents, .other]
+        let explanations = refusals.map { BookProblem.fileNotChanged($0).explanation }
+        #expect(Set(explanations).count == refusals.count, "\(explanations)")
+        #expect(explanations[3].contains("/") && explanations[6].contains("3"))
+    }
+
+    @Test(arguments: [(EPUBError.lastSpineItem, FileRefusal.lastFile), (.navigationDocument, .tableOfContents),
+                      (.packageMalformed(line: 7, column: 2), .packageBroken(line: 7)), (.invalidFileName(.taken), .nameTaken),
+                      (.saveBlocked([]), .other)])
+    func eachRefusalOfTheBookIsToldAsTheFilesRefusal(_ error: EPUBError, _ refusal: FileRefusal) {
+        #expect(FileRefusal(error) == refusal)
+    }
+
+    /// Code review #65: a book whose reading order holds its table of contents can't have that file deleted.
+    @Test func theTableOfContentsCantBeDeleted() async throws {
+        var document = try EPUBDocument(contentsOf: epubFixture("epub3-calibre"))
+        let opf = String(decoding: try document.contents(of: document.packagePath), as: UTF8.self)
+        try document.replaceContents(of: document.packagePath, with: Data(opf.replacingOccurrences(
+            of: "<itemref idref=\"chapter\"/>", with: "<itemref idref=\"chapter\"/><itemref idref=\"nav\"/>").utf8))
+        let editor = try await BookEditorTests.open(try document.savedToTemporaryFile()).editor
+        #expect(readingOrder(editor) == ["chapter.xhtml", "nav.xhtml"])
+        #expect(editor.linksBrokenByDeleting(try file("nav.xhtml", in: editor)) == nil)
+        #expect(editor.notice == .fileNotChanged(.tableOfContents))
+        #expect(!editor.canUndo)
     }
 
     /// QA #65: spaces around a typed name aren't part of it.
@@ -147,5 +177,44 @@ import Testing
         await store.letSaveFinish()
         await saving.value
         #expect(!editor.hasUnsavedChanges)
+    }
+
+    // MARK: Editors of pushed pages
+
+    /// Code review #65: the Library keeps the editor of each Work a pushed page shows, and drops it with its last page.
+    @Test func anEditorStaysWhilePagesOfItsWorkArePushed() async throws {
+        let model = try libraryModel()
+        let (first, second) = (BookEditor(Work.ID(), in: model), BookEditor(Work.ID(), in: model))
+        let editors = BookEditors()
+        editors.open(first, pages: 1)
+        editors.open(second, pages: 2)
+        #expect(editors[first.id] === first && editors[second.id] === second)
+        editors.pagesRemain(2)
+        #expect(editors[second.id] === second, "one of its pages is left")
+        editors.pagesRemain(1)
+        #expect(editors[second.id] == nil && editors[first.id] === first)
+        editors.open(second, pages: 1)
+        #expect(editors[second.id] === second)
+        editors.pagesRemain(0)
+        #expect(editors[first.id] == nil && editors[second.id] == nil)
+    }
+
+    // MARK: Undo in the text
+
+    /// Code review #65: the text's own undo, a shake or a three-finger swipe, is the session's, so a file's text and
+    /// the session never disagree about what undo does.
+    @Test func theTextsUndoIsTheSessions() async throws {
+        let editor = try await BookEditorTests.open().editor
+        let undo = editor.textUndoManager
+        #expect(!undo.canUndo)
+        _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
+        #expect(undo.canUndo && !undo.canRedo)
+        undo.undo()
+        #expect(readingOrder(editor) == ["chapter.xhtml"] && undo.canRedo)
+        undo.redo()
+        #expect(readingOrder(editor) == ["chapter.xhtml", "untitled.xhtml"])
+        undo.registerUndo(withTarget: editor) { _ in Issue.record("the text's own step ran") }
+        undo.undo()
+        #expect(readingOrder(editor) == ["chapter.xhtml"], "the text registers no steps of its own")
     }
 }

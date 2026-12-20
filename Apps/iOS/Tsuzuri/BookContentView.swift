@@ -1,5 +1,6 @@
 import ContentEditor
 import SwiftUI
+import WebKit
 
 /// A book Work's files, on iPad: the file browser beside the open file, or in a narrow window the browser alone, from
 /// which a file opens on a page of its own. Edits share the details form's session: one Save, one undo.
@@ -7,9 +8,10 @@ struct BookContentView: View {
     let editor: BookEditor
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    /// The open file's path.
+    /// The open file's path. A file opened in the browser-alone layout stays open as the window widens.
     @State private var selection: String?
-    /// In a narrow window, the file open on its own page.
+    /// In the browser-alone layout, the file open on its own page. A layout change to it opens none: a larger text size
+    /// switches to it, and a page pushed as the text grows would be a surprise.
     @State private var pushed: String?
 
     var body: some View {
@@ -27,29 +29,30 @@ struct BookContentView: View {
                 files
             }
         }
-        .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil } set: { if !$0 { editor.notice = nil } }) {
-            Button("OK") {}
-        } message: {
-            Text(verbatim: editor.notice?.explanation ?? "")
-        }
+        .noticeAlert(editor)
         .navigationTitle("Content")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditorToolbar(editor: editor) }
         // The open file stays open under a new name, as after a rename or its undo; one an undo or a delete took away
         // closes.
         .onChange(of: editor.files) { old, new in
-            selection = Self.follow(selection, from: old, to: new)
-            pushed = Self.follow(pushed, from: old, to: new)
+            selection = Self.openPath(selection, from: old, to: new)
+            pushed = Self.openPath(pushed, from: old, to: new)
         }
+        .onChange(of: browsesAlone) { _, alone in if !alone { pushed = nil } }
     }
+
+    private var browsesAlone: Bool { sizeClass == .compact || dynamicTypeSize.isAccessibilitySize }
 
     /// The layouts: the browser beside the open file, or at the accessibility text sizes and in a narrow window, where
     /// a file's name needs the whole width, the browser alone.
     @ViewBuilder private var files: some View {
-        if sizeClass == .compact || dynamicTypeSize.isAccessibilitySize {
-            FileBrowser(editor: editor, selection: Binding { pushed } set: { pushed = $0 })
+        if browsesAlone {
+            FileBrowser(editor: editor, selection: Binding { pushed } set: { pushed = $0; if let path = $0 { selection = path } })
                 .navigationDestination(item: $pushed) { path in
                     FileDetail(editor: editor, path: path)
+                        // Its own: the browser's is beneath it, where an alert doesn't show.
+                        .noticeAlert(editor)
                         .toolbar {
                             ToolbarItem(placement: .principal) {
                                 if let file = editor.files.file(path) {
@@ -72,9 +75,10 @@ struct BookContentView: View {
         }
     }
 
-    /// Where the file at `path` is in `new`: the same path, or for a reading-order file the same item, or the file that
-    /// took its place in the reading order, as a renamed file does whose item is named after it.
-    static func follow(_ path: String?, from old: BookFiles, to new: BookFiles) -> String? {
+    /// Where the file open at `path` is once the files are `new`: the same path, or for a reading-order file the same
+    /// item, or the file that took its place in the reading order, as a renamed file does whose item is named after it.
+    /// Nil once it is gone.
+    static func openPath(_ path: String?, from old: BookFiles, to new: BookFiles) -> String? {
         guard let path else { return nil }
         if new.contains(path) { return path }
         guard let id = old.file(path)?.spineItem?.item.id else { return nil }
@@ -124,10 +128,6 @@ struct EditorToolbar: ToolbarContent {
 @MainActor enum Device {
     /// A Work's files can be edited here: on iPad, whose screen has room for them, and not on iPhone.
     static var editsContent: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-}
-
-extension BookFiles {
-    func contains(_ path: String) -> Bool { groups.contains { $0.files.contains { $0.path == path } } }
 }
 
 /// The book's files in sections. Reading-order files can be added, renamed, moved and deleted, from each file's
@@ -212,7 +212,7 @@ private struct FileBrowser: View {
 
     /// The file Add puts a new one after: the open reading-order file, or else the last.
     private func addingAfter(_ files: BookFiles) -> BookFiles.File? {
-        let order = files.groups.first { $0.section == .readingOrder }?.files ?? []
+        let order = files.files(in: .readingOrder)
         return order.first { $0.path == selection } ?? order.last
     }
 
@@ -332,7 +332,7 @@ private struct TextFile: View {
                                            description: Text(reason == .notText ? "Its text isn’t in an encoding Tsuzuri reads." : "This part of the EPUB can’t be changed."))
                 } else {
                     MarkupTextView(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
-                                   isEditable: !editor.isSaving)
+                                   isEditable: !editor.isSaving, undoManager: editor.textUndoManager)
                 }
             } else {
                 ProgressView()
@@ -351,9 +351,18 @@ private struct TextFile: View {
 private struct MarkupTextView: UIViewRepresentable {
     @Binding var text: String
     let isEditable: Bool
+    /// The session's: text set from elsewhere, as an undo sets it, would leave steps of the text view's own stale.
+    let undoManager: UndoManager
 
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+    /// A text view whose undo, a shake or a three-finger swipe, is the one given.
+    final class TextView: UITextView {
+        var sessionUndo: UndoManager?
+        override var undoManager: UndoManager? { sessionUndo }
+    }
+
+    func makeUIView(context: Context) -> TextView {
+        let view = TextView()
+        view.sessionUndo = undoManager
         view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
         view.adjustsFontForContentSizeCategory = true
         view.autocapitalizationType = .none
@@ -370,7 +379,7 @@ private struct MarkupTextView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: TextView, context: Context) {
         context.coordinator.text = $text
         // Only text from elsewhere, such as an undo: setting it moves the cursor to the end.
         if view.text != text { view.text = text }
@@ -394,6 +403,20 @@ private struct PictureFile: View {
     @State private var loaded = false
 
     var body: some View {
+        if file.isVector {
+            // UIImage doesn't draw SVG, common for covers in EPUB 3.
+            VectorPicture(svg: editor.contents(of: file.path) ?? Data(), mediaType: file.mediaType)
+                .padding()
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: file.name))
+                .accessibilityAddTraits(.isImage)
+                .accessibilityIdentifier("filePicture")
+        } else {
+            raster
+        }
+    }
+
+    private var raster: some View {
         Group {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit().padding()
@@ -415,9 +438,41 @@ private struct PictureFile: View {
     }
 }
 
-extension BookFiles {
-    func file(_ path: String) -> File? { groups.lazy.flatMap(\.files).first { $0.path == path } }
-    func files(in section: Section) -> [File] { groups.first { $0.section == section }?.files ?? [] }
+/// An SVG picture, drawn by WebKit as an image: an SVG an `<img>` shows runs no script and loads nothing, and the page
+/// around it is allowed nothing but the picture itself.
+private struct VectorPicture: UIViewRepresentable {
+    let svg: Data
+    let mediaType: String
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.shown != svg else { return }
+        context.coordinator.shown = svg
+        view.loadHTMLString(Self.page(svg, mediaType: mediaType), baseURL: nil)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator { var shown: Data? }
+
+    static func page(_ svg: Data, mediaType: String) -> String {
+        """
+        <!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+        <meta name="viewport" content="width=device-width"><style>html,body{margin:0;height:100%}\
+        img{width:100%;height:100%;object-fit:contain}</style>
+        <img alt="" src="data:\(mediaType);base64,\(svg.base64EncodedString())">
+        """
+    }
 }
 
 extension BookFiles.File {
@@ -451,7 +506,29 @@ extension BookFiles.Section {
         case .styles: "Styles"
         case .images: "Pictures"
         case .fonts: "Fonts"
-        case .other: "Other Files"
+        case .other: "Other"
         }
     }
+}
+
+/// The editor's notice as an alert, on a page while it shows: a page another is pushed over shows none, as an alert
+/// there wouldn't show, and the page on top tells of it.
+struct NoticeAlert: ViewModifier {
+    let editor: BookEditor
+    @State private var isCovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { isCovered = false }
+            .onDisappear { isCovered = true }
+            .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !isCovered } set: { if !$0 { editor.notice = nil } }) {
+                Button("OK") {}
+            } message: {
+                Text(verbatim: editor.notice?.explanation ?? "")
+            }
+    }
+}
+
+extension View {
+    func noticeAlert(_ editor: BookEditor) -> some View { modifier(NoticeAlert(editor: editor)) }
 }
