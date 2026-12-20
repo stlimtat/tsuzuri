@@ -29,6 +29,8 @@ public struct BookFiles: Equatable, Sendable {
         public var id: String { path }
         /// The last part of its path.
         public var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+        /// A picture drawn from shapes, SVG, which a browser draws and UIKit can't.
+        public var isVector: Bool { mediaType == "image/svg+xml" }
     }
 
     public struct Group: Hashable, Sendable {
@@ -71,6 +73,20 @@ public struct BookFiles: Equatable, Sendable {
         if case let .malformed(problem, _) = document.package { packageProblem = problem } else { packageProblem = nil }
     }
 
+    /// Whether a file is at `path`.
+    public func contains(_ path: String) -> Bool { file(path) != nil }
+
+    /// The file at `path`.
+    public func file(_ path: String) -> File? { groups.lazy.flatMap(\.files).first { $0.path == path } }
+
+    /// The files of `section`, in the order shown.
+    public func files(in section: Section) -> [File] { groups.first { $0.section == section }?.files ?? [] }
+
+    /// The reading-order file of `spineItem`'s manifest item.
+    public func file(for spineItem: SpineItem) -> File? {
+        files(in: .readingOrder).first { $0.spineItem?.item.id == spineItem.item.id }
+    }
+
     /// The section a file outside the reading order is listed in.
     public static func section(ofMediaType type: String) -> Section {
         if type == "text/css" { return .styles }
@@ -81,7 +97,7 @@ public struct BookFiles: Equatable, Sendable {
 
     static func opening(ofMediaType type: String, isPackage: Bool) -> Opening {
         if isPackage || textTypes.contains(type) { return .text }
-        return type.hasPrefix("image/") ? .picture : .none
+        return section(ofMediaType: type) == .images ? .picture : .none
     }
 
     private static let packageMediaType = "application/oebps-package+xml"

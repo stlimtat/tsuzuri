@@ -54,6 +54,30 @@ import Testing
         #expect(files.groups.dropFirst().flatMap(\.files).allSatisfy { $0.spineItem == nil })
     }
 
+    @Test func aFileIsFoundByItsPathOrItsPlaceInTheReadingOrder() throws {
+        let document = try Fixture.open("epub3-fixed-layout")
+        let files = BookFiles(document)
+        #expect(files.contains("OEBPS/page2.xhtml") && !files.contains("OEBPS/page3.xhtml"))
+        #expect(files.file("OEBPS/image1.png")?.opening == .picture)
+        #expect(files.file("OEBPS/image1.png")?.isVector == false)
+        #expect(files.file("nothing") == nil)
+        #expect(files.files(in: .readingOrder).map(\.name) == ["page1.xhtml", "page2.xhtml"])
+        #expect(files.files(in: .fonts).isEmpty)
+        let second = try #require(document.spine.items.last)
+        #expect(files.file(for: second)?.path == "OEBPS/page2.xhtml")
+    }
+
+    /// Code review #65: an SVG picture opens as a picture that a browser draws.
+    @Test func anSVGIsAVectorPicture() throws {
+        var document = try Fixture.open("epub3-calibre")
+        let opf = String(decoding: try document.contents(of: document.packagePath), as: UTF8.self)
+        try document.replaceContents(of: document.packagePath, with: Data(opf.replacingOccurrences(
+            of: "</manifest>", with: #"<item id="s" href="drawing.svg" media-type="image/svg+xml"/></manifest>"#).utf8))
+        let svg = try #require(BookFiles(document).file("OEBPS/drawing.svg"))
+        #expect(svg.isVector && svg.opening == .picture)
+        #expect(BookFiles(document).file("OEBPS/cover.png")?.isVector == false)
+    }
+
     @Test func aMalformedPackageListsItsLastGoodFilesAndSaysWhere() throws {
         var document = try Fixture.open("epub3-calibre")
         #expect(BookFiles(document).packageProblem == nil)
