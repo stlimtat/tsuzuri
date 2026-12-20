@@ -21,8 +21,10 @@ struct LibraryView: View {
     @State private var newName = ""
     @State private var deleting: Work?
     @State private var viewing: PageFile?
-    /// The book whose details are showing.
-    @State private var viewingBook: Work.ID?
+    /// The pages pushed over the Library: a book's details, and over them its files.
+    @State private var path = NavigationPath()
+    /// The editors of the book Works whose details are pushed, which their files share.
+    @State private var editors = BookEditors()
     @State private var showingSyncDetails = false
     @State private var showingAbout = false
     @State private var choosingEPUBs = false
@@ -41,7 +43,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 switch style {
                 case .grid: grid
@@ -97,7 +99,13 @@ struct LibraryView: View {
             } message: {
                 Text(verbatim: failure ?? "")
             }
-            .navigationDestination(item: $viewingBook) { BookDetailView(id: $0, model: model, lookup: lookup) }
+            .navigationDestination(for: BookDetailView.Page.self) { page in
+                if let editor = editors[page.id] {
+                    BookDetailView(editor: editor, editors: editors, model: model, lookup: lookup)
+                }
+            }
+            // A page popped drops its Work's editor once no page shows the Work.
+            .onChange(of: path.count) { editors.pagesRemain(path.count) }
             .sheet(item: $viewing) { PageSheet(page: $0) }
             .sheet(isPresented: $showingSyncDetails) { SyncDetailsSheet(indicator: model.syncIndicator) }
             .sheet(isPresented: $showingAbout) { AboutSheet() }
@@ -280,7 +288,7 @@ struct LibraryView: View {
     private func opener(for work: Work) -> (() -> Void)? {
         switch work.kind {
         case .book:
-            return work.sources.isEmpty ? nil : { viewingBook = work.id }
+            return work.sources.isEmpty ? nil : { push(.details, of: work.id) }
         case .comic:
             guard !(work.chapters.first?.pages.isEmpty ?? true) else { return nil }
             return {
@@ -294,7 +302,21 @@ struct LibraryView: View {
     }
 
     private func actions(for work: Work) -> WorkActions {
-        WorkActions(rename: { startRenaming(work) }, delete: { deleting = work })
+        let editsContent = work.kind == .book && !work.sources.isEmpty && Device.editsContent
+        return WorkActions(rename: { startRenaming(work) }, delete: { deleting = work },
+                           // Pushed together, so going back from the files shows the details.
+                           editContent: editsContent ? { push(.details, .content, of: work.id) } : nil)
+    }
+
+    /// Pushes `pages` of the book Work `id`, its details with a fresh editor.
+    private func push(_ pages: BookDetailView.PageKind..., of id: Work.ID) {
+        editors.open(BookEditor(id, in: model), pages: pages.count)
+        for page in pages {
+            switch page {
+            case .details: path.append(BookDetailView.Page(id: id))
+            case .content: path.append(BookDetailView.ContentPage(id: id))
+            }
+        }
     }
 
     private func startRenaming(_ work: Work) {
@@ -325,8 +347,13 @@ struct LibraryView: View {
 struct WorkActions {
     let rename: () -> Void
     let delete: () -> Void
+    /// Opens a book Work's files, on iPad.
+    var editContent: (() -> Void)?
 
     @ViewBuilder var buttons: some View {
+        if let editContent {
+            Button("Edit Content", systemImage: "doc.text", action: editContent)
+        }
         Button("Rename", systemImage: "pencil", action: rename)
         Button("Delete", systemImage: "trash", role: .destructive, action: delete)
     }

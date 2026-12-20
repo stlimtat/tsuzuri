@@ -32,7 +32,7 @@ final class BookEditor {
     /// A newer version waits while there are unsaved edits, which a save writes beside it.
     var isBehindWithEdits: Bool { newerVersion != nil && hasUnsavedChanges }
 
-    private let id: Work.ID
+    let id: Work.ID
     private let library: LibraryModel
     /// The Work as the session's EPUB was opened or last saved.
     private var work: Work?
@@ -85,6 +85,90 @@ final class BookEditor {
     func redo() {
         guard !isSaving else { return }
         changeSession { $0.redo() }
+    }
+
+    /// The undo of a file's text view, a shake or a three-finger swipe: the session's, so the text registers no steps of
+    /// its own that would disagree with it.
+    @ObservationIgnored private(set) lazy var textUndoManager: UndoManager = SessionUndoManager(editor: self)
+
+    // MARK: Files
+
+    /// The book's files as the file browser lists them.
+    var files: BookFiles { session.map { BookFiles($0.document) } ?? .empty }
+
+    func fileHasUnsavedChanges(_ path: String) -> Bool { session?.fileHasUnsavedChanges(path) ?? false }
+
+    /// Opens the file at `path` for editing, if it isn't, and returns it; nil when the book has no such file.
+    @discardableResult
+    func openText(_ path: String) -> TextBuffer? { session?.buffer(path) }
+
+    /// The file at `path` as shown, once `openText` opened it; nil before, without opening it.
+    func openedText(_ path: String) -> TextBuffer? { session?.isOpen(path) == true ? session?.buffer(path) : nil }
+
+    /// Shows `text` as the file's; it becomes an undo step once typing pauses.
+    func type(_ text: String, in path: String) {
+        guard !isSaving else { return }
+        changeSession { $0.type(text, in: path) }
+    }
+
+    /// The bytes of the file at `path` in the book as edited.
+    func contents(of path: String) -> Data? { try? session?.document.contents(of: path) }
+
+    /// Adds a blank file after `file` in the reading order, as one undo step. Returns it, or nil when the book refuses,
+    /// and then `notice` says why.
+    func addFile(after file: BookFiles.File) -> BookFiles.File? {
+        changeFiles(file) { document, item throws(EPUBError) in try document.addSpineItem(after: item) }
+    }
+
+    /// Renames `file` to `name` without the spaces around it, its extension kept, as one undo step. Returns it renamed, or nil when the book refuses,
+    /// and then `notice` says why.
+    func renameFile(_ file: BookFiles.File, to name: String) -> BookFiles.File? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return changeFiles(file) { document, item throws(EPUBError) in try document.renameSpineItem(item, to: name) }
+    }
+
+    /// Moves `file` to `position` in the reading order, counted without it, as one undo step.
+    func moveFile(_ file: BookFiles.File, to position: Int) {
+        _ = changeFiles(file) { document, item throws(EPUBError) in
+            try document.moveSpineItem(item, to: position)
+            return item
+        }
+    }
+
+    /// How many links in other files deleting `file` would break; nil when it can't be deleted, and then `notice` says
+    /// why.
+    func linksBrokenByDeleting(_ file: BookFiles.File) -> Int? {
+        guard let session, let item = file.spineItem, !isSaving else { return nil }
+        do throws(EPUBError) {
+            return try session.linksBrokenByDeleting(item).count
+        } catch {
+            notice = .fileNotChanged(FileRefusal(error))
+            return nil
+        }
+    }
+
+    /// Deletes `file` from the book, as one undo step.
+    func deleteFile(_ file: BookFiles.File) {
+        _ = changeFiles(file) { document, item throws(EPUBError) in
+            try document.deleteSpineItem(item)
+            return item
+        }
+    }
+
+    /// Makes one file operation on the reading-order file `file`, unless a save is under way. Returns the file the
+    /// operation gives back as the browser now lists it, or nil when the book refused, and then `notice` says why.
+    private func changeFiles(_ file: BookFiles.File,
+                             _ operation: (inout EPUBDocument, SpineItem) throws(EPUBError) -> SpineItem) -> BookFiles.File? {
+        guard let item = file.spineItem, !isSaving else { return nil }
+        var result: SpineItem?
+        changeSession { session in
+            do throws(EPUBError) {
+                result = try session.change { document throws(EPUBError) in try operation(&document, item) }
+            } catch {
+                notice = .fileNotChanged(FileRefusal(error))
+            }
+        }
+        return result.flatMap { files.file(for: $0) }
     }
 
     // MARK: ISBNs
@@ -356,4 +440,20 @@ final class BookEditor {
         toldOfNewerVersion = false
         state = .editing
     }
+}
+
+/// An undo manager whose undo and redo are the editor's, and which takes no steps registered with it.
+private final class SessionUndoManager: UndoManager {
+    private weak var editor: BookEditor?
+
+    @MainActor init(editor: BookEditor) {
+        self.editor = editor
+        super.init()
+        disableUndoRegistration()
+    }
+
+    override var canUndo: Bool { MainActor.assumeIsolated { editor?.canUndo ?? false } }
+    override var canRedo: Bool { MainActor.assumeIsolated { editor?.canRedo ?? false } }
+    override func undo() { MainActor.assumeIsolated { editor?.undo() } }
+    override func redo() { MainActor.assumeIsolated { editor?.redo() } }
 }

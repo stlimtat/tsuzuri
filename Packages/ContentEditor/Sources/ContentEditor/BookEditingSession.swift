@@ -209,6 +209,20 @@ public final class BookEditingSession {
         return result
     }
 
+    /// The links in other files that deleting `item` would leave pointing at nothing, with typing committed first so
+    /// they are counted in the text as shown. Nothing is deleted. Throws what the delete would.
+    public func linksBrokenByDeleting(_ item: SpineItem) throws(EPUBError) -> [BrokenLink] {
+        commitTyping()
+        var probe = state.document
+        return try probe.deleteSpineItem(item)
+    }
+
+    /// The file at `path` has typing not yet committed, or differs from the saved book, as a file added or renamed since
+    /// it was saved does.
+    public func fileHasUnsavedChanges(_ path: String) -> Bool {
+        state.buffers[path]?.hasUncommittedText == true || !state.document.contentsMatch(of: path, in: saved.document)
+    }
+
     // MARK: Text
 
     /// The file at `path` open for editing, opening it if it isn't. Nil when the book has no such file.
@@ -219,6 +233,9 @@ public final class BookEditingSession {
         state.buffers[path] = buffer
         return buffer
     }
+
+    /// The file at `path` is open for editing, so `buffer` returns it without opening it.
+    public func isOpen(_ path: String) -> Bool { state.buffers[path] != nil }
 
     /// Shows `text` as the file's, and commits it as a step once typing has paused for `typingPause`.
     public func type(_ text: String, in path: String) {

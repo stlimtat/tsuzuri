@@ -521,6 +521,204 @@ final class LibraryFlowTests: XCTestCase {
         try auditMetadataEditor(sections: ["isbnField"])
     }
 
+    // MARK: - A book's content, on iPad
+
+    func testEditContentIsOnlyOnIPad() throws {
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        closeImport()
+        XCTAssertTrue(waitForRow(named: "The Sign of the Four"))
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        // From the Library first, before any Work was opened since launch (QA #65).
+        XCTAssertEqual(openContextMenu().buttons["Edit Content"].exists, isPad, "The context menu offers it only on iPad")
+        if isPad {
+            app.buttons["Edit Content"].tap()
+            XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout), "Edit Content didn't open the files")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout), "Back from the files isn't the details")
+        } else {
+            app.buttons["Rename"].firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 0, dy: -200)).tap()
+            workRow.tap()
+            XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
+        }
+        XCTAssertTrue(scroll(to: "shareWork").exists)
+        XCTAssertEqual(element("editContent").exists, isPad, "Edit Content shows only on iPad")
+    }
+
+    /// QA #65: each Edit Content from the Library edits that Work, with the details beneath it.
+    func testEditContentFromTheLibraryEditsThatWorkWithItsDetails() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub", "epub2-reflowable.epub"])
+        XCTAssertTrue(emptyLibrary.waitForExistence(timeout: Self.timeout))
+        app.buttons["emptyLibraryImport"].tap()
+        XCTAssertTrue(eventually { self.importSummary.exists && self.importSummary.label.contains("Import Finished") })
+        closeImport()
+        editContentFromMenu(of: "The Sign of the Four")
+        XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        leaveBook()
+
+        editContentFromMenu(of: "A Study in Scarlet")
+        XCTAssertTrue(fileRow("toc.ncx").waitForExistence(timeout: Self.timeout), "Another Work's files opened")
+        XCTAssertTrue(fileRow("cover.xhtml").exists, "Another Work's files opened")
+        XCTAssertFalse(fileRow("nav.xhtml").exists, "Another Work's files opened")
+        app.buttons["addFile"].tap()
+        XCTAssertTrue(fileRow("untitled.xhtml").waitForExistence(timeout: Self.timeout))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(app.buttons["undoEdit"].isEnabled, "The details don't have the files' edit")
+        XCTAssertTrue(app.buttons["saveMetadata"].isEnabled, "The details don't have the files' edit")
+    }
+
+    func testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        XCTAssertEqual(readingOrder, ["chapter.xhtml"])
+        for section in ["Reading Order", "Styles", "Pictures", "Fonts", "Other"] {
+            XCTAssertTrue(app.staticTexts[section].exists, "No \(section) section")
+        }
+
+        app.buttons["addFile"].tap()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "untitled.xhtml"] }, "\(readingOrder)")
+        XCTAssertEqual(fileRow("untitled.xhtml").value as? String, "Unsaved changes")
+        undo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml"] }, "Add didn't undo as one step")
+        redo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "untitled.xhtml"] })
+
+        // A new file stays open through its rename, though its item is named after it.
+        fileRow("untitled.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(text.waitForExistence(timeout: Self.timeout))
+        fileAction("Rename", on: "untitled.xhtml")
+        let alert = app.alerts["Rename File"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        clear(alert.textFields.firstMatch)
+        alert.textFields.firstMatch.typeText("notes")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "\(readingOrder)")
+        XCTAssertTrue(text.exists, "The renamed file closed")
+        undo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "untitled.xhtml"] }, "Rename didn't undo")
+        redo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] })
+
+        // Dragged above the first file.
+        fileRow("notes.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 1.5, thenDragTo: fileRow("chapter.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "The drag didn't move it: \(readingOrder)")
+        undo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The move didn't undo")
+        fileAction("Move Up", on: "notes.xhtml")
+        XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "Move Up didn't move it")
+        undo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] })
+
+        // Links to a file are counted before it goes.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        text.tap()
+        text.typeKey("a", modifierFlags: .command)
+        text.typeText(#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
+                      + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
+        fileAction("Delete", on: "notes.xhtml")
+        XCTAssertTrue(app.staticTexts["Delete “notes.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "2 links in other files")).firstMatch.exists,
+                      "The confirmation doesn't count the links")
+        // On iPad the confirmation is a popover, which a tap outside cancels.
+        app.otherElements["PopoverDismissRegion"].firstMatch.tap()
+        XCTAssertTrue(eventually { !self.app.staticTexts["Delete “notes.xhtml”?"].exists }, "The confirmation stayed")
+        XCTAssertEqual(readingOrder, ["chapter.xhtml", "notes.xhtml"], "Cancelling deleted it")
+
+        fileAction("Delete", on: "chapter.xhtml")
+        XCTAssertTrue(app.staticTexts["Delete “chapter.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "No links in other files")).firstMatch.exists,
+                      "The confirmation doesn't count the links")
+        app.buttons.matching(identifier: "Delete").element(boundBy: 0).tap()
+        XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml"] }, "\(readingOrder)")
+        undo()
+        XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The delete didn't undo")
+    }
+
+    func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("cover.png").tap()
+        XCTAssertTrue(element("filePicture").waitForExistence(timeout: Self.timeout), "The picture didn't open")
+        XCTAssertFalse(element("fileText").exists, "A picture opened as text")
+
+        // A style sheet, so wherever the cursor lands the typing leaves nothing that stops a save.
+        fileRow("style.css").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(text.waitForExistence(timeout: Self.timeout), "The file didn't open")
+        XCTAssertNotEqual(fileRow("style.css").value as? String, "Unsaved changes")
+        text.tap()
+        // Typed as it is: markup breaks when quotes turn curly or two hyphens a dash (QA #65).
+        text.typeText(" /* \"a\" -- 'b' */")
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains(" /* \"a\" -- 'b' */") }, "\(text.value ?? "")")
+        XCTAssertTrue(eventually { self.fileRow("style.css").value as? String == "Unsaved changes" }, "No mark")
+        XCTAssertNotEqual(fileRow("chapter.xhtml").value as? String, "Unsaved changes")
+        saveAndWait()
+        XCTAssertTrue(eventually { self.fileRow("style.css").value as? String != "Unsaved changes" }, "Still marked")
+
+        // An open file stays open through a rename and its undo.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        fileAction("Rename", on: "chapter.xhtml")
+        let alert = app.alerts["Rename File"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout))
+        clear(alert.textFields.firstMatch)
+        alert.textFields.firstMatch.typeText("opening")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(fileRow("opening.xhtml").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(text.exists, "The renamed file closed")
+        undo()
+        XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
+        XCTAssertTrue(text.exists, "The file closed when its rename was undone")
+
+        // What refuses a file operation is told on this page.
+        fileAction("Delete", on: "chapter.xhtml")
+        XCTAssertTrue(app.alerts["The File Can’t Be Changed"].waitForExistence(timeout: Self.timeout), "No reason given")
+        app.alerts.buttons["OK"].tap()
+    }
+
+    func testTheFilesPassTheAccessibilityAudit() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(app.textViews["fileText"].waitForExistence(timeout: Self.timeout))
+        try audit()
+    }
+
+    func testTheFilesPassTheAccessibilityAuditAtTheLargestTextSize() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"],
+                        arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        openContent("The Sign of the Four")
+        // A forced text size stays as it is through an audit, so whether text scales is judged above.
+        try audit(.all.subtracting(.dynamicType))
+        // At these sizes a file opens on a page of its own.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(app.textViews["fileText"].waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(app.buttons["addFile"].isHittable, "The files are still beside the open one")
+        // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
+        // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
+
+        // A save this file's mistake blocks is told on its page (code review #65).
+        let text = app.textViews["fileText"]
+        text.tap()
+        text.typeText("<")
+        XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        saveMetadata.tap()
+        XCTAssertTrue(app.alerts["This Work Can’t Be Saved Yet"].waitForExistence(timeout: Self.timeout), "No reason given")
+    }
+
     // MARK: - Finding metadata
 
     /// What a lookup of `epub2-reflowable.epub`'s ISBN finds: Open Library's recorded record, its work and a cover.
@@ -1097,11 +1295,49 @@ final class LibraryFlowTests: XCTestCase {
         return condition()
     }
 
+    /// Opens the imported book's details, then its files.
+    private func openContent(_ name: String) {
+        openImportedBook(name)
+        scroll(to: "editContent").tap()
+        XCTAssertTrue(app.buttons["addFile"].waitForExistence(timeout: Self.timeout), "The files never appeared")
+        // Done pushing: an audit or a drag while the details still slide away judges both pages.
+        XCTAssertTrue(eventually { !self.app.navigationBars["Details"].exists }, "The details never left")
+    }
+
+    private func fileRow(_ name: String) -> XCUIElement { element("file-\(name)") }
+
+    /// The reading order's files from the top of the screen down: the files above the Styles section.
+    private var readingOrder: [String] {
+        let styles = app.staticTexts["Styles"].frame.minY
+        return app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "file-"))
+            .allElementsBoundByIndex.filter { $0.exists && $0.frame.minY < styles }
+            .sorted { $0.frame.minY < $1.frame.minY }.map { String($0.identifier.dropFirst("file-".count)) }
+    }
+
+    /// Chooses `action` from the file's actions menu.
+    private func fileAction(_ action: String, on name: String) {
+        app.buttons["fileActions-\(name)"].tap()
+        let button = app.buttons[action]
+        XCTAssertTrue(button.waitForExistence(timeout: Self.timeout), "No \(action) in \(name)'s menu")
+        button.tap()
+    }
+
+    private func undo() { app.buttons["undoEdit"].tap() }
+    private func redo() { app.buttons["redoEdit"].tap() }
+
     /// Taps the first Work's actions button and returns the app, once its menu is showing.
     private func openActionsMenu() -> XCUIApplication {
         app.buttons["workActions"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: Self.timeout), "No actions menu")
         return app
+    }
+
+    /// Chooses Edit Content in the context menu of the Work named `name`.
+    private func editContentFromMenu(of name: String) {
+        work(named: name).press(forDuration: 1.2)
+        let edit = app.buttons["Edit Content"]
+        XCTAssertTrue(edit.waitForExistence(timeout: Self.timeout), "No Edit Content in the menu")
+        edit.tap()
     }
 
     /// Long-presses the first Work and returns the app, once the context menu is showing.

@@ -42,6 +42,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/ui-test.sh
 
+  ui-ipad:
+    name: UI flow tests (iPad Simulator)
+    runs-on: macos-26
+    # A Work's content is edited on iPad only, so its flows run there; the rest of the suite runs on iPhone above.
+    # Unverified on the hosted runner like the iPhone job, so it reports without blocking.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: >-
+          UI_TEST_RUN_ALL_LISTED=1 scripts/ui-test.sh "iPad Air 11-inch (M4)"
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testEditContentIsOnlyOnIPad
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testEditContentFromTheLibraryEditsThatWorkWithItsDetails
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testTheFilesPassTheAccessibilityAudit
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testTheFilesPassTheAccessibilityAuditAtTheLargestTextSize
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest

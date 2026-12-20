@@ -30,6 +30,10 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case notShared
     /// The version from another device that a save keeps as a conflict copy is in iCloud but couldn't be downloaded.
     case otherVersionUnavailable
+    /// A file in the reading order couldn't be added, renamed, moved or deleted.
+    case fileNotChanged(FileRefusal)
+    /// The edits would make a book reading systems reject, here the first reason. Nothing was saved.
+    case saveBlocked(SaveProblem)
 
     /// Why EPUBCore refused a metadata edit.
     init(refusal error: EPUBError) {
@@ -69,6 +73,11 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
             String(localized: "Tsuzuri couldn’t make a copy of this Work to share. Make sure this device has enough free storage, then try again.")
         case .otherVersionUnavailable:
             String(localized: "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.")
+        case .fileNotChanged(let refusal):
+            refusal.explanation
+        case .saveBlocked(let problem):
+            // The parser's messages lack a full stop.
+            String(localized: "\(problem.path) has a mistake on line \(problem.line): \(problem.endedMessage) Fix it, then save.")
         }
     }
 
@@ -76,11 +85,68 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         switch self {
         case .changedElsewhere: String(localized: "This Work Changed on Another Device")
         case .deleted: String(localized: "Not in Your Library")
+        case .fileNotChanged: String(localized: "The File Can’t Be Changed")
+        case .saveBlocked: String(localized: "This Work Can’t Be Saved Yet")
         default: String(localized: "Something went wrong")
         }
     }
 
     var errorDescription: String? { explanation }
+}
+
+extension SaveProblem {
+    /// The message, ending as a sentence does.
+    var endedMessage: String {
+        let message = self.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return message.hasSuffix(".") ? message : message + "."
+    }
+}
+
+/// Why a file in the reading order couldn't be added, renamed, moved or deleted.
+enum FileRefusal: Equatable, Sendable {
+    case nameEmpty
+    case nameTooLong
+    case nameEndsWithDot
+    case nameHasCharacter(Swift.Character)
+    /// Another file in the same folder has the name, letter case aside.
+    case nameTaken
+    /// The package document doesn't read as one, so nothing that rewrites it can run.
+    case packageBroken(line: Int)
+    case lastFile
+    /// The file holds the table of contents.
+    case tableOfContents
+    /// What the user can't put right, such as a file the reading order no longer holds.
+    case other
+
+    init(_ error: EPUBError) {
+        switch error {
+        case .invalidFileName(.empty): self = .nameEmpty
+        case .invalidFileName(.tooLong): self = .nameTooLong
+        case .invalidFileName(.endsWithDot): self = .nameEndsWithDot
+        case .invalidFileName(.disallowedCharacter(let character)): self = .nameHasCharacter(character)
+        case .invalidFileName(.taken): self = .nameTaken
+        case .packageMalformed(let line, _): self = .packageBroken(line: line)
+        case .lastSpineItem: self = .lastFile
+        case .navigationDocument: self = .tableOfContents
+        default: self = .other
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .nameEmpty: String(localized: "A file needs a name.")
+        case .nameTooLong: String(localized: "That name is too long. Choose a shorter one.")
+        case .nameEndsWithDot: String(localized: "A file’s name can’t end with a dot.")
+        case .nameHasCharacter(let character):
+            String(localized: "A file’s name can’t contain “\(character.description)”.")
+        case .nameTaken: String(localized: "Another file in this folder has that name. Choose another one.")
+        case .packageBroken(let line):
+            String(localized: "The package document has a mistake on line \(line). Fix it before you add, rename, move or delete files.")
+        case .lastFile: String(localized: "The reading order needs at least one file, so its last file can’t be deleted.")
+        case .tableOfContents: String(localized: "This file holds the table of contents, so it can’t be deleted.")
+        case .other: String(localized: "Tsuzuri couldn’t change this file.")
+        }
+    }
 }
 
 /// Opens a book Work's EPUB from the Library and writes it back: files in the Library are immutable, so a save stores
@@ -166,6 +232,7 @@ enum BookFile {
             saved = OpenBook(work: work, document: document)
         } catch {
             await removeUnnamed(added, in: store)
+            if case EPUBError.saveBlocked(let problems) = error, let first = problems.first { throw .saveBlocked(first) }
             throw error as? BookProblem ?? .notSaved
         }
 

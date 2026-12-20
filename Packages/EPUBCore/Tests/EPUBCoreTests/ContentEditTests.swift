@@ -517,6 +517,57 @@ import Testing
         }
     }
 
+    // MARK: Comparing values
+
+    @Test(arguments: Fixtures.books)
+    func anEntryMatchesAnEarlierValueUntilItsBytesChange(_ name: String) throws {
+        let opened = try Fixtures.open(name)
+        let path = try firstFile(opened)
+        var edited = opened
+        for entry in opened.entries { #expect(edited.contentsMatch(of: entry, in: opened), "\(entry)") }
+
+        try edited.replaceContents(of: path, with: Self.file)
+        #expect(!edited.contentsMatch(of: path, in: opened) && !opened.contentsMatch(of: path, in: edited))
+        for entry in opened.entries where entry != path { #expect(edited.contentsMatch(of: entry, in: opened), "\(entry)") }
+
+        try edited.replaceContents(of: path, with: opened.contents(of: path))
+        #expect(edited.contentsMatch(of: path, in: opened), "The same bytes again")
+    }
+
+    @Test func aMetadataEditChangesThePackageDocument() throws {
+        let opened = try Fixtures.open("epub3-reflowable")
+        var edited = opened
+        var metadata = edited.metadata
+        metadata.title = "Another Name"
+        try edited.replaceMetadata(with: metadata)
+        #expect(!edited.contentsMatch(of: edited.packagePath, in: opened))
+    }
+
+    @Test func anEntryOnlyOneValueHasDoesNotMatch() throws {
+        let opened = try Fixtures.open("epub3-reflowable")
+        var edited = opened
+        let added = try edited.addSpineItem(after: try #require(edited.spine.items.first))
+        let path = try #require(added.item.path)
+        #expect(!edited.contentsMatch(of: path, in: opened) && !opened.contentsMatch(of: path, in: edited))
+        #expect(opened.contentsMatch(of: "nothing.xhtml", in: edited), "Neither has it")
+
+        var renamed = opened
+        let first = try #require(renamed.spine.items.first)
+        let old = try #require(first.item.path)
+        let new = try #require(try renamed.renameSpineItem(first, to: "renamed").item.path)
+        #expect(!renamed.contentsMatch(of: new, in: opened) && !renamed.contentsMatch(of: old, in: opened))
+    }
+
+    @Test func valuesFromDifferentFilesMatchByBytes() throws {
+        let opened = try Fixtures.open("epub3-reflowable")
+        let copy = try EPUBDocument(contentsOf: save(opened))
+        let path = try firstFile(opened)
+        #expect(copy.contentsMatch(of: path, in: opened))
+        var edited = copy
+        try edited.replaceContents(of: path, with: Self.file)
+        #expect(!edited.contentsMatch(of: path, in: opened))
+    }
+
     // MARK: Helpers
 
     /// A minimal EPUB 3 whose reading order is `files`, in name order, each with the given markup. The manifest also
