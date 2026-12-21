@@ -607,9 +607,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] })
 
         // Dragged above the first file.
-        fileRow("notes.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 1.5, thenDragTo: fileRow("chapter.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
-                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        drag("notes.xhtml", above: "chapter.xhtml")
         XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "The drag didn't move it: \(readingOrder)")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The move didn't undo")
@@ -621,10 +619,8 @@ final class LibraryFlowTests: XCTestCase {
         // Links to a file are counted before it goes.
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
-        text.tap()
-        text.typeKey("a", modifierFlags: .command)
-        text.typeText(#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
-                      + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
+        replaceText(of: text, with: #"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
+                    + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
         fileAction("Delete", on: "notes.xhtml")
         XCTAssertTrue(app.staticTexts["Delete “notes.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "2 links in other files")).firstMatch.exists,
@@ -657,10 +653,8 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        text.tap()
-        text.typeKey("a", modifierFlags: .command)
-        text.typeText(#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#)
-        XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: Self.timeout), "Typing isn't in the preview")
+        replaceText(of: text, with: #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#)
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
 
         text.typeText("<")
         let paused = element("previewPaused")
@@ -1361,6 +1355,34 @@ final class LibraryFlowTests: XCTestCase {
         return app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "file-"))
             .allElementsBoundByIndex.filter { $0.exists && $0.frame.minY < styles }
             .sorted { $0.frame.minY < $1.frame.minY }.map { String($0.identifier.dropFirst("file-".count)) }
+    }
+
+    /// Types `new` in place of all of a file's text. A busy machine can lose the ⌘A, which leaves `new` in the middle of
+    /// the old text, so what's there is checked and, if need be, replaced again.
+    private func replaceText(of text: XCUIElement, with new: String) {
+        text.tap()
+        for _ in 0..<3 {
+            text.typeKey("a", modifierFlags: .command)
+            text.typeText(new)
+            if eventually({ text.value as? String == new }) { return }
+        }
+        XCTFail("The text wasn't replaced: \(text.value ?? "")")
+    }
+
+    /// Drags one reading-order file above another. The long press that lifts a file opens its context menu too, and a
+    /// busy machine can miss a short, quick move and leave the menu open. So the move is slow and held at its end, and
+    /// when the menu is still there, it's closed and the file dragged again.
+    private func drag(_ name: String, above other: String) {
+        let menuItem = app.buttons["Add File After"]
+        for _ in 0..<3 {
+            fileRow(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 1, thenDragTo: fileRow(other).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
+                       withVelocity: 40, thenHoldForDuration: 1.5)
+            guard menuItem.exists else { return }
+            // Beside the menu, over the text: a tap there only closes it.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.9)).tap()
+            XCTAssertTrue(eventually { !menuItem.exists }, "The context menu stayed")
+        }
     }
 
     /// Chooses `action` from the file's actions menu.
