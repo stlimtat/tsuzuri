@@ -401,20 +401,21 @@ private struct TextFile: View {
 }
 
 /// The live preview of the file open at `path`, with word of a pause while the markup is broken, naming the file when
-/// it isn't the one open; or, for a stylesheet nothing shown uses, why there's none.
+/// it isn't the one open; and, for a stylesheet no page shown uses, word of why its edits don't show.
 private struct PreviewPane: View {
     let preview: BookPreview
     let path: String
 
     var body: some View {
-        if preview.stylesheetIsUnused {
-            ContentUnavailableView("No Preview", systemImage: "paintbrush",
-                                   description: Text("No file in the reading order uses this stylesheet."))
+        if preview.stylesheetIsUnused, preview.page == nil {
+            ContentUnavailableView("No Preview", systemImage: "paintbrush", description: Text(Self.unused))
                 .accessibilityIdentifier("filePreview")
         } else {
             webView
         }
     }
+
+    private static let unused: LocalizedStringKey = "No file in the reading order uses this stylesheet."
 
     private var webView: some View {
         PreviewWebView(webView: preview.webView)
@@ -429,14 +430,26 @@ private struct PreviewPane: View {
                             Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line)")
                         }
                     }
-                        .font(.callout)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(8)
-                        .accessibilityIdentifier("previewPaused")
+                    .modifier(Note())
+                    .accessibilityIdentifier("previewPaused")
+                } else if preview.stylesheetIsUnused {
+                    Text(Self.unused)
+                        .modifier(Note())
+                        .accessibilityIdentifier("previewUnused")
                 }
             }
+    }
+
+    /// A word laid over the top of the preview.
+    private struct Note: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .padding(8)
+        }
     }
 }
 

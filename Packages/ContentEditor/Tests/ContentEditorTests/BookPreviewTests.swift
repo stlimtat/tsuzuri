@@ -196,8 +196,15 @@ import WebKit
         #expect(preview.page == nil)
 
         preview.show(Self.chapter)
+        #expect(!preview.stylesheetIsUnused, "Still said once another file is open")
         await preview.refresh()
         #expect(!preview.stylesheetIsUnused)
+
+        // With a page shown that doesn't use it, the page stays and the preview still says so.
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.page == Self.chapter)
+        #expect(preview.stylesheetIsUnused, "A page that doesn't use the stylesheet was shown without a word")
     }
 
     @Test func aStylesheetOpenedFirstOnABrokenPageIsPausedNotUnused() async throws {
@@ -257,6 +264,15 @@ import WebKit
         #expect(try await evaluate(preview, "return window.tsuzuriMark ?? null") as? Int == 1, "The page loaded again")
         let top = try await evaluate(preview, "return document.getElementById('p150').getBoundingClientRect().top") as? Double
         #expect(abs(try #require(top)) < 1, "The anchor isn't at the top: \(top ?? .nan)")
+
+        // A move to an anchor that reaches the navigation check, not the page's own link, is let through too.
+        var anchored = try #require(URLComponents(url: preview.url(of: Self.chapter), resolvingAgainstBaseURL: false))
+        anchored.fragment = "p100"
+        preview.webView.load(URLRequest(url: try #require(anchored.url)))
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await evaluate(preview, "return window.tsuzuriMark ?? null") as? Int == 1, "The page loaded again")
+        let moved = try await evaluate(preview, "return document.getElementById('p100').getBoundingClientRect().top") as? Double
+        #expect(abs(try #require(moved)) < 1, "The anchor isn't at the top: \(moved ?? .nan)")
     }
 
     // MARK: What it serves

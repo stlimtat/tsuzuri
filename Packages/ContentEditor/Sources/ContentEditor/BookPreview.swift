@@ -39,7 +39,8 @@ public final class BookPreview {
     /// The page whose markup isn't well-formed and the line of its first problem, while the preview keeps its last good
     /// render. Nil when the markup is well-formed.
     public private(set) var pause: Pause?
-    /// The stylesheet open is used by no reading-order file, and no page was shown before: there's nothing to show it on.
+    /// The stylesheet open is used by no page that can show it: no reading-order file, nor the page shown last, which
+    /// stays shown without its edits.
     public private(set) var stylesheetIsUnused = false
 
     /// Why the preview keeps its last render: the first problem in a page's markup.
@@ -50,10 +51,10 @@ public final class BookPreview {
     }
 
     /// The files a preview shows: a page, or a stylesheet on a page that uses it. Other files have none.
-    public enum Kind: Sendable {
+    enum Kind {
         case page, stylesheet
 
-        public init?(mediaType: String) {
+        init?(mediaType: String) {
             switch mediaType {
             case "application/xhtml+xml": self = .page
             case "text/css": self = .stylesheet
@@ -110,7 +111,7 @@ public final class BookPreview {
 
     /// The file open in the editor is `path`; the next refresh shows its page.
     public func show(_ path: String) {
-        if path != open { cursorLine = 1 }
+        if path != open { (cursorLine, stylesheetIsUnused) = (1, false) }
         open = path
     }
 
@@ -119,7 +120,9 @@ public final class BookPreview {
     public func refresh() async {
         session.commitTyping()
         let shown = open.flatMap(pageShowing)
-        stylesheetIsUnused = shown == nil && open.flatMap(kind(of:)) == .stylesheet
+        stylesheetIsUnused = open.map { open in
+            kind(of: open) == .stylesheet && !(shown.map { session.document.file($0, linksTo: open) } ?? false)
+        } ?? false
         guard let shown, let bytes = bytes(of: shown) else { return }
         switch PreviewCopy.lineNumbered(bytes, at: shown) {
         case let .notWellFormed(problem):
@@ -173,10 +176,7 @@ public final class BookPreview {
     }
 
     private func isPage(_ url: URL) -> Bool {
-        guard let page else { return false }
-        var target = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        target?.fragment = nil
-        return target?.url == self.url(of: page)
+        page.map { url == self.url(of: $0) } ?? false
     }
 
     private func installRules() async {
@@ -246,8 +246,8 @@ public final class BookPreview {
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }
 
-/// Lets the web view load the page when the preview asks and move within it, and tells when that load ends. The page
-/// loading itself again, as a refresh in its markup does, is cancelled.
+/// Lets the web view load the page when the preview asks, and tells when that load ends. Any other navigation, the page
+/// loading itself again as a refresh in its markup does included, is cancelled.
 @MainActor private final class NavigationGate: NSObject, WKNavigationDelegate {
     var allowed: @MainActor (URL) -> Bool = { _ in false }
     /// The preview asked for a load that hasn't yet been allowed.
@@ -272,19 +272,10 @@ public final class BookPreview {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.targetFrame?.isMainFrame == true, let url = action.request.url, allowed(url) else { return .cancel }
-        if asked {
-            asked = false
-            return .allow
-        }
-        // Otherwise only a move to an anchor of the page shown.
-        return url.fragment != nil && webView.url.map { Self.withoutFragment($0) == Self.withoutFragment(url) } == true
-            ? .allow : .cancel
-    }
-
-    private static func withoutFragment(_ url: URL) -> URL? {
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        components?.fragment = nil
-        return components?.url
+        // A move to an anchor within the page doesn't come here: WebKit makes it without asking.
+        guard asked else { return .cancel }
+        asked = false
+        return .allow
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(navigation) }

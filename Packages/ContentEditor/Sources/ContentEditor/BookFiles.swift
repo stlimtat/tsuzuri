@@ -33,9 +33,7 @@ public struct BookFiles: Equatable, Sendable {
         public var isVector: Bool { mediaType == "image/svg+xml" }
         /// The preview shows it: an XHTML file as itself, a stylesheet on a page that uses it. The package document and
         /// the NCX have none.
-        public var hasPreview: Bool { previewKind != nil }
-        /// How the preview shows it, if it does.
-        public var previewKind: BookPreview.Kind? { BookPreview.Kind(mediaType: mediaType) }
+        public var hasPreview: Bool { BookPreview.Kind(mediaType: mediaType) != nil }
     }
 
     public struct Group: Hashable, Sendable {

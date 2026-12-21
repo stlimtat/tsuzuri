@@ -228,7 +228,7 @@
     "No Comics": {},
     "No Cover": {},
     "No file in the reading order uses this stylesheet.": {
-      "comment": "Why a stylesheet open in the editor has no preview."
+      "comment": "Why the edits to the stylesheet open in the editor do not show in the preview."
     },
     "No File Open": {},
     "No Match": {},
