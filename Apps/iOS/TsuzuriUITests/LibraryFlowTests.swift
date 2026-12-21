@@ -1143,18 +1143,27 @@ final class LibraryFlowTests: XCTestCase {
         return element
     }
 
+    /// Taps the field until it has the keyboard: a tap made while the form still settles from a scroll only stops it.
+    private func focus(_ field: XCUIElement, at offset: CGVector) {
+        for _ in 0..<3 {
+            field.coordinate(withNormalizedOffset: offset).tap()
+            if eventually(timeout: 5, { field.value(forKey: "hasKeyboardFocus") as? Bool == true }) { return }
+        }
+        XCTFail("\(field.identifier) never took the keyboard")
+    }
+
     private func replaceText(of identifier: String, with text: String) {
         let field = scroll(to: identifier)
         let current = field.value as? String ?? ""
         // At the end of the text, whichever line that is on.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
+        focus(field, at: CGVector(dx: 0.98, dy: 0.95))
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
         XCTAssertTrue(eventually { (field.value as? String ?? "") == text }, "\(identifier): \(field.value ?? "nil")")
     }
 
     private func type(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.waitForExistence(timeout: Self.timeout))
-        scroll(to: field, named: field.identifier).tap()
+        focus(scroll(to: field, named: field.identifier), at: CGVector(dx: 0.5, dy: 0.5))
         field.typeText(text)
         XCTAssertEqual(field.value as? String, text)
     }
