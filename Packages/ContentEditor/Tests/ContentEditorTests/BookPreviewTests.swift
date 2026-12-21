@@ -183,6 +183,33 @@ import WebKit
         #expect(preview.pause?.page == Self.chapter)
     }
 
+    @Test func aStylesheetNoFileUsesSaysSo() async throws {
+        let (session, preview) = try await preview()
+        for file in [Self.chapter, Fixture.nav] {
+            let text = try #require(session.text(of: file))
+            session.type(text.replacing(#"<link rel="stylesheet" href="style.css" type="text/css"/>"#, with: ""), in: file)
+        }
+        preview.show(Fixture.style)
+        #expect(!preview.stylesheetIsUnused, "Said before a refresh looked")
+        await preview.refresh()
+        #expect(preview.stylesheetIsUnused)
+        #expect(preview.page == nil)
+
+        preview.show(Self.chapter)
+        await preview.refresh()
+        #expect(!preview.stylesheetIsUnused)
+    }
+
+    @Test func aStylesheetOpenedFirstOnABrokenPageIsPausedNotUnused() async throws {
+        let (session, preview) = try await preview()
+        let opened = try #require(session.text(of: Self.chapter))
+        session.type(opened.replacing("<body>", with: "<body><p>Bad</b>"), in: Self.chapter)
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.pause?.page == Self.chapter)
+        #expect(!preview.stylesheetIsUnused, "A file that uses the stylesheet was said not to")
+    }
+
     @Test func aStylesheetKeepsThePageShownLastWhenItUsesIt() async throws {
         let (session, preview) = try await preview()
         preview.show(Fixture.nav)
@@ -219,6 +246,17 @@ import WebKit
         _ = try await evaluate(preview, "window.tsuzuriMark = 1; return null")
         try await Task.sleep(for: .seconds(2))
         #expect(try await evaluate(preview, "return window.tsuzuriMark ?? null") as? Int == 1, "The page loaded again")
+    }
+
+    @Test func aLinkToAnAnchorMovesWithinThePage() async throws {
+        let (_, preview) = try await preview(Self.longPage().replacing("<body>", with: ##"<body><a id="go" href="#p150">Go</a>"##))
+        preview.show(Self.chapter)
+        await preview.refresh()
+        _ = try await evaluate(preview, "window.tsuzuriMark = 1; document.getElementById('go').click(); return null")
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await evaluate(preview, "return window.tsuzuriMark ?? null") as? Int == 1, "The page loaded again")
+        let top = try await evaluate(preview, "return document.getElementById('p150').getBoundingClientRect().top") as? Double
+        #expect(abs(try #require(top)) < 1, "The anchor isn't at the top: \(top ?? .nan)")
     }
 
     // MARK: What it serves

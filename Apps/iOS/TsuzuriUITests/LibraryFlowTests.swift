@@ -669,6 +669,12 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The last good page went")
         text.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
+
+        // With the stylesheet open, the broken page it shows on is named.
+        text.typeText("<")
+        XCTAssertTrue(paused.waitForExistence(timeout: Self.timeout), "No word of the pause")
+        fileRow("style.css").tap()
+        XCTAssertTrue(eventually { paused.exists && paused.label == "Preview paused: chapter.xhtml, line 1" }, paused.label)
     }
 
     func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {

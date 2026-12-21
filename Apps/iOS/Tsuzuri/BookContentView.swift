@@ -369,7 +369,7 @@ private struct TextFile: View {
                 HStack(spacing: 0) {
                     text
                     Divider()
-                    PreviewPane(preview: preview, path: path, isStylesheet: isStylesheet)
+                    PreviewPane(preview: preview, path: path)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -380,7 +380,7 @@ private struct TextFile: View {
                     .pickerStyle(.segmented)
                     .padding(8)
                     .accessibilityIdentifier("previewSwitch")
-                    if showsPreview { PreviewPane(preview: preview, path: path, isStylesheet: isStylesheet) } else { text }
+                    if showsPreview { PreviewPane(preview: preview, path: path) } else { text }
                 }
             }
         }
@@ -394,8 +394,6 @@ private struct TextFile: View {
         .task(id: cursorLine) { await preview.scroll(toLine: cursorLine) }
     }
 
-    private var isStylesheet: Bool { editor.files.file(path)?.mediaType == "text/css" }
-
     private struct Refresh: Equatable {
         let path: String
         let text: String
@@ -407,10 +405,9 @@ private struct TextFile: View {
 private struct PreviewPane: View {
     let preview: BookPreview
     let path: String
-    let isStylesheet: Bool
 
     var body: some View {
-        if preview.page == nil, isStylesheet {
+        if preview.stylesheetIsUnused {
             ContentUnavailableView("No Preview", systemImage: "paintbrush",
                                    description: Text("No file in the reading order uses this stylesheet."))
                 .accessibilityIdentifier("filePreview")

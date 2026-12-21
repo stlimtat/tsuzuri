@@ -39,6 +39,8 @@ public final class BookPreview {
     /// The page whose markup isn't well-formed and the line of its first problem, while the preview keeps its last good
     /// render. Nil when the markup is well-formed.
     public private(set) var pause: Pause?
+    /// The stylesheet open is used by no reading-order file, and no page was shown before: there's nothing to show it on.
+    public private(set) var stylesheetIsUnused = false
 
     /// Why the preview keeps its last render: the first problem in a page's markup.
     public struct Pause: Equatable, Sendable {
@@ -48,10 +50,10 @@ public final class BookPreview {
     }
 
     /// The files a preview shows: a page, or a stylesheet on a page that uses it. Other files have none.
-    enum Kind {
+    public enum Kind: Sendable {
         case page, stylesheet
 
-        init?(mediaType: String) {
+        public init?(mediaType: String) {
             switch mediaType {
             case "application/xhtml+xml": self = .page
             case "text/css": self = .stylesheet
@@ -112,11 +114,13 @@ public final class BookPreview {
         open = path
     }
 
-    /// Renders the page again from the working copy and typing not yet committed. Markup that isn't well-formed keeps
-    /// the last render and sets `pause`.
+    /// Commits the typing, then renders the page again from the working copy. Markup that isn't well-formed keeps the
+    /// last render and sets `pause`.
     public func refresh() async {
         session.commitTyping()
-        guard let open, let shown = pageShowing(open), let bytes = bytes(of: shown) else { return }
+        let shown = open.flatMap(pageShowing)
+        stylesheetIsUnused = shown == nil && open.flatMap(kind(of:)) == .stylesheet
+        guard let shown, let bytes = bytes(of: shown) else { return }
         switch PreviewCopy.lineNumbered(bytes, at: shown) {
         case let .notWellFormed(problem):
             pause = Pause(page: shown, line: problem.line)
@@ -149,14 +153,17 @@ public final class BookPreview {
     /// the stylesheet, else the first reading-order file that does, else the page shown last. Other files have none.
     private func pageShowing(_ path: String) -> String? {
         let document = session.document
-        guard let item = document.manifest.first(where: { $0.path == path }) else { return page }
-        switch Kind(mediaType: item.mediaType) {
+        switch kind(of: path) {
         case .page: return path
         case .stylesheet:
             if let page, document.file(page, linksTo: path) { return page }
             return document.readingOrderFiles(linkingTo: path).first ?? page
         case nil: return page
         }
+    }
+
+    private func kind(of path: String) -> Kind? {
+        session.document.manifest.first(where: { $0.path == path }).flatMap { Kind(mediaType: $0.mediaType) }
     }
 
     /// A file's bytes as the editor shows them: with typing not yet committed when it's open.
