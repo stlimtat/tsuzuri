@@ -475,6 +475,19 @@ import Testing
         #expect(editor.notice == nil)
     }
 
+    @Test func theNewVersionGetsAPreviewOfItsOwn() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        let first = try #require(editor.preview)
+        #expect(editor.preview === first, "Each look made a new preview")
+        try await replace(opened) { $0.title = "Theirs" }
+
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        #expect(editor.preview !== first, "The preview still serves the version replaced")
+    }
+
     /// The new cover's bytes take the old one's place in the EPUB, so its manifest item alone doesn't tell them apart.
     @Test func aCoverChangedElsewhereIsShown() async throws {
         let opened = try await Self.open()

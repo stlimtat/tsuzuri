@@ -13,6 +13,14 @@ struct StartTagReader {
         case utf16(bigEndian: Bool)
     }
 
+    /// The link attributes of the file at `holder`, read by this reader, that resolve to `target`.
+    func links(to target: String, from holder: String) -> [Attribute] {
+        let base = parentDirectory(holder)
+        return tags.flatMap(\.attributes).filter {
+            EPUBDocument.linkAttributes.contains($0.name) && resolve($0.value, from: base) == target
+        }
+    }
+
     struct Tag {
         let name: String
         /// From `<` to the `>` that closes it, or to the end of the file, in units.
@@ -24,6 +32,8 @@ struct StartTagReader {
         let name: String
         /// Where the attribute's name starts, in units.
         let start: Int
+        /// From the first unit of its name to the end of its value, closing quote included, in units.
+        let range: Range<Int>
         /// The value with the references XML predefines and character references decoded.
         let value: String
         /// Where the last path segment of the value, read as a URL reference, is written, in units: the file name of a
@@ -194,20 +204,23 @@ struct StartTagReader {
             while cursor < count, Self.isSpace(units[cursor]) { cursor += 1 }
             guard cursor < count else { offset = cursor; break }
             let valueRange: Range<Int>
+            let end: Int
             if units[cursor] == 0x22 || units[cursor] == 0x27 {
                 let quote = units[cursor]
-                var end = cursor + 1
-                while end < count, units[end] != quote { end += 1 }
-                valueRange = (cursor + 1)..<end
-                offset = min(count, end + 1)
+                var close = cursor + 1
+                while close < count, units[close] != quote { close += 1 }
+                valueRange = (cursor + 1)..<close
+                end = min(count, close + 1)
             } else {
-                var end = cursor
-                while end < count, !Self.isSpace(units[end]), units[end] != 0x3E { end += 1 }
-                valueRange = cursor..<end
-                offset = end
+                var close = cursor
+                while close < count, !Self.isSpace(units[close]), units[close] != 0x3E { close += 1 }
+                valueRange = cursor..<close
+                end = close
             }
+            offset = end
             attributes.append(Attribute(
-                name: attributeName, start: attributeStart, value: Self.decodeReferences(string(valueRange)),
+                name: attributeName, start: attributeStart, range: attributeStart..<end,
+                value: Self.decodeReferences(string(valueRange)),
                 fileNameRange: fileNameRange(in: valueRange)))
         }
         return (Tag(name: name, range: start..<offset, attributes: attributes), offset)

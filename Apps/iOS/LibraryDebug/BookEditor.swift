@@ -102,6 +102,16 @@ final class BookEditor {
     @discardableResult
     func openText(_ path: String) -> TextBuffer? { session?.buffer(path) }
 
+    /// The live preview of the session's pages; a new one when a reload replaces the session.
+    var preview: BookPreview? {
+        guard let session else { return nil }
+        if let previewing, previewing.session === session { return previewing.preview }
+        let preview = BookPreview(session: session)
+        previewing = (session, preview)
+        return preview
+    }
+    @ObservationIgnored private var previewing: (session: BookEditingSession, preview: BookPreview)?
+
     /// The file at `path` as shown, once `openText` opened it; nil before, without opening it.
     func openedText(_ path: String) -> TextBuffer? { session?.isOpen(path) == true ? session?.buffer(path) : nil }
 

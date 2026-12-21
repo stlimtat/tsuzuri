@@ -312,7 +312,8 @@ private struct FileDetail: View {
     var body: some View {
         if let path, let file = editor.files.file(path) {
             switch file.opening {
-            case .text: TextFile(editor: editor, path: path)
+            // Its own view per file: the cursor's line, and the switch, start again with each.
+            case .text: TextFile(editor: editor, path: path).id(path)
             case .picture: PictureFile(editor: editor, file: file)
             case .none:
                 ContentUnavailableView("This File Doesn’t Open Here", systemImage: "doc",
@@ -324,11 +325,16 @@ private struct FileDetail: View {
     }
 }
 
-/// A file's text, edited in plain text until the code editor comes.
+/// A file's text, edited in plain text until the code editor comes, with the live preview of its page beside it, or a
+/// switch away from it where there's no room.
 private struct TextFile: View {
     let editor: BookEditor
     let path: String
     @State private var opened: String?
+    @State private var cursorLine = 1
+    @State private var showsPreview = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
@@ -336,9 +342,10 @@ private struct TextFile: View {
                 if let reason = buffer.readOnlyReason {
                     ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
                                            description: Text(reason == .notText ? "Its text isn’t in an encoding Tsuzuri reads." : "This part of the EPUB can’t be changed."))
+                } else if let preview = editor.preview, editor.files.file(path)?.hasPreview == true {
+                    withPreview(preview, text: buffer.text)
                 } else {
-                    MarkupTextView(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
-                                   isEditable: !editor.isSaving, undoManager: editor.textUndoManager)
+                    text
                 }
             } else {
                 ProgressView()
@@ -350,6 +357,119 @@ private struct TextFile: View {
             opened = path
         }
     }
+
+    private var text: some View {
+        MarkupTextView(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
+                       isEditable: !editor.isSaving, undoManager: editor.textUndoManager) { cursorLine = $0 }
+    }
+
+    @ViewBuilder private func withPreview(_ preview: BookPreview, text typed: String) -> some View {
+        Group {
+            if sizeClass == .regular && !dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: 0) {
+                    text
+                    Divider()
+                    PreviewPane(preview: preview, path: path)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    Picker("Show", selection: $showsPreview) {
+                        Text("Text").tag(false)
+                        Text("Preview").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(8)
+                    .accessibilityIdentifier("previewSwitch")
+                    if showsPreview { PreviewPane(preview: preview, path: path) } else { text }
+                }
+            }
+        }
+        // Shown again once typing pauses, as the session commits it; at once for a file just opened.
+        .task(id: Refresh(path: path, text: typed)) {
+            if preview.page != nil { try? await Task.sleep(for: BookEditingSession.typingPause) }
+            guard !Task.isCancelled else { return }
+            preview.show(path)
+            await preview.refresh()
+        }
+        .task(id: cursorLine) { await preview.scroll(toLine: cursorLine) }
+    }
+
+    private struct Refresh: Equatable {
+        let path: String
+        let text: String
+    }
+}
+
+/// The live preview of the file open at `path`, with word of a pause while the markup is broken, naming the file when
+/// it isn't the one open; and, for a stylesheet no page shown uses, word of why its edits don't show.
+private struct PreviewPane: View {
+    let preview: BookPreview
+    let path: String
+
+    var body: some View {
+        if preview.stylesheetIsUnused, preview.page == nil {
+            ContentUnavailableView("No Preview", systemImage: "paintbrush", description: Text(Self.unused))
+                .accessibilityIdentifier("filePreview")
+        } else {
+            webView
+        }
+    }
+
+    private static let unused: LocalizedStringKey = "No file in the reading order uses this stylesheet."
+
+    private var webView: some View {
+        PreviewWebView(webView: preview.webView)
+            .accessibilityLabel(Text("Preview"))
+            .accessibilityIdentifier("filePreview")
+            .overlay(alignment: .top) {
+                if let pause = preview.pause {
+                    Group {
+                        if pause.page == path {
+                            Text("Preview paused: line \(pause.line)")
+                        } else {
+                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line)")
+                        }
+                    }
+                    .modifier(Note())
+                    .accessibilityIdentifier("previewPaused")
+                } else if preview.stylesheetIsUnused {
+                    Text(Self.unused)
+                        .modifier(Note())
+                        .accessibilityIdentifier("previewUnused")
+                }
+            }
+    }
+
+    /// A word laid over the top of the preview.
+    private struct Note: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .padding(8)
+        }
+    }
+}
+
+/// Shows the preview's one web view; layouts that switch hand it from one place to the next.
+private struct PreviewWebView: UIViewRepresentable {
+    let webView: WKWebView
+
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        guard webView.superview !== container else { return }
+        webView.removeFromSuperview()
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(webView)
+    }
+
+    static func dismantleUIView(_ container: UIView, coordinator: ()) {
+        container.subviews.forEach { $0.removeFromSuperview() }
+    }
 }
 
 /// Text typed as it is: markup breaks when quotes turn curly or two hyphens a dash, which SwiftUI's `TextEditor` can't be
@@ -359,6 +479,8 @@ private struct MarkupTextView: UIViewRepresentable {
     let isEditable: Bool
     /// The session's: text set from elsewhere, as an undo sets it, would leave steps of the text view's own stale.
     let undoManager: UndoManager
+    /// Told the 1-based line the cursor is on as it moves.
+    var cursorLine: (Int) -> Void = { _ in }
 
     /// A text view whose undo, a shake or a three-finger swipe, is the one given.
     final class TextView: UITextView {
@@ -387,17 +509,31 @@ private struct MarkupTextView: UIViewRepresentable {
 
     func updateUIView(_ view: TextView, context: Context) {
         context.coordinator.text = $text
+        context.coordinator.cursorLine = cursorLine
         // Only text from elsewhere, such as an undo: setting it moves the cursor to the end.
-        if view.text != text { view.text = text }
+        if view.text != text {
+            // Told of that move, the coordinator would change the state SwiftUI is updating from. The preview stays at
+            // the line last edited until the cursor is moved.
+            context.coordinator.isSettingText = true
+            view.text = text
+            context.coordinator.isSettingText = false
+        }
         view.isEditable = isEditable
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, cursorLine: cursorLine) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        var cursorLine: (Int) -> Void
+        var isSettingText = false
+        init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
         func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            guard !isSettingText else { return }
+            cursorLine(BookPreview.line(atUTF16Offset: view.selectedRange.location, in: view.text))
+        }
     }
 }
 

@@ -56,6 +56,7 @@ jobs:
           -only-testing:TsuzuriUITests/LibraryFlowTests/testEditContentFromTheLibraryEditsThatWorkWithItsDetails
           -only-testing:TsuzuriUITests/LibraryFlowTests/testFilesAreAddedRenamedMovedAndDeletedEachAsOneUndoStep
           -only-testing:TsuzuriUITests/LibraryFlowTests/testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved
+          -only-testing:TsuzuriUITests/LibraryFlowTests/testTypingShowsInThePreviewAndBrokenMarkupPausesIt
           -only-testing:TsuzuriUITests/LibraryFlowTests/testTheFilesPassTheAccessibilityAudit
           -only-testing:TsuzuriUITests/LibraryFlowTests/testTheFilesPassTheAccessibilityAuditAtTheLargestTextSize
 

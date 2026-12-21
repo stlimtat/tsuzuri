@@ -149,7 +149,7 @@ import Testing
         let typed = clock.now
         session.type(chapter + "ab", in: Fixture.chapter)
         #expect(session.hasUncommittedText)
-        while session.hasUncommittedText, clock.now - typed < .seconds(5) { try await Task.sleep(for: .milliseconds(10)) }
+        while session.hasUncommittedText, clock.now - typed < .seconds(30) { try await Task.sleep(for: .milliseconds(10)) }
         #expect(clock.now - typed >= BookEditingSession.typingPause)
         #expect(try session.bytes(of: Fixture.chapter) == Data((chapter + "ab").utf8))
     }

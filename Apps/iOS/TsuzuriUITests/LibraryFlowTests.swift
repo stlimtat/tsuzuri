@@ -483,9 +483,14 @@ final class LibraryFlowTests: XCTestCase {
         app.buttons["coverFromPhotos"].tap()
         let photo = app.scrollViews.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 60), "The Photos picker shows no photo")
-        // The picker runs in another process, so XCUITest calls its photos not hittable.
-        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(photo.waitForNonExistence(timeout: Self.timeout), "The Photos picker took no photo")
+        // The picker runs in another process, so XCUITest calls its photos not hittable. It shows them before it takes
+        // taps, so one it missed is made again.
+        var taken = false
+        for _ in 0..<3 where !taken {
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            taken = photo.waitForNonExistence(timeout: Self.timeout)
+        }
+        XCTAssertTrue(taken, "The Photos picker took no photo")
         XCTAssertTrue(eventually(timeout: 60) { self.saveMetadata.isEnabled }, "The photo did not become the cover")
         saveAndWait()
         leaveBook()
@@ -607,9 +612,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] })
 
         // Dragged above the first file.
-        fileRow("notes.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 1.5, thenDragTo: fileRow("chapter.xhtml").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
-                   withVelocity: .slow, thenHoldForDuration: 0.5)
+        drag("notes.xhtml", above: "chapter.xhtml")
         XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml", "chapter.xhtml"] }, "The drag didn't move it: \(readingOrder)")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The move didn't undo")
@@ -621,10 +624,8 @@ final class LibraryFlowTests: XCTestCase {
         // Links to a file are counted before it goes.
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
-        text.tap()
-        text.typeKey("a", modifierFlags: .command)
-        text.typeText(#"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
-                      + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
+        replaceText(of: text, with: #"<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head>"#
+                    + #"<body><a href="notes.xhtml">1</a><a href="notes.xhtml#a">2</a></body></html>"#)
         fileAction("Delete", on: "notes.xhtml")
         XCTAssertTrue(app.staticTexts["Delete “notes.xhtml”?"].waitForExistence(timeout: Self.timeout), "No confirmation")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "2 links in other files")).firstMatch.exists,
@@ -642,6 +643,48 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { self.readingOrder == ["notes.xhtml"] }, "\(readingOrder)")
         undo()
         XCTAssertTrue(eventually { self.readingOrder == ["chapter.xhtml", "notes.xhtml"] }, "The delete didn't undo")
+    }
+
+    func testTypingShowsInThePreviewAndBrokenMarkupPausesIt() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("chapter.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        let preview = app.webViews.firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: Self.timeout), "No preview beside the text")
+        // The first page waits for WebKit to start its web content process, which a busy machine takes a while over.
+        XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
+            .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
+
+        replaceText(of: text, with: #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#)
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
+
+        text.typeText("<")
+        let paused = element("previewPaused")
+        XCTAssertTrue(paused.waitForExistence(timeout: Self.timeout), "No word of the pause")
+        XCTAssertEqual(paused.label, "Preview paused: line 1")
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The last good page went")
+        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
+
+        // With the stylesheet open, the broken page it shows on is named.
+        text.typeText("<")
+        XCTAssertTrue(paused.waitForExistence(timeout: Self.timeout), "No word of the pause")
+        fileRow("style.css").tap()
+        XCTAssertTrue(eventually { paused.exists && paused.label == "Preview paused: chapter.xhtml, line 1" }, paused.label)
+
+        // Once the page is whole, it stays shown, and the preview says the stylesheet's edits don't show on it.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").hasSuffix("<") }, "The file didn't open")
+        // Below the text: the cursor goes to its end.
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
+        fileRow("style.css").tap()
+        XCTAssertTrue(element("previewUnused").waitForExistence(timeout: Self.timeout), "No word that no file uses the stylesheet")
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The page shown went")
     }
 
     func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {
@@ -707,6 +750,11 @@ final class LibraryFlowTests: XCTestCase {
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(app.textViews["fileText"].waitForExistence(timeout: Self.timeout))
         XCTAssertFalse(app.buttons["addFile"].isHittable, "The files are still beside the open one")
+        // With no room beside the text, the preview is a switch away.
+        XCTAssertFalse(app.webViews.firstMatch.exists, "The preview is beside the text")
+        app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: Self.timeout), "The switch shows no preview")
+        app.segmentedControls["previewSwitch"].buttons["Text"].tap()
         // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
         // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
 
@@ -1095,18 +1143,27 @@ final class LibraryFlowTests: XCTestCase {
         return element
     }
 
+    /// Taps the field until it has the keyboard: a tap made while the form still settles from a scroll only stops it.
+    private func focus(_ field: XCUIElement, at offset: CGVector) {
+        for _ in 0..<3 {
+            field.coordinate(withNormalizedOffset: offset).tap()
+            if eventually(timeout: 5, { field.value(forKey: "hasKeyboardFocus") as? Bool == true }) { return }
+        }
+        XCTFail("\(field.identifier) never took the keyboard")
+    }
+
     private func replaceText(of identifier: String, with text: String) {
         let field = scroll(to: identifier)
         let current = field.value as? String ?? ""
         // At the end of the text, whichever line that is on.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap()
+        focus(field, at: CGVector(dx: 0.98, dy: 0.95))
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
         XCTAssertTrue(eventually { (field.value as? String ?? "") == text }, "\(identifier): \(field.value ?? "nil")")
     }
 
     private func type(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.waitForExistence(timeout: Self.timeout))
-        scroll(to: field, named: field.identifier).tap()
+        focus(scroll(to: field, named: field.identifier), at: CGVector(dx: 0.5, dy: 0.5))
         field.typeText(text)
         XCTAssertEqual(field.value as? String, text)
     }
@@ -1312,6 +1369,36 @@ final class LibraryFlowTests: XCTestCase {
         return app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "file-"))
             .allElementsBoundByIndex.filter { $0.exists && $0.frame.minY < styles }
             .sorted { $0.frame.minY < $1.frame.minY }.map { String($0.identifier.dropFirst("file-".count)) }
+    }
+
+    /// Types `new` in place of all of a file's text. A busy machine can lose the ⌘A, which leaves `new` in the middle of
+    /// the old text, so what's there is checked and, if need be, replaced again.
+    private func replaceText(of text: XCUIElement, with new: String) {
+        text.tap()
+        for _ in 0..<3 {
+            text.typeKey("a", modifierFlags: .command)
+            text.typeText(new)
+            if eventually({ text.value as? String == new }) { return }
+        }
+        XCTFail("The text wasn't replaced: \(text.value ?? "")")
+    }
+
+    /// Drags one reading-order file above another, until it's there. The long press that lifts a file opens its context
+    /// menu too, and a busy machine can miss a short, quick move and leave the menu open, or miss the lift. So the move
+    /// is slow and held at its end, a menu left open is closed, and a file that didn't move is dragged again.
+    private func drag(_ name: String, above other: String) {
+        let menuItem = app.buttons["Add File After"]
+        for _ in 0..<3 {
+            fileRow(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 1, thenDragTo: fileRow(other).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
+                       withVelocity: 40, thenHoldForDuration: 1.5)
+            if menuItem.exists {
+                // Beside the menu, over the text: a tap there only closes it.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.9)).tap()
+                XCTAssertTrue(eventually { !menuItem.exists }, "The context menu stayed")
+            }
+            if eventually(timeout: 5, { self.fileRow(name).frame.minY < self.fileRow(other).frame.minY }) { return }
+        }
     }
 
     /// Chooses `action` from the file's actions menu.

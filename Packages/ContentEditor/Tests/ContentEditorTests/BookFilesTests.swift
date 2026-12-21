@@ -86,4 +86,12 @@ import Testing
         #expect(paths(files)[.readingOrder] == ["OEBPS/chapter.xhtml"])
         #expect(files.packageProblem?.line == 2)
     }
+
+    @Test func markupAndStylesheetsHaveAPreviewAndThePackageDoesnt() throws {
+        let files = BookFiles(try Fixture.open())
+        #expect(try #require(files.file(Fixture.chapter)).hasPreview)
+        #expect(try #require(files.file(Fixture.nav)).hasPreview)
+        #expect(try #require(files.file(Fixture.style)).hasPreview)
+        #expect(try !#require(files.file(Fixture.package)).hasPreview)
+    }
 }
