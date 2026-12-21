@@ -1383,19 +1383,21 @@ final class LibraryFlowTests: XCTestCase {
         XCTFail("The text wasn't replaced: \(text.value ?? "")")
     }
 
-    /// Drags one reading-order file above another. The long press that lifts a file opens its context menu too, and a
-    /// busy machine can miss a short, quick move and leave the menu open. So the move is slow and held at its end, and
-    /// when the menu is still there, it's closed and the file dragged again.
+    /// Drags one reading-order file above another, until it's there. The long press that lifts a file opens its context
+    /// menu too, and a busy machine can miss a short, quick move and leave the menu open, or miss the lift. So the move
+    /// is slow and held at its end, a menu left open is closed, and a file that didn't move is dragged again.
     private func drag(_ name: String, above other: String) {
         let menuItem = app.buttons["Add File After"]
         for _ in 0..<3 {
             fileRow(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 1, thenDragTo: fileRow(other).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)),
                        withVelocity: 40, thenHoldForDuration: 1.5)
-            guard menuItem.exists else { return }
-            // Beside the menu, over the text: a tap there only closes it.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.9)).tap()
-            XCTAssertTrue(eventually { !menuItem.exists }, "The context menu stayed")
+            if menuItem.exists {
+                // Beside the menu, over the text: a tap there only closes it.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.9)).tap()
+                XCTAssertTrue(eventually { !menuItem.exists }, "The context menu stayed")
+            }
+            if eventually(timeout: 5, { self.fileRow(name).frame.minY < self.fileRow(other).frame.minY }) { return }
         }
     }
 
