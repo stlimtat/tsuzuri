@@ -49,7 +49,7 @@ import WebKit
 
         await preview.refresh()
         #expect(preview.page == Self.chapter)
-        #expect(preview.pausedLine == nil)
+        #expect(preview.pause == nil)
         #expect(try await text(preview, of: "typed") == "Typed")
     }
 
@@ -66,13 +66,17 @@ import WebKit
         await preview.refresh()
         let line = try #require(broken.split(separator: "\n", omittingEmptySubsequences: false)
             .firstIndex { $0.contains("Bad</b>") }) + 1
-        #expect(preview.pausedLine == line)
+        #expect(preview.pause == BookPreview.Pause(page: Self.chapter, line: line))
         #expect(try await text(preview, of: "good") == "Good", "The last render went")
         #expect(try await text(preview, of: "bad") == nil)
+        // The last render's lines aren't the typing's, so the cursor moving doesn't scroll it.
+        let before = try await evaluate(preview, "return window.scrollY") as? Double
+        await preview.scroll(toLine: 1_000)
+        #expect(try await evaluate(preview, "return window.scrollY") as? Double == before)
 
         session.type(opened, in: Self.chapter)
         await preview.refresh()
-        #expect(preview.pausedLine == nil)
+        #expect(preview.pause == nil)
     }
 
     @Test func theSavedFileNeverGainsTheLineAttribute() async throws {
@@ -107,6 +111,23 @@ import WebKit
         #expect(try #require(last) <= 400, "The last paragraph isn't shown")
     }
 
+    @Test func aFileOpenedAnewStartsAtItsTop() async throws {
+        let (_, preview) = try await preview(Self.longPage())
+        preview.show(Self.chapter)
+        await preview.refresh()
+        await preview.scroll(toLine: 150)
+        preview.show(Fixture.nav)
+        await preview.refresh()
+        preview.show(Self.chapter)
+        await preview.refresh()
+        #expect(try await evaluate(preview, "return window.scrollY") as? Double == 0, "The last file’s line was kept")
+    }
+
+    @Test(arguments: [("a\nb\nc", 4, 3), ("a\r\nb\nc", 5, 3), ("a\r\nb", 3, 2), ("", 0, 1), ("ab", 1, 1)])
+    func theCursorsLineCountsEveryLineBreak(text: String, offset: Int, line: Int) {
+        #expect(BookPreview.line(atUTF16Offset: offset, in: text) == line)
+    }
+
     // MARK: Stylesheets
 
     @Test func aStylesheetsEditShowsOnAPageThatUsesIt() async throws {
@@ -120,6 +141,46 @@ import WebKit
         #expect(preview.page == Self.chapter, "No page that uses the stylesheet is shown")
         let color = try await evaluate(preview, "return getComputedStyle(document.getElementById('p5')).color") as? String
         #expect(color == "rgb(1, 2, 3)")
+    }
+
+    @Test func eachStylesheetEditShowsAndThePageKeepsItsPlace() async throws {
+        let (session, preview) = try await preview(Self.longPage())
+        preview.show(Self.chapter)
+        await preview.refresh()
+        _ = try await evaluate(preview, "window.scrollTo(0, 500); return null")
+
+        let style = Fixture.style
+        let opened = try #require(session.text(of: style))
+        preview.show(style)
+        for color in ["rgb(1, 2, 3)", "rgb(4, 5, 6)"] {
+            session.type(opened + "\np { color: \(color); }\n", in: style)
+            await preview.refresh()
+            let shown = try await evaluate(preview, "return getComputedStyle(document.getElementById('p5')).color") as? String
+            #expect(shown == color, "The edit to \(color) isn't shown")
+            #expect(try await evaluate(preview, "return window.scrollY") as? Double == 500, "The page lost its place")
+        }
+    }
+
+    @Test func aStylesheetsLinkTypedInAnotherFileCounts() async throws {
+        let (session, preview) = try await preview()
+        preview.show(Fixture.nav)
+        await preview.refresh()
+        let nav = try #require(session.text(of: Fixture.nav))
+        session.type(nav.replacing(#"<link rel="stylesheet" href="style.css" type="text/css"/>"#, with: ""), in: Fixture.nav)
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.page == Self.chapter, "The nav document's link, typed away, still counted")
+    }
+
+    @Test func aPageBrokenWhileItsStylesheetIsOpenIsNamed() async throws {
+        let (session, preview) = try await preview()
+        let opened = try #require(session.text(of: Self.chapter))
+        preview.show(Self.chapter)
+        await preview.refresh()
+        session.type(opened.replacing("<body>", with: "<body><p>Bad</b>"), in: Self.chapter)
+        preview.show(Fixture.style)
+        await preview.refresh()
+        #expect(preview.pause?.page == Self.chapter)
     }
 
     @Test func aStylesheetKeepsThePageShownLastWhenItUsesIt() async throws {
@@ -143,6 +204,21 @@ import WebKit
         preview.show(Fixture.package)
         await preview.refresh()
         #expect(preview.page == Self.chapter, "The package document was shown")
+    }
+
+    @Test func aPageThatRefreshesItselfStays() async throws {
+        let (_, preview) = try await preview("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+            <head><title>R</title><meta http-equiv="refresh" content="0"/></head>
+            <body><p id="p">x</p></body>
+            </html>
+            """)
+        preview.show(Self.chapter)
+        await preview.refresh()
+        _ = try await evaluate(preview, "window.tsuzuriMark = 1; return null")
+        try await Task.sleep(for: .seconds(2))
+        #expect(try await evaluate(preview, "return window.tsuzuriMark ?? null") as? Int == 1, "The page loaded again")
     }
 
     // MARK: What it serves

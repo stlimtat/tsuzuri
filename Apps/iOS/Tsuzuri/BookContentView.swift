@@ -312,7 +312,8 @@ private struct FileDetail: View {
     var body: some View {
         if let path, let file = editor.files.file(path) {
             switch file.opening {
-            case .text: TextFile(editor: editor, path: path)
+            // Its own view per file: the cursor's line, and the switch, start again with each.
+            case .text: TextFile(editor: editor, path: path).id(path)
             case .picture: PictureFile(editor: editor, file: file)
             case .none:
                 ContentUnavailableView("This File Doesn’t Open Here", systemImage: "doc",
@@ -368,7 +369,7 @@ private struct TextFile: View {
                 HStack(spacing: 0) {
                     text
                     Divider()
-                    PreviewPane(preview: preview)
+                    PreviewPane(preview: preview, path: path, isStylesheet: isStylesheet)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -379,7 +380,7 @@ private struct TextFile: View {
                     .pickerStyle(.segmented)
                     .padding(8)
                     .accessibilityIdentifier("previewSwitch")
-                    if showsPreview { PreviewPane(preview: preview) } else { text }
+                    if showsPreview { PreviewPane(preview: preview, path: path, isStylesheet: isStylesheet) } else { text }
                 }
             }
         }
@@ -393,23 +394,44 @@ private struct TextFile: View {
         .task(id: cursorLine) { await preview.scroll(toLine: cursorLine) }
     }
 
+    private var isStylesheet: Bool { editor.files.file(path)?.mediaType == "text/css" }
+
     private struct Refresh: Equatable {
         let path: String
         let text: String
     }
 }
 
-/// The live preview, with word of a pause while the markup is broken.
+/// The live preview of the file open at `path`, with word of a pause while the markup is broken, naming the file when
+/// it isn't the one open; or, for a stylesheet nothing shown uses, why there's none.
 private struct PreviewPane: View {
     let preview: BookPreview
+    let path: String
+    let isStylesheet: Bool
 
     var body: some View {
+        if preview.page == nil, isStylesheet {
+            ContentUnavailableView("No Preview", systemImage: "paintbrush",
+                                   description: Text("No file in the reading order uses this stylesheet."))
+                .accessibilityIdentifier("filePreview")
+        } else {
+            webView
+        }
+    }
+
+    private var webView: some View {
         PreviewWebView(webView: preview.webView)
             .accessibilityLabel(Text("Preview"))
             .accessibilityIdentifier("filePreview")
             .overlay(alignment: .top) {
-                if let line = preview.pausedLine {
-                    Text("Preview paused: line \(line)")
+                if let pause = preview.pause {
+                    Group {
+                        if pause.page == path {
+                            Text("Preview paused: line \(pause.line)")
+                        } else {
+                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line)")
+                        }
+                    }
                         .font(.callout)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -492,8 +514,7 @@ private struct MarkupTextView: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
 
         func textViewDidChangeSelection(_ view: UITextView) {
-            let before = (view.text as NSString).substring(to: min(view.selectedRange.location, (view.text as NSString).length))
-            cursorLine(before.reduce(1) { $1 == "\n" ? $0 + 1 : $0 })
+            cursorLine(BookPreview.line(atUTF16Offset: view.selectedRange.location, in: view.text))
         }
     }
 }

@@ -36,9 +36,35 @@ public final class BookPreview {
 
     /// The page shown: the XHTML file open, or for a stylesheet a page that uses it. Nil until a page is shown.
     public private(set) var page: String?
-    /// The line of the first problem in the page's markup, while the preview keeps its last good render. Nil when the
-    /// markup is well-formed.
-    public private(set) var pausedLine: Int?
+    /// The page whose markup isn't well-formed and the line of its first problem, while the preview keeps its last good
+    /// render. Nil when the markup is well-formed.
+    public private(set) var pause: Pause?
+
+    /// Why the preview keeps its last render: the first problem in a page's markup.
+    public struct Pause: Equatable, Sendable {
+        public let page: String
+        public let line: Int
+        public init(page: String, line: Int) { (self.page, self.line) = (page, line) }
+    }
+
+    /// The files a preview shows: a page, or a stylesheet on a page that uses it. Other files have none.
+    enum Kind {
+        case page, stylesheet
+
+        init?(mediaType: String) {
+            switch mediaType {
+            case "application/xhtml+xml": self = .page
+            case "text/css": self = .stylesheet
+            default: return nil
+            }
+        }
+    }
+
+    /// The line `offset`, in UTF-16 code units, is on in `text`: one more than the line feeds before it, as libxml2
+    /// counts the lines `PreviewCopy` numbers.
+    public nonisolated static func line(atUTF16Offset offset: Int, in text: String) -> Int {
+        text.utf16.prefix(offset).reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+    }
 
     public init(session: BookEditingSession) {
         self.session = session
@@ -81,17 +107,21 @@ public final class BookPreview {
     }
 
     /// The file open in the editor is `path`; the next refresh shows its page.
-    public func show(_ path: String) { open = path }
+    public func show(_ path: String) {
+        if path != open { cursorLine = 1 }
+        open = path
+    }
 
     /// Renders the page again from the working copy and typing not yet committed. Markup that isn't well-formed keeps
-    /// the last render and sets `pausedLine`.
+    /// the last render and sets `pause`.
     public func refresh() async {
+        session.commitTyping()
         guard let open, let shown = pageShowing(open), let bytes = bytes(of: shown) else { return }
         switch PreviewCopy.lineNumbered(bytes, at: shown) {
         case let .notWellFormed(problem):
-            pausedLine = problem.line
+            pause = Pause(page: shown, line: problem.line)
         case let .numbered(copy):
-            pausedLine = nil
+            pause = nil
             let editingPage = shown == open
             let scrolled = editingPage ? nil : try? await webView.evaluateJavaScript("window.scrollY", in: nil, contentWorld: Self.world) as? Double
             page = shown
@@ -109,7 +139,7 @@ public final class BookPreview {
     /// Scrolls the last element that starts on or before `line` of the open file to the top of the preview.
     public func scroll(toLine line: Int) async {
         cursorLine = line
-        guard page != nil, page == open else { return }
+        guard page != nil, page == open, pause == nil else { return }
         _ = try? await webView.callAsyncJavaScript("tsuzuriScroll(line)", arguments: ["line": line], contentWorld: Self.world)
     }
 
@@ -120,12 +150,12 @@ public final class BookPreview {
     private func pageShowing(_ path: String) -> String? {
         let document = session.document
         guard let item = document.manifest.first(where: { $0.path == path }) else { return page }
-        switch item.mediaType {
-        case "application/xhtml+xml": return path
-        case "text/css":
+        switch Kind(mediaType: item.mediaType) {
+        case .page: return path
+        case .stylesheet:
             if let page, document.file(page, linksTo: path) { return page }
             return document.readingOrderFiles(linkingTo: path).first ?? page
-        default: return page
+        case nil: return page
         }
     }
 
@@ -181,7 +211,7 @@ public final class BookPreview {
                 if (Number(element.getAttribute('\(PreviewCopy.lineAttribute)')) > line) break;
                 if (element.getClientRects().length > 0) found = element;
             }
-            (found ?? document.body)?.scrollIntoView({block: 'start'});
+            if (found) found.scrollIntoView({block: 'start'}); else window.scrollTo(0, 0);
         }
         """
 }
@@ -195,6 +225,8 @@ public final class BookPreview {
         let found = resource(url)
         let headers = [
             "Content-Type": found?.mediaType ?? "text/plain",
+            // Each refresh serves the files as typed since: a stylesheet kept from the last load would hide its edits.
+            "Cache-Control": "no-store",
             // A second guard beside the rule list: nothing but the book's own files, and no script at all.
             "Content-Security-Policy": "default-src \(BookPreview.scheme): data:; style-src \(BookPreview.scheme): 'unsafe-inline'; script-src 'none'",
         ]
@@ -207,32 +239,50 @@ public final class BookPreview {
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }
 
-/// Lets the web view load the page and move within it, and tells when a load ends.
+/// Lets the web view load the page when the preview asks and move within it, and tells when that load ends. The page
+/// loading itself again, as a refresh in its markup does, is cancelled.
 @MainActor private final class NavigationGate: NSObject, WKNavigationDelegate {
     var allowed: @MainActor (URL) -> Bool = { _ in false }
-    private var waiting: CheckedContinuation<Void, Never>?
+    /// The preview asked for a load that hasn't yet been allowed.
+    private var asked = false
+    private var waiting: (navigation: WKNavigation?, continuation: CheckedContinuation<Void, Never>)?
 
     func load(_ url: URL, in webView: WKWebView) async {
         await withCheckedContinuation { continuation in
-            finish()
-            waiting = continuation
-            webView.load(URLRequest(url: url))
+            finish(nil)
+            asked = true
+            waiting = (nil, continuation)
+            waiting?.navigation = webView.load(URLRequest(url: url))
         }
     }
 
-    private func finish() {
-        waiting?.resume()
-        waiting = nil
+    /// Ends the wait for `navigation`'s load; nil ends any wait.
+    private func finish(_ navigation: WKNavigation?) {
+        guard let waiting, navigation == nil || waiting.navigation === navigation else { return }
+        self.waiting = nil
+        waiting.continuation.resume()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.targetFrame?.isMainFrame == true, let url = action.request.url, allowed(url) else { return .cancel }
-        return .allow
+        if asked {
+            asked = false
+            return .allow
+        }
+        // Otherwise only a move to an anchor of the page shown.
+        return url.fragment != nil && webView.url.map { Self.withoutFragment($0) == Self.withoutFragment(url) } == true
+            ? .allow : .cancel
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish() }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish() }
+    private static func withoutFragment(_ url: URL) -> URL? {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        return components?.url
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(navigation) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { finish(navigation) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        finish()
+        finish(navigation)
     }
 }

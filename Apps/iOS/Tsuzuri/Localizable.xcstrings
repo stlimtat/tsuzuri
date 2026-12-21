@@ -227,11 +227,15 @@
     "No Books": {},
     "No Comics": {},
     "No Cover": {},
+    "No file in the reading order uses this stylesheet.": {
+      "comment": "Why a stylesheet open in the editor has no preview."
+    },
     "No File Open": {},
     "No Match": {},
     "No catalog knows this ISBN, name or author. Check what you typed, or search another way.": {},
     "No catalog knows this ISBN. These editions match the name and author above, each with its own ISBN.": {},
     "No links in other files point to it. Its table of contents entries are removed.": {},
+    "No Preview": {},
     "None": {},
     "Not in Your Library": {},
     "Number": {},
@@ -262,6 +266,9 @@
     "Pictures": {},
     "Preview": {
       "comment": "The live preview of the open file's page: the switch to it, and its spoken name."
+    },
+    "Preview paused: %@, line %lld": {
+      "comment": "The markup of the file named, shown for the stylesheet open, is broken at this line, so the preview keeps its last good render."
     },
     "Preview paused: line %lld": {
       "comment": "The open file's markup is broken at this line, so the preview keeps its last good page."

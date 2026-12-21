@@ -26,7 +26,10 @@ import Testing
         }
     }
 
-    @Test func thePreviewLoadsOnlyItsOwnScheme() throws {
+    /// A check of the source, not of what loads: the scan above lets the preview's web view and its one load call
+    /// through, so this holds that exemption to the one call. That the load reaches nothing outside the book is
+    /// `BookPreviewTests.aHostileBookConnectsNowhereAndRunsNoScript`.
+    @Test func theScansExemptionCoversThePreviewsOneLoadOnly() throws {
         let source = try String(contentsOf: Self.sources.appending(path: "ContentEditor/BookPreview.swift"), encoding: .utf8)
         let loads = source.matches(of: /webView\.load\w*\(/).count
         #expect(loads == 1, "The preview loads something besides its own page")
