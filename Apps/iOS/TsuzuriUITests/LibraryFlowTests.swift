@@ -483,9 +483,14 @@ final class LibraryFlowTests: XCTestCase {
         app.buttons["coverFromPhotos"].tap()
         let photo = app.scrollViews.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 60), "The Photos picker shows no photo")
-        // The picker runs in another process, so XCUITest calls its photos not hittable.
-        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(photo.waitForNonExistence(timeout: Self.timeout), "The Photos picker took no photo")
+        // The picker runs in another process, so XCUITest calls its photos not hittable. It shows them before it takes
+        // taps, so one it missed is made again.
+        var taken = false
+        for _ in 0..<3 where !taken {
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            taken = photo.waitForNonExistence(timeout: Self.timeout)
+        }
+        XCTAssertTrue(taken, "The Photos picker took no photo")
         XCTAssertTrue(eventually(timeout: 60) { self.saveMetadata.isEnabled }, "The photo did not become the cover")
         saveAndWait()
         leaveBook()

@@ -511,7 +511,13 @@ private struct MarkupTextView: UIViewRepresentable {
         context.coordinator.text = $text
         context.coordinator.cursorLine = cursorLine
         // Only text from elsewhere, such as an undo: setting it moves the cursor to the end.
-        if view.text != text { view.text = text }
+        if view.text != text {
+            // Told of that move, the coordinator would change the state SwiftUI is updating from. The preview stays at
+            // the line last edited until the cursor is moved.
+            context.coordinator.isSettingText = true
+            view.text = text
+            context.coordinator.isSettingText = false
+        }
         view.isEditable = isEditable
     }
 
@@ -520,10 +526,12 @@ private struct MarkupTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<String>
         var cursorLine: (Int) -> Void
+        var isSettingText = false
         init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
         func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
 
         func textViewDidChangeSelection(_ view: UITextView) {
+            guard !isSettingText else { return }
             cursorLine(BookPreview.line(atUTF16Offset: view.selectedRange.location, in: view.text))
         }
     }
