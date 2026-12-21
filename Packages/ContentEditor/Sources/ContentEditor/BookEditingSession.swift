@@ -250,6 +250,13 @@ public final class BookEditingSession {
     /// Typing shown in any file but not yet a step.
     public var hasUncommittedText: Bool { state.buffers.values.contains(where: \.hasUncommittedText) }
 
+    /// The first problem in the markup of the open file at `path`, with typing not yet committed, as Save would report it.
+    /// Nil when there is none, and for a file that isn't open, is read-only, or isn't one Save checks.
+    public func markupProblem(in path: String) -> SaveProblem? {
+        guard let buffer = state.buffers[path], !buffer.isReadOnly else { return nil }
+        return state.document.markupProblem(in: buffer.bytes, at: path)
+    }
+
     /// Makes typing not yet committed a step now. Every other step, and saving, does this first. Typing the book
     /// refuses stays to be tried again, here once another file's typing changed the book, and at each later commit.
     public func commitTyping() {

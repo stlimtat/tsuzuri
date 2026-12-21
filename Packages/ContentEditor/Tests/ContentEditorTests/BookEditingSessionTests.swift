@@ -547,3 +547,54 @@ import Testing
         #expect(!session.hasUncommittedText)
     }
 }
+
+/// #67: where the editor marks an open file's markup.
+@MainActor @Suite struct SessionMarkupProblemTests {
+    /// The editor marks what Save would refuse, while it is still being typed.
+    @Test(arguments: [Fixture.chapter, Fixture.nav, Fixture.package])
+    func theFirstMarkupProblemIsFoundInTypingNotYetCommitted(_ path: String) throws {
+        let session = BookEditingSession(try Fixture.open())
+        let text = try #require(session.text(of: path))
+        #expect(session.markupProblem(in: path) == nil)
+
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let last = try #require(lines.lastIndex { $0.contains("</") })
+        let broken = lines[..<last] + ["<a></b>"] + lines[last...]
+        session.type(broken.joined(separator: "\n"), in: path)
+        let problem = try #require(session.markupProblem(in: path))
+        #expect(problem.kind == .notWellFormed)
+        #expect(problem.path == path)
+        #expect(problem.line == last + 1)
+
+        session.commitTyping()
+        #expect(session.markupProblem(in: path) == session.document.saveProblems().first { $0.path == path })
+        #expect(session.markupProblem(in: path)?.line == last + 1)
+
+        session.type(text, in: path)
+        #expect(session.markupProblem(in: path) == nil)
+    }
+
+    /// The package may use a prefix it doesn't declare, as Save lets it; a chapter may not.
+    @Test func anUndeclaredPrefixIsAProblemInAChapterButNotInThePackage() throws {
+        let session = BookEditingSession(try Fixture.open())
+        for path in [Fixture.chapter, Fixture.package] {
+            let text = try #require(session.text(of: path))
+            let end = try #require(text.range(of: "</", options: .backwards))
+            session.type(text.replacingCharacters(in: end, with: "<x:y/></"), in: path)
+        }
+        #expect(session.markupProblem(in: Fixture.chapter) != nil)
+        #expect(session.markupProblem(in: Fixture.package) == nil)
+    }
+
+    /// A stylesheet isn't markup, and a file that isn't open or can't be edited has nothing typed in it to mark.
+    @Test func filesThatAreNotMarkupHaveNoProblem() throws {
+        let session = BookEditingSession(try Fixture.open())
+        #expect(session.text(of: Fixture.style) != nil)
+        session.type("<a></b>", in: Fixture.style)
+        #expect(session.markupProblem(in: Fixture.style) == nil)
+        #expect(session.markupProblem(in: "OEBPS/none.xhtml") == nil)
+        #expect(!session.isOpen(Fixture.chapter))
+        #expect(session.markupProblem(in: Fixture.chapter) == nil)
+        #expect(!session.isOpen(Fixture.chapter), "asking doesn't open a file")
+    }
+}
