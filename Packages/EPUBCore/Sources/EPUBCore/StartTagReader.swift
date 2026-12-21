@@ -13,6 +13,14 @@ struct StartTagReader {
         case utf16(bigEndian: Bool)
     }
 
+    /// The link attributes of the file at `holder`, read by this reader, that resolve to `target`.
+    func links(to target: String, from holder: String) -> [Attribute] {
+        let base = parentDirectory(holder)
+        return tags.flatMap(\.attributes).filter {
+            EPUBDocument.linkAttributes.contains($0.name) && resolve($0.value, from: base) == target
+        }
+    }
+
     struct Tag {
         let name: String
         /// From `<` to the `>` that closes it, or to the end of the file, in units.

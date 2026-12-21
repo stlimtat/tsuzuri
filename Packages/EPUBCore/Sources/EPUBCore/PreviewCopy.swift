@@ -46,9 +46,6 @@ extension EPUBDocument {
     /// The working copy's file at `holder` has a link that resolves to `path`.
     public func file(_ holder: String, linksTo path: String) -> Bool {
         guard let bytes = try? currentBytes(of: holder) else { return false }
-        let (base, target) = (parentDirectory(holder), path.precomposedStringWithCanonicalMapping)
-        return StartTagReader(bytes).tags.flatMap(\.attributes).contains {
-            Self.linkAttributes.contains($0.name) && resolve($0.value, from: base) == target
-        }
+        return !StartTagReader(bytes).links(to: path.precomposedStringWithCanonicalMapping, from: holder).isEmpty
     }
 }

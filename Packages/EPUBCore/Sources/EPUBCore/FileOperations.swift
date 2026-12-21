@@ -129,11 +129,8 @@ extension EPUBDocument {
         let encoded = Self.percentEncoded(newName)
         func rewrite(_ data: Data, holder: String) -> Data? {
             let reader = StartTagReader(data)
-            let base = parentDirectory(holder)
-            let replacements = reader.tags.flatMap(\.attributes).compactMap { attribute -> (range: Range<Int>, ascii: String)? in
-                guard Self.linkAttributes.contains(attribute.name), resolve(attribute.value, from: base) == target,
-                      let range = attribute.fileNameRange else { return nil }
-                return (range, encoded)
+            let replacements = reader.links(to: target, from: holder).compactMap { attribute -> (range: Range<Int>, ascii: String)? in
+                attribute.fileNameRange.map { ($0, encoded) }
             }
             return replacements.isEmpty ? nil : reader.replacing(replacements)
         }
@@ -188,9 +185,7 @@ extension EPUBDocument {
         for holder in copy.linkHolders() {
             guard let bytes = try? copy.currentBytes(of: holder) else { continue }
             let reader = StartTagReader(bytes)
-            let base = parentDirectory(holder)
-            for attribute in reader.tags.flatMap(\.attributes) where Self.linkAttributes.contains(attribute.name) {
-                guard resolve(attribute.value, from: base) == path else { continue }
+            for attribute in reader.links(to: path, from: holder) {
                 let position = reader.position(of: attribute.start)
                 broken.append(BrokenLink(path: holder, line: position.line, column: position.column, href: attribute.value))
             }
