@@ -675,6 +675,17 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(paused.waitForExistence(timeout: Self.timeout), "No word of the pause")
         fileRow("style.css").tap()
         XCTAssertTrue(eventually { paused.exists && paused.label == "Preview paused: chapter.xhtml, line 1" }, paused.label)
+
+        // Once the page is whole, it stays shown, and the preview says the stylesheet's edits don't show on it.
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").hasSuffix("<") }, "The file didn't open")
+        // Below the text: the cursor goes to its end.
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
+        fileRow("style.css").tap()
+        XCTAssertTrue(element("previewUnused").waitForExistence(timeout: Self.timeout), "No word that no file uses the stylesheet")
+        XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The page shown went")
     }
 
     func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {

@@ -265,7 +265,7 @@ import WebKit
         let top = try await evaluate(preview, "return document.getElementById('p150').getBoundingClientRect().top") as? Double
         #expect(abs(try #require(top)) < 1, "The anchor isn't at the top: \(top ?? .nan)")
 
-        // A move to an anchor that reaches the navigation check, not the page's own link, is let through too.
+        // So does one asked of the web view, not through the page's own link.
         var anchored = try #require(URLComponents(url: preview.url(of: Self.chapter), resolvingAgainstBaseURL: false))
         anchored.fragment = "p100"
         preview.webView.load(URLRequest(url: try #require(anchored.url)))

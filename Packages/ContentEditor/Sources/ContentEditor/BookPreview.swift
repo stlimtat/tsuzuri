@@ -272,7 +272,8 @@ public final class BookPreview {
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.targetFrame?.isMainFrame == true, let url = action.request.url, allowed(url) else { return .cancel }
-        // A move to an anchor within the page doesn't come here: WebKit makes it without asking.
+        // A move to an anchor within the page is refused here too, yet WebKit makes it: it doesn't load the page again.
+        // `aLinkToAnAnchorMovesWithinThePage` holds WebKit to that.
         guard asked else { return .cancel }
         asked = false
         return .allow
