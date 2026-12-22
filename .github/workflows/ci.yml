@@ -15,10 +15,10 @@ concurrency:
 jobs:
   test:
     name: Test packages, app and scripts
-    runs-on: macos-26
-    # One job, not one per package: GitHub runs five macOS jobs at a time for this repository, and jobs left waiting
-    # are cancelled ("not acquired by Runner"). With this one the run asks for five. Every package runs, even after
-    # one fails, and each failure is reported.
+    runs-on: macos-26-intel
+    # Intel, as are the app build and CodeQL: GitHub is short of arm64 macOS runners, and cancels jobs that wait too long
+    # for one ("not acquired by Runner"). The image has the same Xcode and simulators. One job, not one per package, asks
+    # for fewer runners. Every package runs, even after one fails, and each failure is reported.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
@@ -32,7 +32,7 @@ jobs:
 
   app:
     name: Build iOS app (Simulator, unsigned)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # The app links EPUBCore, Archive and BookLookup, so this also builds them, libarchive's vendored C included, for iOS.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +87,7 @@ jobs:
 
   sast:
     name: SAST (CodeQL)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     permissions:
       contents: read
       security-events: write
