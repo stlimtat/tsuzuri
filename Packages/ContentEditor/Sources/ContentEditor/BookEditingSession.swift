@@ -102,6 +102,9 @@ public final class BookEditingSession {
     public var canUndo: Bool { !past.isEmpty || hasUncommittedText }
     public var canRedo: Bool { !future.isEmpty && !hasUncommittedText }
 
+    /// The book is as an undo or redo left it, not as a change made since.
+    public private(set) var isStep = false
+
     /// The book differs from the saved EPUB in something a save would write, or holds typing not yet committed.
     public var hasUnsavedChanges: Bool {
         state.refusal != nil || state.form.isSeriesNumberInvalid || hasUncommittedText || differsFromSaved
@@ -113,6 +116,7 @@ public final class BookEditingSession {
         let current = state
         future.append(current.committed)
         state = previous
+        isStep = true
         keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
@@ -124,6 +128,7 @@ public final class BookEditingSession {
         let current = state
         past.append(current.committed)
         state = next
+        isStep = true
         keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
@@ -394,6 +399,7 @@ public final class BookEditingSession {
         if !replacingLast { past.append(state.committed) }
         future.removeAll()
         state = next
+        isStep = false
         compareWithSaved()
     }
 

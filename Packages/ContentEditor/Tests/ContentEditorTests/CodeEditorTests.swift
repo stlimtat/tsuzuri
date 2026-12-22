@@ -46,6 +46,22 @@ import UIKit
         #expect(manager.canUndo && manager.canRedo)
     }
 
+    /// Review #68: text set by replacing what differs leaves no step of Runestone's, only the session's.
+    @Test func textShownFromElsewhereLeavesOnlyTheSessionsSteps() async throws {
+        let view = CodeEditor.EditorView()
+        let manager = try #require(view.undoManager)
+        var undone = 0
+        view.undo = { undone += 1 }
+        view.text = "<p>a</p>"
+        view.mirror(canUndo: true, canRedo: false, force: true)
+        view.show("<p>b</p>", followingChange: true, canUndo: true, canRedo: false)
+        #expect(manager.canUndo && !manager.canRedo)
+        manager.undo()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(undone == 1 && view.text == "<p>b</p>", "Runestone undid its own step")
+        #expect(!manager.canUndo)
+    }
+
     /// #68: a save problem's line opens with the cursor on it and the line in sight, and past the end, on the last line.
     @Test func goingToALinePutsTheCursorThereInSight() async throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
@@ -101,44 +117,147 @@ import UIKit
         try await eventually { arrived }
         let (before, offset, cursor) = (view.text, view.contentOffset, view.selectedRange)
         view.insertText("x😀")
-        view.show(before)
+        view.show(before, followingChange: true, canUndo: false, canRedo: true)
         view.layoutIfNeeded()
         #expect(view.text == before && view.selectedRange == cursor)
         #expect(abs(view.contentOffset.y - offset.y) < 1, "It scrolled from \(offset) to \(view.contentOffset)")
-        #expect(ink(in: view) > 500, "No text shows")
+        let shown = ink(in: view)
+        #expect(shown > 500, "Only \(shown) dark pixels show")
         // Only part of a character changes, and line breaks that Runestone would rewrite.
         for text in ["a😀b", "a😁b", "", "a\r\nb", "a\nb", "a\rb\u{301}"] {
-            view.show(text)
+            view.show(text, followingChange: true, canUndo: false, canRedo: false)
             #expect(view.text == text)
         }
     }
 
-    /// An editor of 300 lines that wrap on screen, 600 by 400 points, and the window that holds it.
-    private func onScreen() -> (view: CodeEditor.EditorView, window: UIWindow) {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+    /// Review #68: line breaks Runestone rewrites are set with the whole text, which stays in sight too.
+    @Test func mixedLineBreaksUndoneFarDownStayInSight() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        let mixed = view.text.replacingOccurrences(of: "\n<p>line 29", with: "\r\n<p>line 29")
+        view.text = mixed
+        var arrived = false
+        view.go(toLine: 290) { arrived = true }
+        try await eventually { arrived }
+        let cut = (mixed as NSString).range(of: "</p>\r\n<p>line 291")
+        view.replace(cut, withText: "")
+        view.show(mixed, followingChange: true, canUndo: false, canRedo: true)
+        view.layoutIfNeeded()
+        #expect(view.text == mixed && ink(in: view) > 500, "No text shows")
+        #expect(view.selectedRange.location == cut.upperBound)
+        let caret = view.caretRect(for: try #require(view.selectedTextRange?.start))
+        #expect(view.bounds.contains(CGPoint(x: caret.midX, y: caret.midY)), "\(caret) isn't in \(view.bounds)")
+    }
+
+    /// QA #68: the cursor goes right after what an undo puts back, though what follows starts the same way.
+    @Test func theCursorGoesRightAfterWhatAnUndoPutsBack() {
+        let view = CodeEditor.EditorView()
+        for (before, cut) in [("<p>a😀</p>", "😀"), ("<i>x</i><p>y</p>", "<i>x</i>"), ("a\nb\nb", "b\n"), ("aaaa", "a"), ("e\u{301}", "\u{301}")] {
+            let range = (before as NSString).range(of: cut, options: .literal)
+            view.text = before
+            view.replace(range, withText: "")
+            let after = view.text
+            view.show(before, followingChange: true, canUndo: false, canRedo: true)
+            #expect(view.text == before && view.selectedRange == NSRange(location: range.upperBound, length: 0), "\(before) \(cut)")
+            view.show(after, followingChange: true, canUndo: true, canRedo: false)
+            #expect(view.text == after && view.selectedRange == NSRange(location: range.location, length: 0), "\(after) \(cut)")
+        }
+    }
+
+    /// Review #68: a rename that rewrites a link in the open file leaves the cursor and the scrolling where they are.
+    @Test func aChangeElsewhereLeavesTheCursorOnItsText() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        var arrived = false
+        view.go(toLine: 200) { arrived = true }
+        try await eventually { arrived }
+        let (cursor, offset) = (view.selectedRange, view.contentOffset)
+        view.show(view.text.replacingOccurrences(of: "<p>line 3 ", with: "<p>line three "),
+                  followingChange: false, canUndo: true, canRedo: false)
+        view.layoutIfNeeded()
+        #expect(view.selectedRange == NSRange(location: cursor.location + 4, length: 0))
+        #expect(abs(view.contentOffset.y - offset.y) < 1)
+        view.show(view.text + "\n<p>more</p>", followingChange: false, canUndo: true, canRedo: false)
+        #expect(view.selectedRange == NSRange(location: cursor.location + 4, length: 0))
+    }
+
+    /// Review #68: the last line can come as far up in a view that grew or shrank, as with the keyboard, as in one that
+    /// opened at that height.
+    @Test func theRoomBelowTheLastLineFollowsTheHeight() async throws {
+        let (view, window) = onScreen(lines: 3, height: 500)
+        defer { window.isHidden = true }
+        for height in [500, 900, 300, 500] as [CGFloat] {
+            view.frame.size.height = height
+            for _ in 0..<3 {
+                view.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            // The text's own height stays, about 420 points, and five sixths of the view's comes below it.
+            let text = view.contentSize.height - height * 5 / 6
+            let opened = onScreen(lines: 3, height: height)
+            opened.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            opened.view.layoutIfNeeded()
+            opened.window.isHidden = true
+            #expect(abs(view.contentSize.height - opened.view.contentSize.height) < 1, "\(text) points of text at \(height)")
+        }
+    }
+
+    /// QA #68: the mark covers the line's text however it wraps again.
+    @Test func theMarkCoversTheWholeLineAfterItWrapsAgain() async throws {
+        let (view, window) = onScreen(lines: 3)
+        defer { window.isHidden = true }
+        let line = try #require(CodeLanguage.range(ofLine: 2, in: view.text))
+        view.highlightedRanges = [HighlightedRange(id: "mark", range: line, color: .red)]
+        view.layoutIfNeeded()
+        for width in [300, 600] as [CGFloat] {
+            view.frame.size.width = width
+            view.layoutIfNeeded()
+            let marked = red(in: view)
+            let fresh = onScreen(lines: 3)
+            fresh.view.frame.size.width = width
+            fresh.view.layoutIfNeeded()
+            fresh.view.highlightedRanges = [HighlightedRange(id: "mark", range: line, color: .red)]
+            fresh.view.layoutIfNeeded()
+            let whole = red(in: fresh.view)
+            fresh.window.isHidden = true
+            #expect(whole > 1000 && abs(marked - whole) < whole / 50, "\(marked) red pixels at \(width), not \(whole)")
+        }
+    }
+
+    /// An editor of lines that wrap, on screen, 600 points wide, and the window that holds it.
+    private func onScreen(lines: Int = 300, height: CGFloat = 400) -> (view: CodeEditor.EditorView, window: UIWindow) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: height))
         let view = CodeEditor.EditorView()
         view.frame = window.bounds
         view.backgroundColor = .white
         view.isLineWrappingEnabled = true
         let words = String(repeating: "words that wrap ", count: 20)
-        view.text = (1...300).map { "<p>line \($0) \(words)</p>" }.joined(separator: "\n")
+        view.text = (1...lines).map { "<p>line \($0) \(words)</p>" }.joined(separator: "\n")
         window.addSubview(view)
         window.isHidden = false
         return (view, window)
     }
 
     /// How many dark pixels the view shows.
-    private func ink(in view: UIView) -> Int {
+    private func ink(in view: UIView) -> Int { pixels(of: view).count { max($0.0, $0.1, $0.2) < 100 } }
+    /// How many red pixels the view shows.
+    private func red(in view: UIView) -> Int { pixels(of: view).count { $0.0 > 200 && $0.1 < 100 && $0.2 < 100 } }
+
+    private func pixels(of view: UIView) -> [(UInt8, UInt8, UInt8)] {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        // The layers themselves: a snapshot of a window no app shows is empty.
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(view.bounds)
+            view.layer.render(in: context.cgContext)
         }.cgImage!
-        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
-        CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
-                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
             .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return pixels.count { $0 < 100 }
+        return stride(from: 0, to: bytes.count, by: 4).map { (bytes[$0], bytes[$0 + 1], bytes[$0 + 2]) }
     }
 
     private func eventually(_ condition: () -> Bool) async throws {
