@@ -77,7 +77,7 @@ public struct CodeEditor: UIViewRepresentable {
         private func goToDestination() {
             guard window != nil, bounds.height > 0, let (line, arrived) = destination else { return }
             destination = nil
-            let lines = (text as NSString).components(separatedBy: "\n").count
+            let lines = BookPreview.line(atUTF16Offset: text.utf16.count, in: text)
             let start = CodeLanguage.range(ofLine: min(max(line, 1), lines), in: text)?.location ?? 0
             // Runestone loses the caret when the selection moves under a first responder.
             resignFirstResponder()

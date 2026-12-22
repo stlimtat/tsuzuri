@@ -40,13 +40,14 @@ public enum CodeLanguage: String, CaseIterable, Sendable {
     public static func range(ofLine line: Int, in text: String) -> NSRange? {
         guard line >= 1 else { return nil }
         let text = text as NSString
+        // Literally: otherwise a combining mark that starts a line hides the line feed before it.
         var start = 0
         for _ in 1..<line {
-            let next = text.range(of: "\n", range: NSRange(location: start, length: text.length - start))
+            let next = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
             guard next.location != NSNotFound else { return nil }
             start = next.upperBound
         }
-        let end = text.range(of: "\n", range: NSRange(location: start, length: text.length - start))
+        let end = text.range(of: "\n", options: .literal, range: NSRange(location: start, length: text.length - start))
         return NSRange(location: start, length: (end.location == NSNotFound ? text.length : end.location) - start)
     }
 
