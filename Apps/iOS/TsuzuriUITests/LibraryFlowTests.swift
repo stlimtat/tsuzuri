@@ -522,7 +522,7 @@ final class LibraryFlowTests: XCTestCase {
         app = launchApp(imports: ["epub2-reflowable.epub"],
                         arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         openImportedBook("A Study in Scarlet")
-        // A forced text size stays as it is through an audit, so whether text scales is judged above.
+        // Checking whether text scales resets a forced text size, so that is judged above.
         try auditMetadataEditor(sections: ["isbnField"])
     }
 
@@ -763,11 +763,25 @@ final class LibraryFlowTests: XCTestCase {
         undo()
         XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
         XCTAssertTrue(text.exists, "The file closed when its rename was undone")
+        // Nor does undoing a step from before it was opened close it (code review #68).
+        undo()
+        XCTAssertTrue(eventually { self.fileRow("style.css").value as? String == "Unsaved changes" }, "Nothing was undone")
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file closed")
+        XCTAssertFalse(element("fileMissing").exists)
 
         // What refuses a file operation is told on this page.
         fileAction("Delete", on: "chapter.xhtml")
         XCTAssertTrue(app.alerts["The File Can’t Be Changed"].waitForExistence(timeout: Self.timeout), "No reason given")
         app.alerts.buttons["OK"].tap()
+
+        // A file the package lists but the EPUB lacks says so (QA #68).
+        fileRow("content.opf").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("</manifest>") }, "The package document didn't open")
+        replaceText(of: text, with: (text.value as? String ?? "").replacingOccurrences(
+            of: "</manifest>", with: "<item id=\"gone\" href=\"gone.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"))
+        XCTAssertTrue(fileRow("gone.xhtml").waitForExistence(timeout: Self.timeout), "The file isn't listed")
+        fileRow("gone.xhtml").tap()
+        XCTAssertTrue(element("fileMissing").waitForExistence(timeout: Self.timeout), "Nothing says the file is missing")
     }
 
     func testTheFilesPassTheAccessibilityAudit() throws {
@@ -820,6 +834,11 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
         try audit(atThisSize)
         XCTAssertTrue(problem.exists, "The audit closed the list")
+        // The check for clipped text can't run at this size, so: the problem wraps onto lines enough for all its words.
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(window.contains(problem.frame), "\(problem.frame) runs out of \(window)")
+        let characters = CGFloat(problem.label.count)
+        XCTAssertGreaterThan(problem.frame.width * problem.frame.height, characters * 25 * 60, "The problem is cut short: \(problem.label)")
         // Last, as it closes the file's page beneath the list.
         try audit(.textClipped)
     }

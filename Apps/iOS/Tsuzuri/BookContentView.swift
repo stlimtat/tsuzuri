@@ -340,7 +340,6 @@ private struct FileDetail: View {
 private struct TextFile: View {
     let editor: BookEditor
     let path: String
-    @State private var opened: String?
     @State private var cursorLine = 1
     @State private var showsPreview = false
     /// The first markup problem, found once typing pauses: what Save would refuse.
@@ -352,7 +351,7 @@ private struct TextFile: View {
 
     var body: some View {
         Group {
-            if opened == path, let buffer = editor.openedText(path) {
+            if let buffer = editor.openedText(path) {
                 Group {
                     if let reason = buffer.readOnlyReason {
                         ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
@@ -370,7 +369,7 @@ private struct TextFile: View {
                     problem = editor.markupProblem(in: path)
                     checked = path
                 }
-            } else if opened == path {
+            } else if editor.contents(of: path) == nil {
                 // Listed by the package, which can name a file the EPUB lacks.
                 ContentUnavailableView("This File Is Missing", systemImage: "questionmark.folder",
                                        description: Text("The package document lists it, but it isn’t in the EPUB."))
@@ -379,10 +378,10 @@ private struct TextFile: View {
                 ProgressView()
             }
         }
-        // Opened here, not as the view draws: opening a file changes the session.
-        .task(id: path) {
-            editor.openText(path)
-            opened = path
+        // Opened here, not as the view draws: opening a file changes the session. An undo of a step from before the file
+        // was opened closes it, as does a reload, so then it opens again.
+        .onChange(of: editor.openedText(path) == nil, initial: true) { _, isClosed in
+            if isClosed { editor.openText(path) }
         }
         // A line to go to is in the text, not the preview.
         .onChange(of: landingLine, initial: true) { if landingLine != nil { showsPreview = false } }
@@ -397,7 +396,8 @@ private struct TextFile: View {
                    label: String(localized: "File Text"),
                    isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil,
                    goTo: landingLine, wentTo: { editor.landed() },
-                   undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo) {
+                   undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo,
+                   isStep: editor.isStep) {
             cursorLine = $0
         }
             .overlay(alignment: .bottom) {

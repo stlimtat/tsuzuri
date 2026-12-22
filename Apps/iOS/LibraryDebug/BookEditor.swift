@@ -71,6 +71,8 @@ final class BookEditor {
 
     var metadata: BookMetadata { session?.metadata ?? BookMetadata() }
     var canUndo: Bool { (session?.canUndo ?? false) && !isSaving }
+    /// The book is as an undo or redo left it, not as a change made since.
+    var isStep: Bool { session?.isStep ?? false }
     var canRedo: Bool { (session?.canRedo ?? false) && !isSaving }
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
