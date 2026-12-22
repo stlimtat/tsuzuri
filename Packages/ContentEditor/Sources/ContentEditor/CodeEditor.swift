@@ -43,14 +43,7 @@ public struct CodeEditor: UIViewRepresentable {
         view.textContainerInset = UIEdgeInsets(top: 12, left: 4, bottom: 12, right: 8)
         view.gutterLeadingPadding = 8
         view.undoManager?.disableUndoRegistration()
-        let theme = CodeTheme(context.environment)
-        context.coordinator.appearance = theme.appearance
-        if let language {
-            view.setState(TextViewState(text: text, theme: theme, language: Grammars.language(language),
-                                        languageProvider: Grammars.shared))
-        } else {
-            view.setState(TextViewState(text: text, theme: theme))
-        }
+        show(text, in: view, context: context)
         // The text inside, which accessibility reads as a text view; the view around it only scrolls.
         view.subviews.first { $0 is UIKeyInput }?.accessibilityIdentifier = "fileText"
         return view
@@ -59,8 +52,11 @@ public struct CodeEditor: UIViewRepresentable {
     public func updateUIView(_ view: TextView, context: Context) {
         context.coordinator.text = $text
         context.coordinator.cursorLine = cursorLine
-        let theme = CodeTheme(context.environment)
-        if theme.appearance != context.coordinator.appearance {
+        if language != context.coordinator.language {
+            // Another file, in a view SwiftUI kept: its text and grammar from the start.
+            show(text, in: view, context: context)
+        } else if CodeTheme.Appearance(context.environment) != context.coordinator.appearance {
+            let theme = CodeTheme(context.environment)
             context.coordinator.appearance = theme.appearance
             view.theme = theme
         }
@@ -79,6 +75,21 @@ public struct CodeEditor: UIViewRepresentable {
         }
     }
 
+    /// Shows `text` with the language's grammar and the theme for the appearance, as a file just opened.
+    private func show(_ text: String, in view: TextView, context: Context) {
+        let theme = CodeTheme(context.environment)
+        context.coordinator.appearance = theme.appearance
+        context.coordinator.language = language
+        context.coordinator.isSettingText = true
+        defer { context.coordinator.isSettingText = false }
+        if let language {
+            view.setState(TextViewState(text: text, theme: theme, language: Grammars.language(language),
+                                        languageProvider: Grammars.shared))
+        } else {
+            view.setState(TextViewState(text: text, theme: theme))
+        }
+    }
+
     public func makeCoordinator() -> Coordinator { Coordinator(text: $text, cursorLine: cursorLine) }
 
     @MainActor public final class Coordinator: @preconcurrency TextViewDelegate {
@@ -86,6 +97,7 @@ public struct CodeEditor: UIViewRepresentable {
         var cursorLine: (Int) -> Void
         var isSettingText = false
         var appearance: CodeTheme.Appearance?
+        var language: CodeLanguage?
 
         init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
 
@@ -101,23 +113,29 @@ public struct CodeEditor: UIViewRepresentable {
     }
 }
 
-/// The grammars as Runestone reads them, made once: preparing a language compiles its queries.
-@MainActor final class Grammars: TreeSitterLanguageProvider {
+/// The grammars as Runestone reads them, made once: preparing a language compiles its queries. Runestone may ask for an
+/// injected language while it parses, which it can do off the main thread, so the cache is locked.
+final class Grammars: TreeSitterLanguageProvider, @unchecked Sendable {
     static let shared = Grammars()
-    private static var made: [CodeLanguage: TreeSitterLanguage] = [:]
+    private let lock = NSLock()
+    private var made: [CodeLanguage: TreeSitterLanguage] = [:]
 
-    static func language(_ language: CodeLanguage) -> TreeSitterLanguage {
-        if let made = made[language] { return made }
-        let new = TreeSitterLanguage(language.grammar, highlightsQuery: .init(string: language.highlightsQuery),
-                                     injectionsQuery: language.injectionsQuery.map { .init(string: $0) })
-        made[language] = new
-        return new
+    static func language(_ language: CodeLanguage) -> TreeSitterLanguage { shared.language(language) }
+
+    private func language(_ language: CodeLanguage) -> TreeSitterLanguage {
+        lock.withLock {
+            if let made = made[language] { return made }
+            let new = TreeSitterLanguage(language.grammar, highlightsQuery: .init(string: language.highlightsQuery),
+                                         injectionsQuery: language.injectionsQuery.map { .init(string: $0) })
+            made[language] = new
+            return new
+        }
     }
 
     /// CSS in an XHTML `<style>`; the scripts a page may have aren't highlighted.
-    nonisolated func treeSitterLanguage(named languageName: String) -> TreeSitterLanguage? {
+    func treeSitterLanguage(named languageName: String) -> TreeSitterLanguage? {
         guard let language = CodeLanguage(rawValue: languageName), language == .css else { return nil }
-        return MainActor.assumeIsolated { Self.language(language) }
+        return self.language(language)
     }
 }
 
@@ -126,6 +144,10 @@ final class CodeTheme: Runestone.Theme {
     struct Appearance: Equatable {
         let isDark: Bool
         let size: DynamicTypeSize
+
+        init(_ environment: EnvironmentValues) {
+            (isDark, size) = (environment.colorScheme == .dark, environment.dynamicTypeSize)
+        }
     }
 
     let appearance: Appearance
@@ -134,7 +156,7 @@ final class CodeTheme: Runestone.Theme {
     private let traits: UITraitCollection
 
     @MainActor init(_ environment: EnvironmentValues) {
-        appearance = Appearance(isDark: environment.colorScheme == .dark, size: environment.dynamicTypeSize)
+        appearance = Appearance(environment)
         let (isDark, size) = (appearance.isDark, UIContentSizeCategory(appearance.size))
         traits = UITraitCollection { traits in
             traits.userInterfaceStyle = isDark ? .dark : .light
