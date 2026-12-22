@@ -17,6 +17,9 @@ public struct CodeEditor: UIViewRepresentable {
     let isEditable: Bool
     /// The 1-based line to mark, or nil for none.
     let markedLine: Int?
+    /// The 1-based line to put the cursor on, ready to type, or nil to leave it; `wentTo` is told once it's there.
+    let goTo: Int?
+    let wentTo: () -> Void
     /// The session's undo and redo, and whether each has a step to take.
     let undo: () -> Void
     let redo: () -> Void
@@ -26,6 +29,7 @@ public struct CodeEditor: UIViewRepresentable {
     let cursorLine: (Int) -> Void
 
     public init(text: Binding<String>, language: CodeLanguage?, label: String, isEditable: Bool, markedLine: Int?,
+                goTo: Int? = nil, wentTo: @escaping () -> Void = {},
                 undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool,
                 cursorLine: @escaping (Int) -> Void = { _ in }) {
         _text = text
@@ -33,6 +37,8 @@ public struct CodeEditor: UIViewRepresentable {
         self.label = label
         self.isEditable = isEditable
         self.markedLine = markedLine
+        self.goTo = goTo
+        self.wentTo = wentTo
         self.undo = undo
         self.redo = redo
         self.canUndo = canUndo
@@ -48,9 +54,45 @@ public struct CodeEditor: UIViewRepresentable {
         var undo: () -> Void = {}
         var redo: () -> Void = {}
         private var mirrored: (canUndo: Bool, canRedo: Bool)?
+        /// The 1-based line to go to once the view is on screen and laid out: a file just opened is neither.
+        private var destination: (line: Int, arrived: () -> Void)?
 
         /// The text inside, which accessibility reads as a text view; the view around it only scrolls.
         var textInput: UIView? { subviews.first { $0 is UIKeyInput } }
+
+        /// Puts the cursor at the start of the 1-based `line`, or of the last line when the text is shorter, with the line in
+        /// the upper part of the view, clear of the keyboard that comes up. Calls `arrived` once there.
+        func go(toLine line: Int, arrived: @escaping () -> Void) {
+            guard destination?.line != line else { return }
+            destination = (line, arrived)
+            setNeedsLayout()
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            // After the layout, and after the SwiftUI update that led to it, whose state `arrived` changes.
+            if destination != nil { DispatchQueue.main.async { [weak self] in self?.goToDestination() } }
+        }
+
+        private func goToDestination() {
+            guard window != nil, bounds.height > 0, let (line, arrived) = destination else { return }
+            destination = nil
+            let lines = (text as NSString).components(separatedBy: "\n").count
+            let start = CodeLanguage.range(ofLine: min(max(line, 1), lines), in: text)?.location ?? 0
+            // Runestone loses the caret when the selection moves under a first responder.
+            resignFirstResponder()
+            becomeFirstResponder()
+            let place = NSRange(location: start, length: 0)
+            scrollRangeToVisible(place)
+            selectedRange = place
+            layoutIfNeeded()
+            if let position = selectedTextRange?.start {
+                let top = caretRect(for: position).minY - bounds.height / 4
+                let end = max(contentSize.height + adjustedContentInset.bottom - bounds.height, -adjustedContentInset.top)
+                contentOffset.y = min(max(top, -adjustedContentInset.top), end)
+            }
+            arrived()
+        }
 
         /// Shows the session's steps in the undo manager, unless it still holds them: `force` after Runestone recorded
         /// typing of its own. Setting the text clears the undo manager, so the steps then go back in.
@@ -136,6 +178,7 @@ public struct CodeEditor: UIViewRepresentable {
         if view.highlightedRanges.first?.range != marked?.range {
             view.highlightedRanges = marked.map { [$0] } ?? []
         }
+        if let goTo { view.go(toLine: goTo, arrived: wentTo) }
     }
 
     /// Shows `text` with the language's grammar and the theme for the appearance, as a file just opened.
