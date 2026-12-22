@@ -78,7 +78,7 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
         case .saveBlocked(let problems):
             // The first, where an alert is all there is to tell of it; the editor lists them all.
             problems.first.map {
-                String(localized: "\($0.path) has a mistake on line \($0.line): \($0.endedMessage) Fix it, then save.")
+                String(localized: "\($0.path) has a mistake on line \($0.line.asLineNumber): \($0.endedMessage) Fix it, then save.")
             } ?? BookProblem.notEditable.explanation
         }
     }
@@ -94,6 +94,11 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     }
 
     var errorDescription: String? { explanation }
+}
+
+extension Int {
+    /// A line's number as the editor's margin shows it, without the grouping text gives numbers: 1200, not 1,200.
+    var asLineNumber: String { formatted(.number.grouping(.never)) }
 }
 
 extension SaveProblem {
@@ -154,7 +159,7 @@ enum FileRefusal: Equatable, Sendable {
             String(localized: "A file’s name can’t contain “\(character.description)”.")
         case .nameTaken: String(localized: "Another file in this folder has that name. Choose another one.")
         case .packageBroken(let line):
-            String(localized: "The package document has a mistake on line \(line). Fix it before you add, rename, move or delete files.")
+            String(localized: "The package document has a mistake on line \(line.asLineNumber). Fix it before you add, rename, move or delete files.")
         case .lastFile: String(localized: "The reading order needs at least one file, so its last file can’t be deleted.")
         case .tableOfContents: String(localized: "This file holds the table of contents, so it can’t be deleted.")
         case .other: String(localized: "Tsuzuri couldn’t change this file.")

@@ -64,6 +64,8 @@ import Testing
         let explanations = refusals.map { BookProblem.fileNotChanged($0).explanation }
         #expect(Set(explanations).count == refusals.count, "\(explanations)")
         #expect(explanations[3].contains("/") && explanations[6].contains("3"))
+        // QA #68: as the editor's margin numbers its lines.
+        #expect(BookProblem.fileNotChanged(.packageBroken(line: 1200)).explanation.contains("line 1200."))
     }
 
     @Test(arguments: [(EPUBError.lastSpineItem, FileRefusal.lastFile), (.navigationDocument, .tableOfContents),

@@ -165,7 +165,7 @@ private struct FileBrowser: View {
         List {
             if let problem = files.packageProblem {
                 Section {
-                    ProblemLabel(text: Text("The package document has a mistake on line \(problem.line). Files can’t be added, renamed, moved or deleted until it’s fixed."))
+                    ProblemLabel(text: Text("The package document has a mistake on line \(problem.line.asLineNumber). Files can’t be added, renamed, moved or deleted until it’s fixed."))
                         .accessibilityIdentifier("packageProblem")
                 }
             }
@@ -370,6 +370,11 @@ private struct TextFile: View {
                     problem = editor.markupProblem(in: path)
                     checked = path
                 }
+            } else if opened == path {
+                // Listed by the package, which can name a file the EPUB lacks.
+                ContentUnavailableView("This File Is Missing", systemImage: "questionmark.folder",
+                                       description: Text("The package document lists it, but it isn’t in the EPUB."))
+                    .accessibilityIdentifier("fileMissing")
             } else {
                 ProgressView()
             }
@@ -397,7 +402,7 @@ private struct TextFile: View {
         }
             .overlay(alignment: .bottom) {
                 if let problem, checked == path {
-                    Text("Mistake on line \(problem.line)")
+                    Text("Mistake on line \(problem.line.asLineNumber)")
                         .modifier(Note())
                         .accessibilityIdentifier("markupProblem")
                 }
@@ -466,9 +471,9 @@ private struct PreviewPane: View {
                 if let pause = preview.pause {
                     Group {
                         if pause.page == path {
-                            Text("Preview paused: line \(pause.line)")
+                            Text("Preview paused: line \(pause.line.asLineNumber)")
                         } else {
-                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line)")
+                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line.asLineNumber)")
                         }
                     }
                     .modifier(Note())

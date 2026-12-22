@@ -95,7 +95,7 @@ private struct SaveProblemsSheet: View {
         return layout {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(problem.path), line \(problem.line)").font(.headline)
+                Text("\(problem.path), line \(problem.line.asLineNumber)").font(.headline)
                 Text(verbatim: problem.summary)
                 Text(verbatim: problem.endedMessage).font(.subheadline)
             }

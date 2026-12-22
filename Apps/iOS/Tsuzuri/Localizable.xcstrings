@@ -10,7 +10,7 @@
     "%@ Is Busy": {
       "comment": "A lookup was refused for asking too often: the catalog's name."
     },
-    "%@ has a mistake on line %lld: %@ Fix it, then save.": {},
+    "%@ has a mistake on line %@: %@ Fix it, then save.": {},
     "%@ on this device": {
       "comment": "How much space the Library takes on this device, e.g. 24 kB on this device."
     },
@@ -25,7 +25,7 @@
         }
       }
     },
-    "%@, line %lld": {
+    "%@, line %@": {
       "comment": "Where a mistake that blocks Save is: a file in the EPUB, then the line."
     },
     "%lld Pages": {
@@ -215,7 +215,7 @@
     "Links to it in other files are updated.": {},
     "List": {},
     "Matches": {},
-    "Mistake on line %lld": {
+    "Mistake on line %@": {
       "comment": "Below the text of an open file: the line of the first mistake in its markup, which Save would refuse."
     },
     "Move Down": {},
@@ -282,10 +282,10 @@
     "Preview": {
       "comment": "The live preview of the open file's page: the switch to it, and its spoken name."
     },
-    "Preview paused: %@, line %lld": {
+    "Preview paused: %@, line %@": {
       "comment": "The markup of the file named, shown for the stylesheet open, is broken at this line, so the preview keeps its last good render."
     },
-    "Preview paused: line %lld": {
+    "Preview paused: line %@": {
       "comment": "The open file's markup is broken at this line, so the preview keeps its last good page."
     },
     "Publisher": {},
@@ -411,9 +411,10 @@
       }
     },
     "The markup has a mistake.": {},
-    "The package document has a mistake on line %lld. Files can’t be added, renamed, moved or deleted until it’s fixed.": {},
-    "The package document has a mistake on line %lld. Fix it before you add, rename, move or delete files.": {},
+    "The package document has a mistake on line %@. Files can’t be added, renamed, moved or deleted until it’s fixed.": {},
+    "The package document has a mistake on line %@. Fix it before you add, rename, move or delete files.": {},
     "The package document lists a file that isn’t in the EPUB.": {},
+    "The package document lists it, but it isn’t in the EPUB.": {},
     "The reading order names a file the package document doesn’t list.": {},
     "The reading order needs at least one file, so its last file can’t be deleted.": {},
     "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.": {},
@@ -423,6 +424,7 @@
     "This EPUB’s fonts can only be shown with the UUID in this field. Undo this change to save.": {},
     "This File Can’t Be Edited": {},
     "This File Doesn’t Open Here": {},
+    "This File Is Missing": {},
     "This Picture Can’t Be Shown": {},
     "This Work Can’t Be Opened": {},
     "This Work Can’t Be Saved Yet": {},
