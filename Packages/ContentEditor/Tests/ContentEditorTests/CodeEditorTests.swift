@@ -78,6 +78,69 @@ import UIKit
         #expect(lineAtCursor() == "<p>line 1</p>" && view.contentOffset.y <= 0)
     }
 
+    /// QA #68: a line near the end isn't left behind the keyboard, nor the note over the text's foot.
+    @Test func theLastLineGoneToStaysInSightAsTheKeyboardComesUp() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        var arrived = false
+        view.go(toLine: 300) { arrived = true }
+        try await eventually { arrived }
+        view.frame.size.height = 180
+        view.layoutIfNeeded()
+        let caret = view.caretRect(for: try #require(view.selectedTextRange?.start))
+        let clear = CGRect(origin: view.contentOffset, size: CGSize(width: 600, height: 180 - 50))
+        #expect(clear.contains(CGPoint(x: 1, y: caret.minY)) && clear.contains(CGPoint(x: 1, y: caret.maxY)), "\(caret) isn't in \(clear)")
+    }
+
+    /// QA #68: text an undo sets far down a long file shows at once, where the user was, with the cursor at the change.
+    @Test func textSetFromElsewhereFarDownStaysInSight() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        var arrived = false
+        view.go(toLine: 290) { arrived = true }
+        try await eventually { arrived }
+        let (before, offset, cursor) = (view.text, view.contentOffset, view.selectedRange)
+        view.insertText("x😀")
+        view.show(before)
+        view.layoutIfNeeded()
+        #expect(view.text == before && view.selectedRange == cursor)
+        #expect(abs(view.contentOffset.y - offset.y) < 1, "It scrolled from \(offset) to \(view.contentOffset)")
+        #expect(ink(in: view) > 500, "No text shows")
+        // Only part of a character changes, and line breaks that Runestone would rewrite.
+        for text in ["a😀b", "a😁b", "", "a\r\nb", "a\nb", "a\rb\u{301}"] {
+            view.show(text)
+            #expect(view.text == text)
+        }
+    }
+
+    /// An editor of 300 lines that wrap on screen, 600 by 400 points, and the window that holds it.
+    private func onScreen() -> (view: CodeEditor.EditorView, window: UIWindow) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let view = CodeEditor.EditorView()
+        view.frame = window.bounds
+        view.backgroundColor = .white
+        view.isLineWrappingEnabled = true
+        let words = String(repeating: "words that wrap ", count: 20)
+        view.text = (1...300).map { "<p>line \($0) \(words)</p>" }.joined(separator: "\n")
+        window.addSubview(view)
+        window.isHidden = false
+        return (view, window)
+    }
+
+    /// How many dark pixels the view shows.
+    private func ink(in view: UIView) -> Int {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        }.cgImage!
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+        CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            .draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return pixels.count { $0 < 100 }
+    }
+
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(20)) }
         #expect(condition())

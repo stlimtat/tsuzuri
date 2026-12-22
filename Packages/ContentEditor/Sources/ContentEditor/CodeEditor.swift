@@ -54,11 +54,42 @@ public struct CodeEditor: UIViewRepresentable {
         var undo: () -> Void = {}
         var redo: () -> Void = {}
         private var mirrored: (canUndo: Bool, canRedo: Bool)?
+        private var laidOutWidth: CGFloat = 0
         /// The 1-based line to go to once the view is on screen and laid out: a file just opened is neither.
         private var destination: (line: Int, arrived: () -> Void)?
 
+        /// How far down the view a line gone to is, of the view's height.
+        static let landingHeight: CGFloat = 1 / 6
+
+        public override init(frame: CGRect) {
+            super.init(frame: frame)
+            // So the last line can be that far up too, clear of the keyboard and of a note over the text's foot.
+            verticalOverscrollFactor = 1 - Self.landingHeight
+        }
+
+        required init?(coder: NSCoder) { fatalError("Not made from a nib") }
+
         /// The text inside, which accessibility reads as a text view; the view around it only scrolls.
         var textInput: UIView? { subviews.first { $0 is UIKeyInput } }
+
+        /// Shows `new`, text from elsewhere such as an undo, by replacing only what differs: setting the whole text drops
+        /// the heights of its lines, which far down a long file leaves nothing in sight. The cursor goes after the change.
+        func show(_ new: String) {
+            let (old, new) = (text as NSString, new as NSString)
+            var (start, oldEnd, newEnd) = (0, old.length, new.length)
+            while start < min(oldEnd, newEnd), old.character(at: start) == new.character(at: start) { start += 1 }
+            while oldEnd > start, newEnd > start, old.character(at: oldEnd - 1) == new.character(at: newEnd - 1) {
+                (oldEnd, newEnd) = (oldEnd - 1, newEnd - 1)
+            }
+            // Whole characters: half of an emoji's surrogate pair, or of a CR LF, isn't text of its own.
+            let range = old.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: oldEnd - start))
+            let end = new.length - (old.length - range.upperBound)
+            if range.location <= end {
+                replace(range, withText: new.substring(with: NSRange(location: range.location, length: end - range.location)))
+            }
+            // Runestone rewrites line breaks as it replaces text; the session's stay as they are.
+            if text as NSString != new { text = new as String }
+        }
 
         /// Puts the cursor at the start of the 1-based `line`, or of the last line when the text is shorter, with the line in
         /// the upper part of the view, clear of the keyboard that comes up. Calls `arrived` once there.
@@ -70,6 +101,13 @@ public struct CodeEditor: UIViewRepresentable {
 
         public override func layoutSubviews() {
             super.layoutSubviews()
+            if bounds.width != laidOutWidth {
+                laidOutWidth = bounds.width
+                // Runestone leaves a mark where the lines wrapped at the old width.
+                let marks = highlightedRanges
+                highlightedRanges = []
+                highlightedRanges = marks
+            }
             // After the layout, and after the SwiftUI update that led to it, whose state `arrived` changes.
             if destination != nil { DispatchQueue.main.async { [weak self] in self?.goToDestination() } }
         }
@@ -87,7 +125,7 @@ public struct CodeEditor: UIViewRepresentable {
             selectedRange = place
             layoutIfNeeded()
             if let position = selectedTextRange?.start {
-                let top = caretRect(for: position).minY - bounds.height / 4
+                let top = caretRect(for: position).minY - bounds.height * Self.landingHeight
                 let end = max(contentSize.height + adjustedContentInset.bottom - bounds.height, -adjustedContentInset.top)
                 contentOffset.y = min(max(top, -adjustedContentInset.top), end)
             }
@@ -167,8 +205,10 @@ public struct CodeEditor: UIViewRepresentable {
         // SwiftUI is updating from.
         if view.text != text {
             context.coordinator.isSettingText = true
-            view.text = text
+            view.show(text)
             context.coordinator.isSettingText = false
+            // Runestone recorded the replacement as a step of its own.
+            view.mirror(canUndo: canUndo, canRedo: canRedo, force: true)
         }
         view.isEditable = isEditable
         view.textInput?.accessibilityLabel = label
