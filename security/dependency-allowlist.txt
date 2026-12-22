@@ -9,3 +9,15 @@
 # THIRD_PARTY_LICENSES. Tarball SHA-256 900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b,
 # vendored by scripts/vendor-libarchive.sh.
 vendored Packages/Archive/Sources/CArchive https://github.com/libarchive/libarchive v3.8.11 BSD-2-Clause 2026-11-25
+
+# Runestone 0.5.2 (commit 592434a), the code editor in ContentEditor (#53, #67). MIT, Simon Støvring. Approved by the
+# Lead in the M3 spec's Runestone gate (#53) and #67.
+https://github.com/simonbs/Runestone.git
+# Tree-sitter 0.20.9 (commit 98be227), the parser Runestone 0.5.2 declares as a package dependency. MIT, Max Brunsfeld.
+# Approved by the Lead on 2026-12-22 (#67).
+https://github.com/tree-sitter/tree-sitter
+# Tree-sitter grammars for the code editor, at the commits simonbs/TreeSitterLanguages pins, vendored by
+# scripts/vendor-tree-sitter-grammars.sh (CSS generated again for ABI 14). Approved by the Lead in #53 and #67.
+vendored Packages/ContentEditor/Sources/TreeSitterHTML https://github.com/tree-sitter/tree-sitter-html 73a3947324f6efddf9e17c0ea58d454843590cc0 MIT 2026-12-02
+vendored Packages/ContentEditor/Sources/TreeSitterCSS https://github.com/tree-sitter/tree-sitter-css dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f MIT 2026-12-02
+vendored Packages/ContentEditor/Sources/TreeSitterXML https://github.com/tree-sitter-grammars/tree-sitter-xml 5000ae8f22d11fbe93939b05c1e37cf21117162d MIT 2026-12-02
