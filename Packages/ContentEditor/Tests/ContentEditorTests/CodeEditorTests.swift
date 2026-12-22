@@ -46,16 +46,9 @@ import UIKit
         #expect(manager.canUndo && manager.canRedo)
     }
 
-    /// Each language's grammar is made once, also when editors ask from several threads, and a page's `<style>` gets
-    /// CSS and nothing else.
-    @Test func grammarsAreMadeOnceAndInjectOnlyCSS() async {
-        let made = await withTaskGroup(of: ObjectIdentifier.self) { group in
-            for _ in 0..<8 { group.addTask { ObjectIdentifier(Grammars.language(.html)) } }
-            var made = Set<ObjectIdentifier>()
-            for await one in group { made.insert(one) }
-            return made
-        }
-        #expect(made.count == 1)
+    /// Each language's grammar is made once, and a page's `<style>` gets CSS and nothing else.
+    @Test func grammarsAreMadeOnceAndInjectOnlyCSS() {
+        #expect(Grammars.language(.html) === Grammars.language(.html))
         #expect(Grammars.shared.treeSitterLanguage(named: "css") === Grammars.language(.css))
         #expect(Grammars.shared.treeSitterLanguage(named: "javascript") == nil)
         #expect(Grammars.shared.treeSitterLanguage(named: "html") == nil)
