@@ -14,19 +14,25 @@ concurrency:
 
 jobs:
   test:
-    name: Test ${{ matrix.package }}
-    runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [ComicStructure, Persistence, Archive, EPUBCore, BookLookup, ContentEditor, App, Scripts]
+    name: Test packages, app and scripts
+    runs-on: macos-26-intel
+    # Intel, as is every macOS job here but the UI tests: GitHub is short of arm64 macOS runners, and cancels jobs that
+    # wait too long for one ("not acquired by Runner"; rerun-dropped.yml reruns those). One job, not one per package,
+    # asks for fewer runners. Every package runs, even after one fails, and each failure is reported.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/test.sh ${{ matrix.package }}
+      - run: |
+          failed=()
+          for p in $(ls Packages) App Scripts; do
+            echo "::group::$p"
+            scripts/test.sh "$p" || failed+=("$p")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then echo "::error::Tests failed: ${failed[*]}"; exit 1; fi
 
   app:
     name: Build iOS app (Simulator, unsigned)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # The app links EPUBCore, Archive and BookLookup, so this also builds them, libarchive's vendored C included, for iOS.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +41,7 @@ jobs:
   ui:
     name: UI flow tests (iOS Simulator)
     runs-on: macos-26
+    # arm64: on the Intel runner the simulator is so slow that UI queries and accessibility audits time out.
     # Unverified on the hosted runner (its Xcode may lack the iOS 26 runtime or an iPhone 17 simulator), so it
     # reports without blocking until a green run shows it works there.
     continue-on-error: true
@@ -81,7 +88,7 @@ jobs:
 
   sast:
     name: SAST (CodeQL)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     permissions:
       contents: read
       security-events: write

@@ -1,0 +1,44 @@
+name: Rerun jobs GitHub dropped
+
+# GitHub cancels a job it finds no runner for, and fails one whose runner it loses contact with: the run then reads as
+# failed though nothing in it did. This reruns such a run, up to five attempts in all, and also one that passed without
+# its UI tests, as they don't block a run. A run with any other failure is left alone, so real failures still show.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Rerun jobs without a runner
+    if: github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DROPPED: not acquired by Runner|hosted runner lost communication
+        run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          if [[ -z "$jobs" ]]; then echo "Nothing failed."; exit 0; fi
+          for job in $jobs; do
+            # A job's id is its check run's.
+            if ! gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | grep -Eq "$DROPPED"; then
+              echo "Job $job ran and failed, or was cancelled for another reason: not rerunning."; exit 0
+            fi
+          done
+          # Rerunning an older commit's run would cancel the newer commit's, as both are in one concurrency group.
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" --jq .object.sha) || { echo "The branch is gone."; exit 0; }
+          if [[ "$head" != "$SHA" ]]; then echo "The branch has moved on."; exit 0; fi
+          gh api -X POST "repos/$GH_REPO/actions/runs/$RUN/rerun-failed-jobs" >/dev/null
+          echo "Rerunning: $jobs"
