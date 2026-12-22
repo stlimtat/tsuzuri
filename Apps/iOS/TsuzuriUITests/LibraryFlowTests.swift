@@ -712,7 +712,6 @@ final class LibraryFlowTests: XCTestCase {
 
         // Committed, so the undo is a step of the session's, which Redo then takes back (QA #67: not the text's own).
         XCTAssertTrue(eventually { self.app.buttons["undoEdit"].isEnabled && !self.app.buttons["redoEdit"].isEnabled })
-        sleep(1)
         text.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(eventually { text.value as? String == whole }, "Command-Z didn't undo the typing: \(text.value ?? "")")
         XCTAssertTrue(eventually { !mistake.exists }, "Still marked once undone")

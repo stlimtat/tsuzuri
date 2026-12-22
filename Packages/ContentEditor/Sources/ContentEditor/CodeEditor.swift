@@ -49,11 +49,13 @@ public struct CodeEditor: UIViewRepresentable {
         var redo: () -> Void = {}
         private var mirrored: (canUndo: Bool, canRedo: Bool)?
 
-        /// Shows the session's steps in the undo manager, if anything changed them: `force` after Runestone recorded
-        /// typing of its own.
+        /// Shows the session's steps in the undo manager, unless it still holds them: `force` after Runestone recorded
+        /// typing of its own. Setting the text clears the undo manager, so the steps then go back in.
         func mirror(canUndo: Bool, canRedo: Bool, force: Bool = false) {
-            guard let manager = undoManager, force || mirrored?.canUndo != canUndo || mirrored?.canRedo != canRedo,
-                  !manager.isUndoing, !manager.isRedoing else { return }
+            guard let manager = undoManager, !manager.isUndoing, !manager.isRedoing else { return }
+            let held = mirrored.map { $0 == (canUndo, canRedo) } == true
+                && manager.canUndo == canUndo && manager.canRedo == canRedo
+            guard force || !held else { return }
             mirrored = (canUndo, canRedo)
             // Runestone keeps the group of the last typing open for a second.
             while manager.groupingLevel > 0 { manager.endUndoGrouping() }
