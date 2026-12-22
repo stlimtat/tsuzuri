@@ -171,6 +171,9 @@
     },
     "Edit Content": {},
     "Editor": {},
+    "File Text": {
+      "comment": "VoiceOver: the text of the file open in the editor."
+    },
     "Find Metadata": {},
     "Find by ISBN": {},
     "Fonts": {},
@@ -209,6 +212,9 @@
     "Links to it in other files are updated.": {},
     "List": {},
     "Matches": {},
+    "Mistake on line %lld": {
+      "comment": "Below the text of an open file: the line of the first mistake in its markup, which Save would refuse."
+    },
     "Move Down": {},
     "Move Up": {},
     "Name": {

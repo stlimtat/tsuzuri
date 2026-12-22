@@ -339,7 +339,10 @@ import Testing
 
     @Test func anEditedNCXIsChecked() throws {
         var document = try Fixtures.open("epub2-minimal")
-        try document.replaceContents(of: "OEBPS/toc.ncx", with: Data("<ncx>\n<navMap>\n</ncx>".utf8))
+        let broken = Data("<ncx>\n<navMap>\n</ncx>".utf8)
+        #expect(document.markupProblem(in: broken, at: "OEBPS/toc.ncx")?.line == 3, "found before the book holds it")
+        #expect(document.saveProblems().isEmpty)
+        try document.replaceContents(of: "OEBPS/toc.ncx", with: broken)
         #expect(document.saveProblems().map(\.path) == ["OEBPS/toc.ncx"])
     }
 

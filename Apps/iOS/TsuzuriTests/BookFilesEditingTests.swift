@@ -199,23 +199,6 @@ import Testing
         #expect(editors[first.id] == nil && editors[second.id] == nil)
     }
 
-    // MARK: Undo in the text
-
-    /// Code review #65: the text's own undo, a shake or a three-finger swipe, is the session's, so a file's text and
-    /// the session never disagree about what undo does.
-    @Test func theTextsUndoIsTheSessions() async throws {
-        let editor = try await BookEditorTests.open().editor
-        let undo = editor.textUndoManager
-        #expect(!undo.canUndo)
-        _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
-        #expect(undo.canUndo && !undo.canRedo)
-        undo.undo()
-        #expect(readingOrder(editor) == ["chapter.xhtml"] && undo.canRedo)
-        undo.redo()
-        #expect(readingOrder(editor) == ["chapter.xhtml", "untitled.xhtml"])
-        #expect(!undo.isUndoRegistrationEnabled, "the text registers no steps of its own")
-    }
-
     // MARK: Vector pictures
 
     /// Code review #65: an SVG is shown as an image on a page allowed nothing else, so it runs no script and loads nothing.

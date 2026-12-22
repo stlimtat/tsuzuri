@@ -205,7 +205,7 @@ public struct EPUBDocument: Sendable {
         for path in entries where path != packagePath && !inheritedMalformed.contains(path)
             && Self.checkedTypes.contains(mediaType(of: path) ?? "") {
             guard let bytes = replaced[path], bytes != sourceBytes(of: path) else { continue }
-            if let problem = SaveProblem(notWellFormed: bytes, at: path) { problems.append(problem) }
+            if let problem = markupProblem(in: bytes, at: path) { problems.append(problem) }
         }
         if case let .malformed(problem, _) = package { return problems + [problem] }
         if !fontsLackingKey.isEmpty {
@@ -217,7 +217,7 @@ public struct EPUBDocument: Sendable {
             problems.append(problem(.obfuscatedFontsLostKey, at: package.root, in: package, message))
         }
         guard revision.package != opened else { return problems }
-        if let problem = SaveProblem(notWellFormed: revision.package, at: packagePath, isPackage: true) { return problems + [problem] }
+        if let problem = markupProblem(in: revision.package, at: packagePath) { return problems + [problem] }
         let package = (try? PackageDocument(path: packagePath, bytes: revision.package)) ?? base
         for (element, path) in package.itemsWithoutEntries(Set(entries)) where !openedProblems.contains("item:\(path)") {
             problems.append(problem(.missingFile, at: element, in: package, "The package lists \(path), which the book lacks."))
@@ -227,6 +227,15 @@ public struct EPUBDocument: Sendable {
                 .unknownSpineItem, at: element, in: package, "The reading order names “\(idref)”, which no manifest item has."))
         }
         return problems
+    }
+
+    /// The first problem in `data` as the markup of the file at `path`, found as `saveProblems` finds it: for the package
+    /// document, XHTML (nav documents included) and NCX files. Nil when it is well-formed, and for any other file. The
+    /// working copy need not hold `data`, so an editor can check text while it is typed.
+    public func markupProblem(in data: Data, at path: String) -> SaveProblem? {
+        let isPackage = path == packagePath
+        guard isPackage || Self.checkedTypes.contains(mediaType(of: path) ?? "") else { return nil }
+        return SaveProblem(notWellFormed: data, at: path, isPackage: isPackage)
     }
 
     /// Writes the EPUB to a new file at `url`: `mimetype` first and stored (added if the source had none), then every
