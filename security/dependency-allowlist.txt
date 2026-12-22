@@ -17,7 +17,8 @@ https://github.com/simonbs/Runestone.git
 # Approved by the Lead on 2026-12-22 (#67).
 https://github.com/tree-sitter/tree-sitter
 # Tree-sitter grammars for the code editor, at the commits simonbs/TreeSitterLanguages pins, vendored by
-# scripts/vendor-tree-sitter-grammars.sh (CSS generated again for ABI 14). Approved by the Lead in #53 and #67.
+# scripts/vendor-tree-sitter-grammars.sh (CSS generated again for ABI 14). Approved by the Lead in #53 and in #67,
+# written on 2026-12-02.
 vendored Packages/ContentEditor/Sources/TreeSitterHTML https://github.com/tree-sitter/tree-sitter-html 73a3947324f6efddf9e17c0ea58d454843590cc0 MIT 2026-12-02
 vendored Packages/ContentEditor/Sources/TreeSitterCSS https://github.com/tree-sitter/tree-sitter-css dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f MIT 2026-12-02
 vendored Packages/ContentEditor/Sources/TreeSitterXML https://github.com/tree-sitter-grammars/tree-sitter-xml 5000ae8f22d11fbe93939b05c1e37cf21117162d MIT 2026-12-02
