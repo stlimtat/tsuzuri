@@ -17,7 +17,7 @@ jobs:
     name: Test packages, app and scripts
     runs-on: macos-26-intel
     # Intel, as is every macOS job here but the UI tests: GitHub is short of arm64 macOS runners, and cancels jobs that
-    # wait too long for one ("not acquired by Runner"; rerun-unstarted.yml reruns those). One job, not one per package,
+    # wait too long for one ("not acquired by Runner"; rerun-dropped.yml reruns those). One job, not one per package,
     # asks for fewer runners. Every package runs, even after one fails, and each failure is reported.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
