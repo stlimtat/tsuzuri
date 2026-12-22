@@ -46,7 +46,7 @@ struct BookContentView: View {
 
     /// Opens the file the editor's `landing` names; its text then goes to the line.
     private func openLanding() {
-        guard let path = editor.landing?.path else { return }
+        guard let path = editor.openLanding() else { return }
         selection = path
         if browsesAlone { pushed = path }
     }

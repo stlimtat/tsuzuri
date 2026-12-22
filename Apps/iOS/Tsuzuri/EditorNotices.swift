@@ -27,7 +27,7 @@ private struct EditorNotices: ViewModifier {
                 editor.goTo(problem)
                 goToLanding()
             }) {
-                SaveProblemsSheet(problems: editor.saveProblems, choose: Device.editsContent ? { chosen = $0 } : nil)
+                SaveProblemsSheet(problems: editor.saveProblems, choose: { chosen = $0 })
             }
     }
 }
@@ -43,12 +43,11 @@ extension View {
 private struct SaveProblemsSheet: View {
     /// As the sheet opened: the editor's list empties as it closes.
     @State private var problems: [SaveProblem]
-    /// Nil where files can't be edited, on iPhone.
-    let choose: ((SaveProblem) -> Void)?
+    let choose: (SaveProblem) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(problems: [SaveProblem], choose: ((SaveProblem) -> Void)?) {
+    init(problems: [SaveProblem], choose: @escaping (SaveProblem) -> Void) {
         _problems = State(initialValue: problems)
         self.choose = choose
     }
@@ -63,19 +62,15 @@ private struct SaveProblemsSheet: View {
                 Section {
                     ForEach(problems.indices, id: \.self) { index in
                         let problem = problems[index]
-                        if let choose {
-                            Button {
-                                choose(problem)
-                                dismiss()
-                            } label: {
-                                row(problem).contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(Text("Opens the file at this line."))
-                            .accessibilityIdentifier("saveProblem")
-                        } else {
-                            row(problem).accessibilityIdentifier("saveProblem")
+                        Button {
+                            choose(problem)
+                            dismiss()
+                        } label: {
+                            row(problem).contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(Text("Opens the file at this line."))
+                        .accessibilityIdentifier("saveProblem")
                     }
                 } header: {
                     // In the primary color: the system's grey is too faint on the grouped background.

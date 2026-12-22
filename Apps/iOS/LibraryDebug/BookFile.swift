@@ -103,7 +103,7 @@ extension SaveProblem {
         case .notWellFormed: String(localized: "The markup has a mistake.")
         case .missingFile: String(localized: "The package document lists a file that isn’t in the EPUB.")
         case .unknownSpineItem: String(localized: "The reading order names a file the package document doesn’t list.")
-        case .packageUnreadable: String(localized: "The package document is missing a part every EPUB needs.")
+        case .packageUnreadable: String(localized: "Tsuzuri can’t read the package document.")
         case .obfuscatedFontsLostKey: String(localized: "The EPUB’s fonts can’t be shown without the identifier that was changed.")
         }
     }

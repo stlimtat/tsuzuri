@@ -115,7 +115,7 @@ struct BookDetailView: View {
                 .ignoresSafeArea()
         }
         // While the Work's files are open, their page tells of them.
-        .notices(of: editor) { editingContent = true }
+        .notices(of: editor) { editingContent = Device.editsContent }
     }
 
     private var asksBeforeLeaving: Bool { editor.hasUnsavedChanges || editor.isSaving }

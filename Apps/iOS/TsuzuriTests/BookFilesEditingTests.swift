@@ -178,6 +178,7 @@ import Testing
         editor.goTo(missing)
         #expect(editor.landing == BookEditor.Landing(path: "OEBPS/content.opf", line: line))
         #expect(editor.saveProblems.isEmpty)
+        #expect(editor.openLanding() == "OEBPS/content.opf" && editor.landing != nil, "The text hasn't gone there yet")
         editor.landed()
         #expect(editor.landing == nil)
 
@@ -187,6 +188,20 @@ import Testing
                     in: "OEBPS/chapter.xhtml")
         await editor.save()
         #expect(editor.saveProblems.isEmpty && editor.notice == nil && !editor.hasUnsavedChanges)
+    }
+
+    /// Review #68: a file that no longer opens for editing has no line to go to, so it opens once and doesn't come back.
+    @Test func goingToAProblemInAReadOnlyFileOpensItOnce() async throws {
+        let editor = try await BookEditorTests.open().editor
+        _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
+        editor.openText("OEBPS/chapter.xhtml")
+        editor.type("<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>\n<html>猫<a href=\"untitled.xhtml\">1</a>\n<p>", in: "OEBPS/chapter.xhtml")
+        _ = editor.renameFile(try file("untitled.xhtml", in: editor), to: "notes")
+        try #require(editor.openText("OEBPS/chapter.xhtml")?.readOnlyReason == .notText)
+        await editor.save()
+        editor.goTo(try #require(editor.saveProblems.first))
+        #expect(editor.openLanding() == "OEBPS/chapter.xhtml")
+        #expect(editor.landing == nil && editor.openLanding() == nil)
     }
 
     /// #68: one Save writes the form's edit and a file's, and the Work follows the package document edited as text.

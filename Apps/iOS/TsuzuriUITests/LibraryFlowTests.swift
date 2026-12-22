@@ -658,7 +658,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#
+        let whole = Self.page("Watson arrived")
         replaceText(of: text, with: whole)
         XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
 
@@ -700,7 +700,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Lestrade typed</p></body></html>"#
+        let whole = Self.page("Lestrade typed")
         replaceText(of: text, with: whole)
         XCTAssertTrue(preview.staticTexts["Lestrade typed"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
         let mistake = element("markupProblem")
@@ -795,14 +795,20 @@ final class LibraryFlowTests: XCTestCase {
         app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: Self.timeout), "The switch shows no preview")
         app.segmentedControls["previewSwitch"].buttons["Text"].tap()
-        // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
-        // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
+        // Checking for clipped or unscaled text returns the text to its usual size, at which this page closes so the file
+        // shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it. The other checks see this page.
+        let atThisSize = XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .textClipped])
+        try audit(atThisSize)
+        XCTAssertTrue(app.segmentedControls["previewSwitch"].exists, "The audit closed the file's page")
 
         // A save this file's mistake blocks is told on its page (code review #65).
         let text = app.textViews["fileText"]
         text.tap()
         text.typeText("<")
         XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        // Choosing the mistake leaves the preview for the text.
+        app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
+        XCTAssertTrue(eventually { !text.exists }, "The switch shows no preview")
         saveMetadata.tap()
         let problem = element("saveProblem")
         XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
@@ -810,10 +816,12 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(eventually { !problem.exists }, "The list stayed")
         XCTAssertTrue(text.exists, "The file closed")
         XCTAssertTrue(eventually { text.value(forKey: "hasKeyboardFocus") as? Bool == true }, "The text isn't ready to type in")
-        // Audited last, as the audit closes the file's page beneath the list.
         saveMetadata.tap()
         XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
-        try audit(.all.subtracting(.dynamicType))
+        try audit(atThisSize)
+        XCTAssertTrue(problem.exists, "The audit closed the list")
+        // Last, as it closes the file's page beneath the list.
+        try audit(.textClipped)
     }
 
     /// #68: a word typed in a file is there after a save and a relaunch, with an edit from the form in the same save.
@@ -907,12 +915,13 @@ final class LibraryFlowTests: XCTestCase {
         text.typeText("/* a */")
         XCTAssertTrue(eventually { self.saveMetadata.isEnabled })
 
-        app.navigationBars.buttons["Details"].firstMatch.press(forDuration: 1.5)
-        // A busy machine can take the long press for a tap, which goes to the details at once.
-        if !eventually(timeout: 3, { self.app.navigationBars["Details"].exists }) {
-            XCTAssertFalse(app.buttons["Library"].exists, "The back button leads straight to the Library")
-            app.buttons["Details"].firstMatch.tap()
-        }
+        // The list opens under the finger, which leaves it before it lifts: lifted there, it would choose a page.
+        app.navigationBars.buttons["Details"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 1.5, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6)))
+        let listed = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Details", "BackButton")).firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: Self.timeout), "The long press opened no list of pages")
+        XCTAssertFalse(app.buttons["Library"].exists, "The back button leads straight to the Library")
+        listed.tap()
         XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: Self.timeout), "Back isn't the details")
 
         app.buttons["backToLibrary"].tap()

@@ -136,6 +136,14 @@ final class BookEditor {
         landing = Landing(path: problem.path, line: problem.line)
     }
 
+    /// Opens the file `landing` names and returns its path; nil when there is none. The text then goes to the line, but a
+    /// file that can't be edited has no cursor to put there, so it is done with.
+    func openLanding() -> String? {
+        guard let path = landing?.path else { return nil }
+        if openText(path).map({ $0.readOnlyReason != nil }) ?? true { landing = nil }
+        return path
+    }
+
     /// The text is open at `landing`, so opening the file again leaves the cursor alone.
     func landed() { landing = nil }
 
