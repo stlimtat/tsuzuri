@@ -14,15 +14,21 @@ concurrency:
 
 jobs:
   test:
-    name: Test ${{ matrix.package }}
+    name: Test packages, app and scripts
     runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [ComicStructure, Persistence, Archive, EPUBCore, BookLookup, ContentEditor, App, Scripts]
+    # One job, not one per package: GitHub runs five macOS jobs at a time for this repository, and jobs left waiting
+    # are cancelled ("not acquired by Runner"). With this one the run asks for five. Every package runs, even after
+    # one fails, and each failure is reported.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/test.sh ${{ matrix.package }}
+      - run: |
+          failed=()
+          for p in $(ls Packages) App Scripts; do
+            echo "::group::$p"
+            scripts/test.sh "$p" || failed+=("$p")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then echo "::error::Tests failed: ${failed[*]}"; exit 1; fi
 
   app:
     name: Build iOS app (Simulator, unsigned)
