@@ -25,6 +25,9 @@
         }
       }
     },
+    "%@, line %lld": {
+      "comment": "Where a mistake that blocks Save is: a file in the EPUB, then the line."
+    },
     "%lld Pages": {
       "comment": "A comic Work's Page count in the Library.",
       "localizations": {
@@ -244,6 +247,9 @@
     "No Preview": {},
     "None": {},
     "Not in Your Library": {},
+    "Nothing was saved, and your edits are still here. Fix what’s listed, then save.": {
+      "comment": "Above the list of what blocked a save."
+    },
     "Number": {},
     "OK": {
       "localizations": {
@@ -265,6 +271,9 @@
           }
         }
       }
+    },
+    "Opens the file at this line.": {
+      "comment": "VoiceOver hint of a mistake that blocks Save."
     },
     "Other": {},
     "Other Apps": {},
@@ -389,6 +398,7 @@
     },
     "That name is too long. Choose a shorter one.": {},
     "The Camera Isn’t Available": {},
+    "The EPUB’s fonts can’t be shown without the identifier that was changed.": {},
     "The File Can’t Be Changed": {},
     "The Library could not be opened.": {
       "localizations": {
@@ -400,8 +410,12 @@
         }
       }
     },
+    "The markup has a mistake.": {},
     "The package document has a mistake on line %lld. Files can’t be added, renamed, moved or deleted until it’s fixed.": {},
     "The package document has a mistake on line %lld. Fix it before you add, rename, move or delete files.": {},
+    "The package document is missing a part every EPUB needs.": {},
+    "The package document lists a file that isn’t in the EPUB.": {},
+    "The reading order names a file the package document doesn’t list.": {},
     "The reading order needs at least one file, so its last file can’t be deleted.": {},
     "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.": {},
     "This EPUB is copy-protected (DRM), so Tsuzuri can’t open it. Import a DRM-free copy instead, such as one from the publisher or a store that sells EPUBs without DRM.": {},

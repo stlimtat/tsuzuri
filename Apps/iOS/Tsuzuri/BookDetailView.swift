@@ -114,8 +114,8 @@ struct BookDetailView: View {
                 .presentationDetents([.medium, .large])
                 .ignoresSafeArea()
         }
-        // While the Work's files are open, their page tells of it.
-        .noticeAlert(editor)
+        // While the Work's files are open, their page tells of them.
+        .notices(of: editor) { editingContent = true }
     }
 
     private var asksBeforeLeaving: Bool { editor.hasUnsavedChanges || editor.isSaving }
