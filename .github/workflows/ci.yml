@@ -16,9 +16,9 @@ jobs:
   test:
     name: Test packages, app and scripts
     runs-on: macos-26-intel
-    # Intel, as are the app build and CodeQL: GitHub is short of arm64 macOS runners, and cancels jobs that wait too long
-    # for one ("not acquired by Runner"). The image has the same Xcode and simulators. One job, not one per package, asks
-    # for fewer runners. Every package runs, even after one fails, and each failure is reported.
+    # Intel, as is every macOS job here: GitHub is short of arm64 macOS runners, and cancels jobs that wait too long for
+    # one ("not acquired by Runner"). The image has the same Xcode and simulators. One job, not one per package, asks for
+    # fewer runners. Every package runs, even after one fails, and each failure is reported.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
@@ -40,7 +40,7 @@ jobs:
 
   ui:
     name: UI flow tests (iOS Simulator)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # Unverified on the hosted runner (its Xcode may lack the iOS 26 runtime or an iPhone 17 simulator), so it
     # reports without blocking until a green run shows it works there.
     continue-on-error: true
@@ -50,7 +50,7 @@ jobs:
 
   ui-ipad:
     name: UI flow tests (iPad Simulator)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # A Work's content is edited on iPad only, so its flows run there; the rest of the suite runs on iPhone above.
     # Unverified on the hosted runner like the iPhone job, so it reports without blocking.
     continue-on-error: true
