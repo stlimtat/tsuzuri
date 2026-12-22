@@ -61,14 +61,10 @@ import TreeSitter
                     #expect(error == 0, "the error is the declaration's")
                     text.replaceSubrange(declaration, with: String(repeating: " ", count: text[declaration].count))
                 }
-                let parser = ts_parser_new()
-                defer { ts_parser_delete(parser) }
-                ts_parser_set_language(parser, language.grammar)
-                let tree = text.withCString { ts_parser_parse_string(parser, nil, $0, UInt32(strlen($0))) }
-                defer { ts_tree_delete(tree) }
-                let root = ts_tree_root_node(tree)
-                let sexp = ts_node_string(root).map { String(cString: $0) } ?? ""
-                #expect(!ts_node_has_error(root), "\(name): \(path): \(sexp.prefix(400))")
+                parse(text, language) { root in
+                    let sexp = ts_node_string(root).map { String(cString: $0) } ?? ""
+                    #expect(!ts_node_has_error(root), "\(name): \(path): \(sexp.prefix(400))")
+                }
                 checked.insert(language)
             }
         }
@@ -77,18 +73,23 @@ import TreeSitter
 
     /// The rows that error nodes start on.
     private func errorRows(in text: String, _ language: CodeLanguage) -> [UInt32] {
-        let parser = ts_parser_new()
-        defer { ts_parser_delete(parser) }
-        ts_parser_set_language(parser, language.grammar)
-        let tree = text.withCString { ts_parser_parse_string(parser, nil, $0, UInt32(strlen($0))) }
-        defer { ts_tree_delete(tree) }
         var rows: [UInt32] = []
         func visit(_ node: TSNode) {
             if ts_node_is_error(node) || ts_node_is_missing(node) { rows.append(ts_node_start_point(node).row) }
             for index in 0..<ts_node_child_count(node) { visit(ts_node_child(node, index)) }
         }
-        visit(ts_tree_root_node(tree))
+        parse(text, language, visit)
         return rows
+    }
+
+    /// Parses `text` with the language's grammar and hands `body` the tree's root.
+    private func parse(_ text: String, _ language: CodeLanguage, _ body: (TSNode) -> Void) {
+        let parser = ts_parser_new()
+        defer { ts_parser_delete(parser) }
+        ts_parser_set_language(parser, language.grammar)
+        let tree = text.withCString { ts_parser_parse_string(parser, nil, $0, UInt32(strlen($0))) }
+        defer { ts_tree_delete(tree) }
+        body(ts_tree_root_node(tree))
     }
 
     /// The editor marks the line a problem names: line feeds count, as libxml2 counts them, in UTF-16 as UIKit does.
