@@ -1,7 +1,7 @@
 name: Rerun jobs GitHub never started
 
 # GitHub cancels a job it finds no runner for, and the run then reads as failed though nothing in it did. This reruns
-# such a run, up to five attempts in all. A run with any other failure is left alone, so real failures still show.
+# such a run, up to five attempts in all, and also one that passed without its UI tests (they don't block a run). A run with any other failure is left alone, so real failures still show.
 on:
   workflow_run:
     workflows: [CI]
