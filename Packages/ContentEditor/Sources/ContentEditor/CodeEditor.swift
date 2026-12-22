@@ -49,6 +49,9 @@ public struct CodeEditor: UIViewRepresentable {
         var redo: () -> Void = {}
         private var mirrored: (canUndo: Bool, canRedo: Bool)?
 
+        /// The text inside, which accessibility reads as a text view; the view around it only scrolls.
+        var textInput: UIView? { subviews.first { $0 is UIKeyInput } }
+
         /// Shows the session's steps in the undo manager, unless it still holds them: `force` after Runestone recorded
         /// typing of its own. Setting the text clears the undo manager, so the steps then go back in.
         func mirror(canUndo: Bool, canRedo: Bool, force: Bool = false) {
@@ -100,9 +103,8 @@ public struct CodeEditor: UIViewRepresentable {
         view.gutterLeadingPadding = 8
         show(text, in: view, context: context)
         view.mirror(canUndo: canUndo, canRedo: canRedo, force: true)
-        // The text inside, which accessibility reads as a text view; the view around it only scrolls.
-        view.subviews.first { $0 is UIKeyInput }?.accessibilityIdentifier = "fileText"
-        view.subviews.first { $0 is UIKeyInput }?.accessibilityLabel = label
+        view.textInput?.accessibilityIdentifier = "fileText"
+        view.textInput?.accessibilityLabel = label
         return view
     }
 
@@ -127,7 +129,7 @@ public struct CodeEditor: UIViewRepresentable {
             context.coordinator.isSettingText = false
         }
         view.isEditable = isEditable
-        view.subviews.first { $0 is UIKeyInput }?.accessibilityLabel = label
+        view.textInput?.accessibilityLabel = label
         view.mirror(canUndo: canUndo, canRedo: canRedo)
         let marked = markedLine.flatMap { CodeLanguage.range(ofLine: $0, in: view.text) }
             .map { HighlightedRange(id: "markupProblem", range: $0, color: .systemRed.withAlphaComponent(0.25)) }
