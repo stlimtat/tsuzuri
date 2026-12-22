@@ -1,4 +1,5 @@
 import ContentEditor
+import EPUBCore
 import SwiftUI
 import WebKit
 
@@ -333,19 +334,32 @@ private struct TextFile: View {
     @State private var opened: String?
     @State private var cursorLine = 1
     @State private var showsPreview = false
+    /// The first markup problem, found once typing pauses: what Save would refuse.
+    @State private var problem: SaveProblem?
+    /// The file `problem` was found in.
+    @State private var checked: String?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
             if opened == path, let buffer = editor.openedText(path) {
-                if let reason = buffer.readOnlyReason {
-                    ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
-                                           description: Text(reason == .notText ? "Its text isn’t in an encoding Tsuzuri reads." : "This part of the EPUB can’t be changed."))
-                } else if let preview = editor.preview, editor.files.file(path)?.hasPreview == true {
-                    withPreview(preview, text: buffer.text)
-                } else {
-                    text
+                Group {
+                    if let reason = buffer.readOnlyReason {
+                        ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
+                                               description: Text(reason == .notText ? "Its text isn’t in an encoding Tsuzuri reads." : "This part of the EPUB can’t be changed."))
+                    } else if let preview = editor.preview, editor.files.file(path)?.hasPreview == true {
+                        withPreview(preview, text: buffer.text)
+                    } else {
+                        text
+                    }
+                }
+                // Marked again once typing pauses; at once for a file just opened.
+                .task(id: Refresh(path: path, text: buffer.text)) {
+                    if checked == path { try? await Task.sleep(for: BookEditingSession.typingPause) }
+                    guard !Task.isCancelled else { return }
+                    problem = editor.markupProblem(in: path)
+                    checked = path
                 }
             } else {
                 ProgressView()
@@ -359,8 +373,16 @@ private struct TextFile: View {
     }
 
     private var text: some View {
-        MarkupTextView(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
-                       isEditable: !editor.isSaving, undoManager: editor.textUndoManager) { cursorLine = $0 }
+        CodeEditor(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
+                   language: editor.files.file(path).flatMap { CodeLanguage(mediaType: $0.mediaType) },
+                   isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil) { cursorLine = $0 }
+            .overlay(alignment: .bottom) {
+                if let problem, checked == path {
+                    Text("Mistake on line \(problem.line)")
+                        .modifier(Note())
+                        .accessibilityIdentifier("markupProblem")
+                }
+            }
     }
 
     @ViewBuilder private func withPreview(_ preview: BookPreview, text typed: String) -> some View {
@@ -440,17 +462,6 @@ private struct PreviewPane: View {
             }
     }
 
-    /// A word laid over the top of the preview.
-    private struct Note: ViewModifier {
-        func body(content: Content) -> some View {
-            content
-                .font(.callout)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .padding(8)
-        }
-    }
 }
 
 /// Shows the preview's one web view; layouts that switch hand it from one place to the next.
@@ -472,68 +483,15 @@ private struct PreviewWebView: UIViewRepresentable {
     }
 }
 
-/// Text typed as it is: markup breaks when quotes turn curly or two hyphens a dash, which SwiftUI's `TextEditor` can't be
-/// told not to do.
-private struct MarkupTextView: UIViewRepresentable {
-    @Binding var text: String
-    let isEditable: Bool
-    /// The session's: text set from elsewhere, as an undo sets it, would leave steps of the text view's own stale.
-    let undoManager: UndoManager
-    /// Told the 1-based line the cursor is on as it moves.
-    var cursorLine: (Int) -> Void = { _ in }
-
-    /// A text view whose undo, a shake or a three-finger swipe, is the one given.
-    final class TextView: UITextView {
-        var sessionUndo: UndoManager?
-        override var undoManager: UndoManager? { sessionUndo }
-    }
-
-    func makeUIView(context: Context) -> TextView {
-        let view = TextView()
-        view.sessionUndo = undoManager
-        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
-        view.adjustsFontForContentSizeCategory = true
-        view.autocapitalizationType = .none
-        view.autocorrectionType = .no
-        view.spellCheckingType = .no
-        view.smartQuotesType = .no
-        view.smartDashesType = .no
-        view.smartInsertDeleteType = .no
-        view.inlinePredictionType = .no
-        view.backgroundColor = .systemBackground
-        view.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
-        view.accessibilityIdentifier = "fileText"
-        view.delegate = context.coordinator
-        return view
-    }
-
-    func updateUIView(_ view: TextView, context: Context) {
-        context.coordinator.text = $text
-        context.coordinator.cursorLine = cursorLine
-        // Only text from elsewhere, such as an undo: setting it moves the cursor to the end.
-        if view.text != text {
-            // Told of that move, the coordinator would change the state SwiftUI is updating from. The preview stays at
-            // the line last edited until the cursor is moved.
-            context.coordinator.isSettingText = true
-            view.text = text
-            context.coordinator.isSettingText = false
-        }
-        view.isEditable = isEditable
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text, cursorLine: cursorLine) }
-
-    final class Coordinator: NSObject, UITextViewDelegate {
-        var text: Binding<String>
-        var cursorLine: (Int) -> Void
-        var isSettingText = false
-        init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
-        func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
-
-        func textViewDidChangeSelection(_ view: UITextView) {
-            guard !isSettingText else { return }
-            cursorLine(BookPreview.line(atUTF16Offset: view.selectedRange.location, in: view.text))
-        }
+/// A word laid over the editor or the preview.
+private struct Note: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+            .padding(8)
     }
 }
 

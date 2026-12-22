@@ -87,10 +87,6 @@ final class BookEditor {
         changeSession { $0.redo() }
     }
 
-    /// The undo of a file's text view, a shake or a three-finger swipe: the session's, so the text registers no steps of
-    /// its own that would disagree with it.
-    @ObservationIgnored private(set) lazy var textUndoManager: UndoManager = SessionUndoManager(editor: self)
-
     // MARK: Files
 
     /// The book's files as the file browser lists them.
@@ -120,6 +116,9 @@ final class BookEditor {
         guard !isSaving else { return }
         changeSession { $0.type(text, in: path) }
     }
+
+    /// The first problem in the markup of the open file at `path`, with typing not yet committed; nil when there is none.
+    func markupProblem(in path: String) -> SaveProblem? { session?.markupProblem(in: path) }
 
     /// The bytes of the file at `path` in the book as edited.
     func contents(of path: String) -> Data? { try? session?.document.contents(of: path) }
@@ -450,20 +449,4 @@ final class BookEditor {
         toldOfNewerVersion = false
         state = .editing
     }
-}
-
-/// An undo manager whose undo and redo are the editor's, and which takes no steps registered with it.
-private final class SessionUndoManager: UndoManager {
-    private weak var editor: BookEditor?
-
-    @MainActor init(editor: BookEditor) {
-        self.editor = editor
-        super.init()
-        disableUndoRegistration()
-    }
-
-    override var canUndo: Bool { MainActor.assumeIsolated { editor?.canUndo ?? false } }
-    override var canRedo: Bool { MainActor.assumeIsolated { editor?.canRedo ?? false } }
-    override func undo() { MainActor.assumeIsolated { editor?.undo() } }
-    override func redo() { MainActor.assumeIsolated { editor?.redo() } }
 }

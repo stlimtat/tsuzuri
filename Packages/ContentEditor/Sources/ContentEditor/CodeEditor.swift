@@ -1,0 +1,199 @@
+#if canImport(Runestone)
+@preconcurrency import Runestone
+import SwiftUI
+import UIKit
+
+/// The code editor (#53, #67): a file's text with line numbers, highlighted for its language in the light or dark
+/// appearance, with the line of the first markup problem marked. Text is typed as it is: quotes don't turn curly nor
+/// two hyphens into a dash.
+///
+/// The editor records no undo of its own. The session's undo is the only one, so Command-Z and Shift-Command-Z reach the
+/// app's Undo and Redo, and text set from elsewhere, as an undo sets it, leaves no stale steps behind.
+public struct CodeEditor: UIViewRepresentable {
+    @Binding var text: String
+    let language: CodeLanguage?
+    let isEditable: Bool
+    /// The 1-based line to mark, or nil for none.
+    let markedLine: Int?
+    /// Told the 1-based line the cursor is on as it moves.
+    let cursorLine: (Int) -> Void
+
+    public init(text: Binding<String>, language: CodeLanguage?, isEditable: Bool, markedLine: Int?,
+                cursorLine: @escaping (Int) -> Void = { _ in }) {
+        _text = text
+        self.language = language
+        self.isEditable = isEditable
+        self.markedLine = markedLine
+        self.cursorLine = cursorLine
+    }
+
+    public func makeUIView(context: Context) -> TextView {
+        let view = TextView()
+        view.editorDelegate = context.coordinator
+        view.showLineNumbers = true
+        view.lineSelectionDisplayType = .line
+        view.isLineWrappingEnabled = true
+        view.autocorrectionType = .no
+        view.autocapitalizationType = .none
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.backgroundColor = .systemBackground
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 4, bottom: 12, right: 8)
+        view.gutterLeadingPadding = 8
+        view.undoManager?.disableUndoRegistration()
+        let theme = CodeTheme(context.environment)
+        context.coordinator.appearance = theme.appearance
+        if let language {
+            view.setState(TextViewState(text: text, theme: theme, language: Grammars.language(language),
+                                        languageProvider: Grammars.shared))
+        } else {
+            view.setState(TextViewState(text: text, theme: theme))
+        }
+        // The text inside, which accessibility reads as a text view; the view around it only scrolls.
+        view.subviews.first { $0 is UIKeyInput }?.accessibilityIdentifier = "fileText"
+        return view
+    }
+
+    public func updateUIView(_ view: TextView, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.cursorLine = cursorLine
+        let theme = CodeTheme(context.environment)
+        if theme.appearance != context.coordinator.appearance {
+            context.coordinator.appearance = theme.appearance
+            view.theme = theme
+        }
+        // Only text from elsewhere, such as an undo. Told of the cursor's move, the coordinator would change the state
+        // SwiftUI is updating from.
+        if view.text != text {
+            context.coordinator.isSettingText = true
+            view.text = text
+            context.coordinator.isSettingText = false
+        }
+        view.isEditable = isEditable
+        let marked = markedLine.flatMap { CodeLanguage.range(ofLine: $0, in: view.text) }
+            .map { HighlightedRange(id: "markupProblem", range: $0, color: .systemRed.withAlphaComponent(0.25)) }
+        if view.highlightedRanges.first?.range != marked?.range {
+            view.highlightedRanges = marked.map { [$0] } ?? []
+        }
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator(text: $text, cursorLine: cursorLine) }
+
+    @MainActor public final class Coordinator: @preconcurrency TextViewDelegate {
+        var text: Binding<String>
+        var cursorLine: (Int) -> Void
+        var isSettingText = false
+        var appearance: CodeTheme.Appearance?
+
+        init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
+
+        public func textViewDidChange(_ view: TextView) {
+            guard !isSettingText else { return }
+            text.wrappedValue = view.text
+        }
+
+        public func textViewDidChangeSelection(_ view: TextView) {
+            guard !isSettingText else { return }
+            cursorLine(BookPreview.line(atUTF16Offset: view.selectedRange.location, in: view.text))
+        }
+    }
+}
+
+/// The grammars as Runestone reads them, made once: preparing a language compiles its queries.
+@MainActor final class Grammars: TreeSitterLanguageProvider {
+    static let shared = Grammars()
+    private static var made: [CodeLanguage: TreeSitterLanguage] = [:]
+
+    static func language(_ language: CodeLanguage) -> TreeSitterLanguage {
+        if let made = made[language] { return made }
+        let new = TreeSitterLanguage(language.grammar, highlightsQuery: .init(string: language.highlightsQuery),
+                                     injectionsQuery: language.injectionsQuery.map { .init(string: $0) })
+        made[language] = new
+        return new
+    }
+
+    /// CSS in an XHTML `<style>`; the scripts a page may have aren't highlighted.
+    nonisolated func treeSitterLanguage(named languageName: String) -> TreeSitterLanguage? {
+        guard let language = CodeLanguage(rawValue: languageName), language == .css else { return nil }
+        return MainActor.assumeIsolated { Self.language(language) }
+    }
+}
+
+/// The editor's colors and font, resolved for one appearance and text size.
+final class CodeTheme: Runestone.Theme {
+    struct Appearance: Equatable {
+        let isDark: Bool
+        let size: DynamicTypeSize
+    }
+
+    let appearance: Appearance
+    let font: UIFont
+    let lineNumberFont: UIFont
+    private let traits: UITraitCollection
+
+    @MainActor init(_ environment: EnvironmentValues) {
+        appearance = Appearance(isDark: environment.colorScheme == .dark, size: environment.dynamicTypeSize)
+        let (isDark, size) = (appearance.isDark, UIContentSizeCategory(appearance.size))
+        traits = UITraitCollection { traits in
+            traits.userInterfaceStyle = isDark ? .dark : .light
+            traits.preferredContentSizeCategory = size
+        }
+        let base = UIFont.monospacedSystemFont(ofSize: 17, weight: .regular)
+        font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base, compatibleWith: traits)
+        lineNumberFont = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .monospacedDigitSystemFont(ofSize: 14, weight: .regular), compatibleWith: traits)
+    }
+
+    private func resolve(_ color: UIColor) -> UIColor { color.resolvedColor(with: traits) }
+    private func pair(_ light: UInt32, _ dark: UInt32) -> UIColor {
+        func color(_ hex: UInt32) -> UIColor {
+            UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                    blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        }
+        return color(appearance.isDark ? dark : light)
+    }
+
+    var textColor: UIColor { resolve(.label) }
+    var gutterBackgroundColor: UIColor { resolve(.secondarySystemBackground) }
+    var gutterHairlineColor: UIColor { resolve(.separator) }
+    var lineNumberColor: UIColor { resolve(.secondaryLabel) }
+    var selectedLineBackgroundColor: UIColor { resolve(.secondarySystemBackground) }
+    var selectedLinesLineNumberColor: UIColor { resolve(.label) }
+    var selectedLinesGutterBackgroundColor: UIColor { resolve(.tertiarySystemBackground) }
+    var invisibleCharactersColor: UIColor { resolve(.tertiaryLabel) }
+    var pageGuideHairlineColor: UIColor { resolve(.separator) }
+    var pageGuideBackgroundColor: UIColor { resolve(.secondarySystemBackground) }
+    var markedTextBackgroundColor: UIColor { resolve(.systemFill) }
+
+    /// Each style's color on the editor's background, at least 4.5 to 1 against it in both appearances.
+    func textColor(for highlightName: String) -> UIColor? {
+        switch HighlightStyle(highlightName: highlightName) {
+        case .tag: pair(0x9B2393, 0xFF7AB2)
+        case .attribute: pair(0x815F03, 0xE5C07B)
+        case .string: pair(0xC41A16, 0xFF8170)
+        case .comment: pair(0x5D6C79, 0x9AA5B1)
+        case .keyword: pair(0x9B2393, 0xFF7AB2)
+        case .property: pair(0x326D74, 0x78C2B3)
+        case .constant: pair(0x1C00CF, 0xA7A3FF)
+        case .type: pair(0x0B4F79, 0x6BDFFF)
+        case .punctuation: resolve(.secondaryLabel)
+        case .error: resolve(.systemRed)
+        case nil: nil
+        }
+    }
+
+    func fontTraits(for highlightName: String) -> FontTraits {
+        HighlightStyle(highlightName: highlightName) == .comment ? .italic : []
+    }
+
+    func shadow(for highlightName: String) -> NSShadow? { nil }
+
+    func highlightedRange(forFoundTextRange foundTextRange: NSRange,
+                          ofStyle style: UITextSearchFoundTextStyle) -> HighlightedRange? {
+        let color: UIColor = style == .highlighted ? .systemYellow : .systemYellow.withAlphaComponent(0.3)
+        return HighlightedRange(range: foundTextRange, color: resolve(color), cornerRadius: 2)
+    }
+}
+#endif

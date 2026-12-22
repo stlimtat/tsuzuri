@@ -658,7 +658,8 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        replaceText(of: text, with: #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#)
+        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#
+        replaceText(of: text, with: whole)
         XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
 
         text.typeText("<")
@@ -678,13 +679,49 @@ final class LibraryFlowTests: XCTestCase {
         // Once the page is whole, it stays shown, and the preview says the stylesheet's edits don't show on it.
         fileRow("chapter.xhtml").tap()
         XCTAssertTrue(eventually { (text.value as? String ?? "").hasSuffix("<") }, "The file didn't open")
-        // Below the text: the cursor goes to its end.
-        text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
-        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        replaceText(of: text, with: whole)
         XCTAssertTrue(eventually { !paused.exists }, "Still paused once the markup is whole")
         fileRow("style.css").tap()
         XCTAssertTrue(element("previewUnused").waitForExistence(timeout: Self.timeout), "No word that no file uses the stylesheet")
         XCTAssertTrue(preview.staticTexts["Watson arrived"].exists, "The page shown went")
+    }
+
+    /// #67: the code editor numbers its lines, shows typing in the preview, marks the first mistake once typing pauses,
+    /// and takes Command-Z, Shift-Command-Z and Command-S from a hardware keyboard.
+    func testTheCodeEditorMarksAMistakeAndTakesTheKeyboardShortcuts() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("chapter.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        XCTAssertTrue(app.scrollViews.staticTexts["1"].exists && app.scrollViews.staticTexts["2"].exists, "No line numbers")
+        let preview = app.webViews.firstMatch
+        XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
+            .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
+
+        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Lestrade typed</p></body></html>"#
+        replaceText(of: text, with: whole)
+        XCTAssertTrue(preview.staticTexts["Lestrade typed"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
+        let mistake = element("markupProblem")
+        XCTAssertFalse(mistake.exists, "A mistake in whole markup")
+
+        text.typeText("\n<")
+        XCTAssertTrue(mistake.waitForExistence(timeout: Self.timeout), "No mistake marked")
+        XCTAssertEqual(mistake.label, "Mistake on line 2")
+
+        text.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(eventually { text.value as? String == whole }, "Command-Z didn't undo the typing: \(text.value ?? "")")
+        XCTAssertTrue(eventually { !mistake.exists }, "Still marked once undone")
+        text.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertTrue(eventually { text.value as? String == whole + "\n<" }, "Shift-Command-Z didn't redo it: \(text.value ?? "")")
+        XCTAssertTrue(mistake.waitForExistence(timeout: Self.timeout), "Not marked again once redone")
+
+        text.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(eventually { text.value as? String == whole })
+        XCTAssertEqual(fileRow("chapter.xhtml").value as? String, "Unsaved changes")
+        text.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(eventually { self.fileRow("chapter.xhtml").value as? String != "Unsaved changes" }, "Command-S didn't save")
     }
 
     func testAPictureOpensReadOnlyAndAFileTypedInIsMarkedUntilSaved() throws {
