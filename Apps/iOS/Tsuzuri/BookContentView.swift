@@ -375,7 +375,11 @@ private struct TextFile: View {
     private var text: some View {
         CodeEditor(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
                    language: editor.files.file(path).flatMap { CodeLanguage(mediaType: $0.mediaType) },
-                   isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil) { cursorLine = $0 }
+                   label: String(localized: "File Text"),
+                   isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil,
+                   undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo) {
+            cursorLine = $0
+        }
             .overlay(alignment: .bottom) {
                 if let problem, checked == path {
                     Text("Mistake on line \(problem.line)")

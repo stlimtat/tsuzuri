@@ -7,28 +7,82 @@ import UIKit
 /// appearance, with the line of the first markup problem marked. Text is typed as it is: quotes don't turn curly nor
 /// two hyphens into a dash.
 ///
-/// The editor records no undo of its own. The session's undo is the only one, so Command-Z and Shift-Command-Z reach the
-/// app's Undo and Redo, and text set from elsewhere, as an undo sets it, leaves no stale steps behind.
+/// The session's undo is the only one: Command-Z, Shift-Command-Z, a shake and the three-finger swipes run `undo` and
+/// `redo`, and text set from elsewhere, as an undo sets it, leaves no stale steps behind.
 public struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
     let language: CodeLanguage?
+    /// What VoiceOver calls the text, such as the file's name.
+    let label: String
     let isEditable: Bool
     /// The 1-based line to mark, or nil for none.
     let markedLine: Int?
+    /// The session's undo and redo, and whether each has a step to take.
+    let undo: () -> Void
+    let redo: () -> Void
+    let canUndo: Bool
+    let canRedo: Bool
     /// Told the 1-based line the cursor is on as it moves.
     let cursorLine: (Int) -> Void
 
-    public init(text: Binding<String>, language: CodeLanguage?, isEditable: Bool, markedLine: Int?,
+    public init(text: Binding<String>, language: CodeLanguage?, label: String, isEditable: Bool, markedLine: Int?,
+                undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool,
                 cursorLine: @escaping (Int) -> Void = { _ in }) {
         _text = text
         self.language = language
+        self.label = label
         self.isEditable = isEditable
         self.markedLine = markedLine
+        self.undo = undo
+        self.redo = redo
+        self.canUndo = canUndo
+        self.canRedo = canRedo
         self.cursorLine = cursorLine
     }
 
-    public func makeUIView(context: Context) -> TextView {
-        let view = TextView()
+    /// A text view whose undo is the session's. UIKit gives Command-Z, Shift-Command-Z, a shake and the three-finger
+    /// swipes to the undo manager of the text inside, Runestone's own, which can't be replaced. So that undo manager
+    /// holds no step of Runestone's: just one that runs the session's undo, and one that runs its redo, set again each
+    /// time the text or the session's steps change.
+    public final class EditorView: TextView {
+        var undo: () -> Void = {}
+        var redo: () -> Void = {}
+        private var mirrored: (canUndo: Bool, canRedo: Bool)?
+
+        /// Shows the session's steps in the undo manager, if anything changed them: `force` after Runestone recorded
+        /// typing of its own.
+        func mirror(canUndo: Bool, canRedo: Bool, force: Bool = false) {
+            guard let manager = undoManager, force || mirrored?.canUndo != canUndo || mirrored?.canRedo != canRedo,
+                  !manager.isUndoing, !manager.isRedoing else { return }
+            mirrored = (canUndo, canRedo)
+            // Runestone keeps the group of the last typing open for a second.
+            while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+            manager.removeAllActions()
+            if canUndo { register(in: manager) { $0.step(\.undo) } }
+            if canRedo {
+                // A step goes on the redo stack only as it is registered during an undo: this one's.
+                // An undo runs in a group of its own, so the redo step is registered without one.
+                register(in: manager) { view in manager.registerUndo(withTarget: view) { $0.step(\.redo) } }
+                manager.undo()
+            }
+        }
+
+        private func register(in manager: UndoManager, _ action: @escaping (EditorView) -> Void) {
+            manager.beginUndoGrouping()
+            manager.registerUndo(withTarget: self, handler: action)
+            manager.endUndoGrouping()
+        }
+
+        /// Runs the session's undo or redo once UIKit's undo is done with the step, then shows the steps it leaves.
+        private func step(_ action: KeyPath<EditorView, () -> Void>) {
+            mirrored = nil
+            DispatchQueue.main.async { [weak self] in self?[keyPath: action]() }
+        }
+    }
+
+    public func makeUIView(context: Context) -> EditorView {
+        let view = EditorView()
+        (view.undo, view.redo) = (undo, redo)
         view.editorDelegate = context.coordinator
         view.showLineNumbers = true
         view.lineSelectionDisplayType = .line
@@ -42,14 +96,17 @@ public struct CodeEditor: UIViewRepresentable {
         view.backgroundColor = .systemBackground
         view.textContainerInset = UIEdgeInsets(top: 12, left: 4, bottom: 12, right: 8)
         view.gutterLeadingPadding = 8
-        view.undoManager?.disableUndoRegistration()
         show(text, in: view, context: context)
+        view.mirror(canUndo: canUndo, canRedo: canRedo, force: true)
         // The text inside, which accessibility reads as a text view; the view around it only scrolls.
         view.subviews.first { $0 is UIKeyInput }?.accessibilityIdentifier = "fileText"
+        view.subviews.first { $0 is UIKeyInput }?.accessibilityLabel = label
         return view
     }
 
-    public func updateUIView(_ view: TextView, context: Context) {
+    public func updateUIView(_ view: EditorView, context: Context) {
+        (view.undo, view.redo) = (undo, redo)
+        context.coordinator.steps = (canUndo, canRedo)
         context.coordinator.text = $text
         context.coordinator.cursorLine = cursorLine
         if language != context.coordinator.language {
@@ -68,6 +125,8 @@ public struct CodeEditor: UIViewRepresentable {
             context.coordinator.isSettingText = false
         }
         view.isEditable = isEditable
+        view.subviews.first { $0 is UIKeyInput }?.accessibilityLabel = label
+        view.mirror(canUndo: canUndo, canRedo: canRedo)
         let marked = markedLine.flatMap { CodeLanguage.range(ofLine: $0, in: view.text) }
             .map { HighlightedRange(id: "markupProblem", range: $0, color: .systemRed.withAlphaComponent(0.25)) }
         if view.highlightedRanges.first?.range != marked?.range {
@@ -76,7 +135,7 @@ public struct CodeEditor: UIViewRepresentable {
     }
 
     /// Shows `text` with the language's grammar and the theme for the appearance, as a file just opened.
-    private func show(_ text: String, in view: TextView, context: Context) {
+    private func show(_ text: String, in view: EditorView, context: Context) {
         let theme = CodeTheme(context.environment)
         context.coordinator.appearance = theme.appearance
         context.coordinator.language = language
@@ -98,11 +157,17 @@ public struct CodeEditor: UIViewRepresentable {
         var isSettingText = false
         var appearance: CodeTheme.Appearance?
         var language: CodeLanguage?
+        var steps = (canUndo: false, canRedo: false)
 
         init(text: Binding<String>, cursorLine: @escaping (Int) -> Void) { (self.text, self.cursorLine) = (text, cursorLine) }
 
         public func textViewDidChange(_ view: TextView) {
             guard !isSettingText else { return }
+            // Once Runestone has recorded the typing as a step of its own, which it may do after telling of it.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view = view as? EditorView else { return }
+                view.mirror(canUndo: self.steps.canUndo, canRedo: self.steps.canRedo, force: true)
+            }
             text.wrappedValue = view.text
         }
 

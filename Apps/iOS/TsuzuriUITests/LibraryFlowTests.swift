@@ -710,9 +710,13 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(mistake.waitForExistence(timeout: Self.timeout), "No mistake marked")
         XCTAssertEqual(mistake.label, "Mistake on line 2")
 
+        // Committed, so the undo is a step of the session's, which Redo then takes back (QA #67: not the text's own).
+        XCTAssertTrue(eventually { self.app.buttons["undoEdit"].isEnabled && !self.app.buttons["redoEdit"].isEnabled })
+        sleep(1)
         text.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(eventually { text.value as? String == whole }, "Command-Z didn't undo the typing: \(text.value ?? "")")
         XCTAssertTrue(eventually { !mistake.exists }, "Still marked once undone")
+        XCTAssertTrue(eventually { self.app.buttons["redoEdit"].isEnabled }, "Command-Z wasn't the session's undo")
         text.typeKey("z", modifierFlags: [.command, .shift])
         XCTAssertTrue(eventually { text.value as? String == whole + "\n<" }, "Shift-Command-Z didn't redo it: \(text.value ?? "")")
         XCTAssertTrue(mistake.waitForExistence(timeout: Self.timeout), "Not marked again once redone")
