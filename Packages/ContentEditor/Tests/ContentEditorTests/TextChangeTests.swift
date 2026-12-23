@@ -19,8 +19,8 @@ import Testing
     }
 
     /// Review #68: links on one line too.
-    @Test func linksRewrittenOnOneLineLeaveTheTextBetweenThem() {
-        let old = "<p>1<a href=\"b.xhtml\">1</a> 猫 <a href=\"b.xhtml\">2</a></p>"
+    @Test(arguments: ["\"", "'"]) func linksRewrittenOnOneLineLeaveTheTextBetweenThem(quote: String) {
+        let old = "<p id=\"p\">Don't<a href=\"b.xhtml\">1</a> 猫 <a href=\"b.xhtml\">2</a></p>".replacing("\"b.xhtml\"", with: quote + "b.xhtml" + quote)
         let new = old.replacing("b.xhtml", with: "notes.xhtml")
         let cursor = (old as NSString).range(of: "猫")
         let changes = TextChange.fine(from: old, to: new, cursor: cursor.location)
@@ -42,7 +42,7 @@ import Testing
 
     /// Any text turns into any other, to the code unit, without splitting a character of the old one.
     @Test func theChangesGiveTheNewText() {
-        let pieces = ["a", "b", "\"", "\n", "\r\n", "\r", "😀", "😁", "👩‍👩‍👧", "e\u{301}", "\u{301}", "é", "🇯🇵", "🇸🇬", ""]
+        let pieces = ["a", "b", "\"", "'", "\n", "\r\n", "\r", "😀", "😁", "👩‍👩‍👧", "e\u{301}", "\u{301}", "é", "🇯🇵", "🇸🇬", ""]
         var random = Seeded()
         func text() -> String { (0..<Int.random(in: 0...8, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined() }
         for _ in 0..<20_000 {

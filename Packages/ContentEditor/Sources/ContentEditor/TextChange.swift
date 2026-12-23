@@ -7,7 +7,7 @@ struct TextChange: Equatable {
 
     /// What turns `old` into `new`, from the start on, as finely as lines, then what quotes set apart in a line, pair up:
     /// a rename rewrites links and leaves the text between them, which a selection there stays on.
-    static func fine(from old: String, to new: String, cursor: Int, separators: [String] = ["\n", "\""]) -> [TextChange] {
+    static func fine(from old: String, to new: String, cursor: Int, separators: [String] = ["\n", "\"", "'"]) -> [TextChange] {
         guard old.utf16.count != new.utf16.count || !old.utf16.elementsEqual(new.utf16) else { return [] }
         guard let separator = separators.first else { return whole(from: old, to: new, cursor: cursor).map { [$0] } ?? [] }
         let (pieces, newPieces) = (old.components(separatedBy: separator), new.components(separatedBy: separator))

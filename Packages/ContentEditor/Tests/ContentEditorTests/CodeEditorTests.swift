@@ -198,6 +198,22 @@ import UIKit
         #expect(ink(in: view) > 500)
     }
 
+    /// Review #68: so does a rename in a file of mixed line breaks, which Runestone sets as a whole.
+    @Test func linksRewrittenAmongMixedLineBreaksLeaveTheTextInSight() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        view.text = view.text.replacingOccurrences(of: "\n<p>line 1", with: "\r\n<p>line 1")
+        for line in stride(from: 1, through: 300, by: 10) { try await go(view, to: line) }
+        try await go(view, to: 200)
+        func caretInView() -> CGFloat { view.selectedTextRange.map { view.caretRect(for: $0.start).minY - view.contentOffset.y } ?? -1 }
+        let (cursor, height) = (view.selectedRange, caretInView())
+        let text = view.text.replacing("<p>line 3 ", with: "<p>line three ").replacing("<p>line 290 ", with: "<p>line 9 ")
+        view.show(text, followingChange: false, canUndo: true, canRedo: false)
+        #expect(view.text == text && view.selectedRange == NSRange(location: cursor.location + 4, length: 0))
+        #expect(abs(caretInView() - height) < 2, "The line moved from \(height) to \(caretInView())")
+        #expect(ink(in: view) > 500, "No text shows")
+    }
+
     /// Review #68: a rename that rewrites hundreds of links doesn't hold the editor up, and the text stays in place.
     @Test func hundredsOfLinksAreRewrittenAtOnce() async throws {
         let (view, window) = onScreen(lines: 1000)
