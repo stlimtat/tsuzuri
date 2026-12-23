@@ -1694,6 +1694,19 @@ final class LibraryFlowTests: XCTestCase {
     /// measured again as it shows now, and fails only below the 4.5:1 that WCAG asks of body text.
     private func audit(_ types: XCUIAccessibilityAuditType = .all, scalingAbove limit: CGFloat = .infinity,
                        contrastWithin shown: CGRect = .infinite) throws {
+        do {
+            try auditOnce(types, scalingAbove: limit, contrastWithin: shown)
+        } catch let error as NSError where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56 {
+            // "Audit failed to complete in time", on a busy machine, says nothing of the app: one check at a time, each
+            // has less to do.
+            for type in [.contrast, .elementDetection, .hitRegion, .sufficientElementDescription, .trait, .dynamicType,
+                         .textClipped] as [XCUIAccessibilityAuditType] where types.contains(type) {
+                try auditOnce(type, scalingAbove: limit, contrastWithin: shown)
+            }
+        }
+    }
+
+    private func auditOnce(_ types: XCUIAccessibilityAuditType, scalingAbove limit: CGFloat, contrastWithin shown: CGRect) throws {
         try app.performAccessibilityAudit(for: types) { [app] issue in
             guard let element = issue.element, let app else { return false }
             switch issue.auditType {
