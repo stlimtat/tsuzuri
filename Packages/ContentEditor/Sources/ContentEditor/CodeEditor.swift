@@ -91,17 +91,17 @@ public struct CodeEditor: UIViewRepresentable {
             var shown = closestPosition(to: top).map { NSRange(location: offset(from: beginningOfDocument, to: $0), length: 0) }
             let shownAt = shown.flatMap(minY).map { $0 - contentOffset.y }
             var place = selectedRange
-            let changes = followingChange ? TextChange.whole(from: text, to: new, cursor: place.upperBound).map { [$0] } ?? []
-                                          : TextChange.perLine(from: text, to: new, cursor: place.upperBound)
-            // From the last, so the ranges before it hold.
-            for change in changes.reversed() {
-                replace(change.range, withText: change.text)
-                shown = shown.map(change.moving)
-                place = change.moving(place)
+            let moves = TextChange.fine(from: text, to: new, cursor: place.upperBound)
+            // As one replacement: Runestone parses and lays out after each.
+            let change = TextChange.whole(from: text, to: new, cursor: place.upperBound)
+            if let change { replace(change.range, withText: change.text) }
+            for move in moves.reversed() {
+                shown = shown.map(move.moving)
+                place = move.moving(place)
             }
             // Runestone rewrites line breaks as it replaces text; the session's stay as they are.
             if text as NSString != new as NSString { text = new }
-            if followingChange, let change = changes.first {
+            if followingChange, let change {
                 place = NSRange(location: change.range.location + change.text.utf16.count, length: 0)
             }
             selectedRange = place

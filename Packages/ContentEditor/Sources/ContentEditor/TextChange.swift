@@ -5,18 +5,20 @@ struct TextChange: Equatable {
     var range: NSRange
     var text: String
 
-    /// What turns `old` into `new`, from the start on. A change that keeps the number of lines, as a rename that rewrites
-    /// links does, is one change per line, so the lines between them stay as they are; any other is one change.
-    static func perLine(from old: String, to new: String, cursor: Int) -> [TextChange] {
-        let (oldLines, newLines) = (old.components(separatedBy: "\n"), new.components(separatedBy: "\n"))
-        guard oldLines.count == newLines.count else { return whole(from: old, to: new, cursor: cursor).map { [$0] } ?? [] }
+    /// What turns `old` into `new`, from the start on, as finely as lines, then what quotes set apart in a line, pair up:
+    /// a rename rewrites links and leaves the text between them, which a selection there stays on.
+    static func fine(from old: String, to new: String, cursor: Int, separators: [String] = ["\n", "\""]) -> [TextChange] {
+        guard old.utf16.count != new.utf16.count || !old.utf16.elementsEqual(new.utf16) else { return [] }
+        guard let separator = separators.first else { return whole(from: old, to: new, cursor: cursor).map { [$0] } ?? [] }
+        let (pieces, newPieces) = (old.components(separatedBy: separator), new.components(separatedBy: separator))
+        guard pieces.count == newPieces.count else { return whole(from: old, to: new, cursor: cursor).map { [$0] } ?? [] }
         var (changes, start) = ([TextChange](), 0)
-        for (line, newLine) in zip(oldLines, newLines) {
-            if var change = whole(from: line, to: newLine, cursor: cursor - start) {
+        for (piece, newPiece) in zip(pieces, newPieces) {
+            for var change in fine(from: piece, to: newPiece, cursor: cursor - start, separators: Array(separators.dropFirst())) {
                 change.range.location += start
                 changes.append(change)
             }
-            start += line.utf16.count + 1
+            start += piece.utf16.count + 1
         }
         return changes
     }

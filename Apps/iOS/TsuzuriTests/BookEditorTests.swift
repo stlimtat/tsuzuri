@@ -477,6 +477,27 @@ import Testing
         #expect(editor.openedText("OEBPS/chapter.xhtml") != nil, "The open file closed")
     }
 
+    /// Review #68: a file the EPUB lacks opens once another device's version brings it.
+    @Test func aFileTheNewVersionBringsCanBeOpened() async throws {
+        let opened = try await Self.open()
+        let editor = opened.editor
+        let path = "OEBPS/untitled.xhtml"
+        #expect(editor.openText(path) == nil && !editor.isClosed(path))
+        let work = try await opened.work
+        var document = try await opened.document
+        _ = try document.addSpineItem(after: try #require(document.spine.items.first))
+        var theirs = work
+        theirs.sources[0].fileRef = try await opened.store.store(file: try document.savedToTemporaryFile(), kind: .source)
+        theirs.updatedAt = work.updatedAt.addingTimeInterval(60)
+        try await opened.store.save(theirs)
+
+        try await opened.model.reload()
+        await editor.libraryChanged()
+
+        #expect(editor.isClosed(path))
+        #expect(editor.openText(path) != nil && !editor.isClosed(path))
+    }
+
     @Test func theNewVersionGetsAPreviewOfItsOwn() async throws {
         let opened = try await Self.open()
         let editor = opened.editor

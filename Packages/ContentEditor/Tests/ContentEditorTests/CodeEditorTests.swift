@@ -198,6 +198,27 @@ import UIKit
         #expect(ink(in: view) > 500)
     }
 
+    /// Review #68: a rename that rewrites hundreds of links doesn't hold the editor up, and the text stays in place.
+    @Test func hundredsOfLinksAreRewrittenAtOnce() async throws {
+        let (view, window) = onScreen(lines: 1000)
+        defer { window.isHidden = true }
+        try await go(view, to: 700)
+        let cursor = view.selectedRange.location
+        let text = view.text.replacing("<p>line ", with: "<p>row ")
+        final class Changes: TextViewDelegate {
+            var count = 0
+            func textViewDidChange(_ view: TextView) { count += 1 }
+        }
+        let changes = Changes()
+        view.editorDelegate = changes
+        view.show(text, followingChange: false, canUndo: true, canRedo: false)
+        #expect(view.text == text && view.selectedRange.location == cursor - 699)
+        let caret = view.selectedTextRange.map { view.caretRect(for: $0.start).minY - view.contentOffset.y } ?? -1
+        #expect(caret > 0 && caret < 200, "The cursor is at \(caret)")
+        #expect(ink(in: view) > 500, "No text shows")
+        #expect(changes.count == 1, "Runestone parses and lays out after each of \(changes.count) changes")
+    }
+
     /// QA #68: UIKit delivers the keys still waiting as the text tells it that it will change, here ones that type and
     /// ones that delete. The text then shown is still the one set, in sight.
     @Test(arguments: [false, true]) func keysThatArriveAsTheTextIsSetLeaveItInSight(deleting: Bool) async throws {
