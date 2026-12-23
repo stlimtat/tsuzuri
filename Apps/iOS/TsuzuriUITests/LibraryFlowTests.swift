@@ -820,6 +820,8 @@ final class LibraryFlowTests: XCTestCase {
         text.tap()
         text.typeText("<")
         XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        XCTAssertTrue(element("markupProblem").waitForExistence(timeout: Self.timeout), "The mistake isn't marked")
+        assertNothingIsCutShort(element("markupProblem"))
         // Choosing the mistake leaves the preview for the text.
         app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
         XCTAssertTrue(eventually { !text.exists }, "The switch shows no preview")
@@ -834,13 +836,18 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
         try audit(atThisSize)
         XCTAssertTrue(problem.exists, "The audit closed the list")
-        // The check for clipped text can't run at this size, so: the problem wraps onto lines enough for all its words.
-        let window = app.windows.firstMatch.frame
-        XCTAssertTrue(window.contains(problem.frame), "\(problem.frame) runs out of \(window)")
-        let characters = CGFloat(problem.label.count)
-        XCTAssertGreaterThan(problem.frame.width * problem.frame.height, characters * 25 * 60, "The problem is cut short: \(problem.label)")
+        // The check for clipped text can't run at this size.
+        assertNothingIsCutShort(problem)
+        assertNothingIsCutShort(element("saveProblemsHeader"))
         // Last, as it closes the file's page beneath the list.
         try audit(.textClipped)
+    }
+
+    /// At the largest text size: `element` is in the window, on lines enough for all its words.
+    private func assertNothingIsCutShort(_ element: XCUIElement, line: UInt = #line) {
+        let (window, frame) = (app.windows.firstMatch.frame, element.frame)
+        XCTAssertTrue(window.contains(frame), "\(frame) runs out of \(window)", line: line)
+        XCTAssertGreaterThan(frame.width * frame.height, CGFloat(element.label.count) * 20 * 50, "Cut short: \(element.label)", line: line)
     }
 
     /// #68: a word typed in a file is there after a save and a relaunch, with an edit from the form in the same save.

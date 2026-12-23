@@ -76,6 +76,7 @@ private struct SaveProblemsSheet: View {
                     // In the primary color: the system's grey is too faint on the grouped background.
                     Text("Nothing was saved, and your edits are still here. Fix what’s listed, then save.")
                         .font(.subheadline).foregroundStyle(Color.primary).textCase(nil)
+                        .accessibilityIdentifier("saveProblemsHeader")
                 }
             }
             .navigationTitle("This Work Can’t Be Saved Yet")
