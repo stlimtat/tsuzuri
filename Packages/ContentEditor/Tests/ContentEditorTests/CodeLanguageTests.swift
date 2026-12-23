@@ -102,6 +102,10 @@ import TreeSitter
         #expect(CodeLanguage.range(ofLine: 5, in: text) == nil)
         #expect(CodeLanguage.range(ofLine: 0, in: text) == nil)
         #expect(CodeLanguage.range(ofLine: 1, in: "") == NSRange(location: 0, length: 0))
+        // Review #68: a combining mark that starts a line doesn't hide the line feed before it.
+        let marked = "a\n\u{301}b\nc"
+        #expect(CodeLanguage.range(ofLine: 2, in: marked) == NSRange(location: 2, length: 2))
+        #expect(CodeLanguage.range(ofLine: 3, in: marked) == NSRange(location: 5, length: 1))
     }
 
     @Test func aBrokenTagIsAnErrorTheEditorShows() {

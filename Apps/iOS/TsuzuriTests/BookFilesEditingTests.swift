@@ -64,6 +64,8 @@ import Testing
         let explanations = refusals.map { BookProblem.fileNotChanged($0).explanation }
         #expect(Set(explanations).count == refusals.count, "\(explanations)")
         #expect(explanations[3].contains("/") && explanations[6].contains("3"))
+        // QA #68: as the editor's margin numbers its lines.
+        #expect(BookProblem.fileNotChanged(.packageBroken(line: 1200)).explanation.contains("line 1200."))
     }
 
     @Test(arguments: [(EPUBError.lastSpineItem, FileRefusal.lastFile), (.navigationDocument, .tableOfContents),
@@ -143,17 +145,94 @@ import Testing
         editor.openText("OEBPS/chapter.xhtml")
         editor.type("<html>\n<body>\n<p>open", in: "OEBPS/chapter.xhtml")
         await editor.save()
-        guard case .saveBlocked(let problem) = editor.notice else {
-            Issue.record("\(String(describing: editor.notice))")
-            return
-        }
-        #expect(problem.path == "OEBPS/chapter.xhtml" && problem.line == 3)
-        let explanation = BookProblem.saveBlocked(problem).explanation
+        let problem = try #require(editor.saveProblems.first)
+        #expect(editor.saveProblems.count == 1 && editor.notice == nil)
+        #expect(problem.kind == .notWellFormed && problem.path == "OEBPS/chapter.xhtml" && problem.line == 3)
+        #expect(editor.hasUnsavedChanges)
+        #expect(try await opened.work.title == "The Sign of the Four")
+        #expect(try await opened.work.sources[0].derivedFrom == nil, "Nothing was saved")
+
+        // Where a rename in the Library meets it, one alert tells of the first.
+        let explanation = BookProblem.saveBlocked([problem]).explanation
         #expect(explanation.contains("chapter.xhtml") && explanation.contains("3"), "\(explanation)")
         // QA #65: the parser's message is a sentence of its own.
         #expect(explanation.contains(". Fix it, then save."), "\(explanation)")
-        #expect(editor.hasUnsavedChanges)
-        #expect(try await opened.work.title == "The Sign of the Four")
+    }
+
+    /// #68: every problem is listed, each in a file the editor opens; choosing one says where to go until the page has.
+    @Test func aBlockedSaveListsEveryProblemAndChoosingOneGoesToItsLine() async throws {
+        let opened = try await BookEditorTests.open()
+        let editor = opened.editor
+        editor.openText("OEBPS/chapter.xhtml")
+        editor.type("<html>\n<p>open", in: "OEBPS/chapter.xhtml")
+        let opf = try #require(editor.openText("OEBPS/content.opf")?.text)
+        editor.type(opf.replacingOccurrences(of: "style.css", with: "gone.css"), in: "OEBPS/content.opf")
+        await editor.save()
+
+        #expect(editor.saveProblems.map(\.kind) == [.notWellFormed, .missingFile])
+        #expect(editor.saveProblems.allSatisfy { editor.files.file($0.path)?.opening == .text })
+        let missing = try #require(editor.saveProblems.last)
+        let line = try #require(opf.components(separatedBy: "\n").firstIndex { $0.contains("style.css") }) + 1
+        #expect(missing.path == "OEBPS/content.opf" && missing.line == line)
+        #expect(missing.message.contains("gone.css"))
+
+        #expect(editor.landing == nil)
+        editor.goTo(missing)
+        #expect(editor.landing == BookEditor.Landing(path: "OEBPS/content.opf", line: line))
+        #expect(editor.saveProblems.isEmpty)
+        #expect(editor.openLanding() == "OEBPS/content.opf" && editor.landing != nil, "The text hasn't gone there yet")
+        editor.landed()
+        #expect(editor.landing == nil)
+
+        // Fixed, both edits save, and the list doesn't come back.
+        editor.type(opf, in: "OEBPS/content.opf")
+        editor.type("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>c</title></head><body><p>whole</p></body></html>",
+                    in: "OEBPS/chapter.xhtml")
+        await editor.save()
+        #expect(editor.saveProblems.isEmpty && editor.notice == nil && !editor.hasUnsavedChanges)
+    }
+
+    /// Review #68: a file that no longer opens for editing has no line to go to, so it opens once and doesn't come back.
+    @Test func goingToAProblemInAReadOnlyFileOpensItOnce() async throws {
+        let editor = try await BookEditorTests.open().editor
+        _ = editor.addFile(after: try file("chapter.xhtml", in: editor))
+        editor.openText("OEBPS/chapter.xhtml")
+        editor.type("<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>\n<html>猫<a href=\"untitled.xhtml\">1</a>\n<p>", in: "OEBPS/chapter.xhtml")
+        _ = editor.renameFile(try file("untitled.xhtml", in: editor), to: "notes")
+        try #require(editor.openText("OEBPS/chapter.xhtml")?.readOnlyReason == .notText)
+        await editor.save()
+        editor.goTo(try #require(editor.saveProblems.first))
+        #expect(editor.openLanding() == "OEBPS/chapter.xhtml")
+        #expect(editor.landing == nil && editor.openLanding() == nil)
+    }
+
+    /// #68: one Save writes the form's edit and a file's, and the Work follows the package document edited as text.
+    @Test func oneSaveWritesTheFormsEditAndTheFilesAndTheWorkFollowsThePackage() async throws {
+        let opened = try await BookEditorTests.open()
+        let editor = opened.editor
+        let imported = try await opened.work
+        editor.edit { $0.publisher = "Lippincott" }
+        let chapter = try #require(editor.openText("OEBPS/chapter.xhtml")?.text)
+        editor.type(chapter.replacingOccurrences(of: "</body>", with: "<p>Lestrade</p></body>"), in: "OEBPS/chapter.xhtml")
+        let opf = try #require(editor.openText("OEBPS/content.opf")?.text)
+        #expect(opf.contains("Lippincott"), "The files don't have the form's edit")
+        editor.type(opf.replacingOccurrences(of: "The Sign of the Four", with: "The Sign of Four")
+            .replacingOccurrences(of: "Arthur Conan Doyle", with: "A. C. Doyle"), in: "OEBPS/content.opf")
+        await editor.save()
+
+        #expect(editor.notice == nil && editor.saveProblems.isEmpty && !editor.hasUnsavedChanges)
+        let (work, document) = (try await opened.work, try await opened.document)
+        #expect(work.title == "The Sign of Four" && work.book?.authors == ["A. C. Doyle"])
+        #expect(work.sources[0].derivedFrom == imported.sources[0].fileRef)
+        #expect(document.metadata.publisher == "Lippincott" && document.metadata.title == "The Sign of Four")
+        #expect(String(decoding: try document.contents(of: "OEBPS/chapter.xhtml"), as: UTF8.self).contains("<p>Lestrade</p>"))
+    }
+
+    /// #68: each kind of problem is summed up in words of its own.
+    @Test func eachKindOfSaveProblemHasItsOwnSummary() {
+        let kinds: [SaveProblem.Kind] = [.notWellFormed, .missingFile, .unknownSpineItem, .packageUnreadable, .obfuscatedFontsLostKey]
+        let summaries = kinds.map { SaveProblem(kind: $0, path: "a", line: 1, column: 1, message: "").summary }
+        #expect(Set(summaries).count == kinds.count)
     }
 
     @Test(.timeLimit(.minutes(1))) func filesDontChangeWhileASaveWrites() async throws {

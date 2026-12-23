@@ -33,10 +33,24 @@ xcrun simctl bootstatus "$udid" -b
 destination="platform=iOS Simulator,id=$udid"
 
 out="${TMPDIR:-/tmp}/tsuzuri-ui-test"
-results="$out/results-$(date +%Y%m%d-%H%M%S).xcresult"
-xcodebuild test -project Tsuzuri.xcodeproj -scheme TsuzuriUITests -configuration Debug \
-  -destination "$destination" -derivedDataPath "$out/derived" -resultBundlePath "$results" \
-  ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO "$@"
+mkdir -p "$out"
+log="$out/xcodebuild.log"
+# On a busy machine the test runner can fail to start, before any test has run. That says nothing of the app, so the
+# simulator is started afresh and the tests are run again, three times in all. A test that ran and failed is not.
+for try in 1 2 3; do
+  results="$out/results-$(date +%Y%m%d-%H%M%S)-$try.xcresult"
+  if xcodebuild test -project Tsuzuri.xcodeproj -scheme TsuzuriUITests -configuration Debug \
+    -destination "$destination" -derivedDataPath "$out/derived" -resultBundlePath "$results" \
+    ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log"; then
+    break
+  fi
+  if ((try == 3)) || grep -q "^Test Case .* started" "$log" || ! grep -q "failed to initialize for UI testing" "$log"; then
+    exit 1
+  fi
+  echo "The test runner didn't start, so no test ran: trying again."
+  xcrun simctl shutdown "$udid" || true
+  xcrun simctl bootstatus "$udid" -b
+done
 
 # With UI_TEST_RUN_ALL_LISTED=1, every test named with -only-testing must have run, not been skipped: a renamed test
 # matches nothing, and a test that skips on this device proves nothing, yet either leaves the run green.

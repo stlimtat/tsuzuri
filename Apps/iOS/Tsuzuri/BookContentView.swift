@@ -30,7 +30,9 @@ struct BookContentView: View {
                 files
             }
         }
-        .noticeAlert(editor)
+        .notices(of: editor, goToLanding: openLanding)
+        // Asked for on the details, before this page was pushed.
+        .onAppear(perform: openLanding)
         .navigationTitle("Content")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditorToolbar(editor: editor) }
@@ -42,6 +44,13 @@ struct BookContentView: View {
         }
     }
 
+    /// Opens the file the editor's `landing` names; its text then goes to the line.
+    private func openLanding() {
+        guard let path = editor.openLanding() else { return }
+        selection = path
+        if browsesAlone { pushed = path }
+    }
+
     private var browsesAlone: Bool { BrowsesAlone.when(sizeClass, dynamicTypeSize) }
 
     /// The layouts: the browser beside the open file, or at the accessibility text sizes and in a narrow window, where
@@ -51,8 +60,8 @@ struct BookContentView: View {
             // Outside the layouts, so the page goes when the layout that pushed it does (QA #65).
             .navigationDestination(item: $pushed) { path in
                 FileDetail(editor: editor, path: path)
-                    // Its own: the browser's is beneath it, where an alert doesn't show.
-                    .noticeAlert(editor)
+                    // Its own: the browser's are beneath it, where they don't show.
+                    .notices(of: editor, goToLanding: openLanding)
                     // The page watches for the side-by-side layout itself: the page beneath sees no change (QA #65).
                     .modifier(BrowsesAlone { pushed = nil })
                     .toolbar {
@@ -156,7 +165,7 @@ private struct FileBrowser: View {
         List {
             if let problem = files.packageProblem {
                 Section {
-                    ProblemLabel(text: Text("The package document has a mistake on line \(problem.line). Files can’t be added, renamed, moved or deleted until it’s fixed."))
+                    ProblemLabel(text: Text("The package document has a mistake on line \(problem.line.asLineNumber). Files can’t be added, renamed, moved or deleted until it’s fixed."))
                         .accessibilityIdentifier("packageProblem")
                 }
             }
@@ -331,7 +340,6 @@ private struct FileDetail: View {
 private struct TextFile: View {
     let editor: BookEditor
     let path: String
-    @State private var opened: String?
     @State private var cursorLine = 1
     @State private var showsPreview = false
     /// The first markup problem, found once typing pauses: what Save would refuse.
@@ -343,7 +351,7 @@ private struct TextFile: View {
 
     var body: some View {
         Group {
-            if opened == path, let buffer = editor.openedText(path) {
+            if let buffer = editor.openedText(path) {
                 Group {
                     if let reason = buffer.readOnlyReason {
                         ContentUnavailableView("This File Can’t Be Edited", systemImage: "lock.doc",
@@ -361,28 +369,40 @@ private struct TextFile: View {
                     problem = editor.markupProblem(in: path)
                     checked = path
                 }
+            } else if !editor.isClosed(path) {
+                // Listed by the package, which can name a file the EPUB lacks.
+                ContentUnavailableView("This File Is Missing", systemImage: "questionmark.folder",
+                                       description: Text("The package document lists it, but it isn’t in the EPUB."))
+                    .accessibilityIdentifier("fileMissing")
             } else {
                 ProgressView()
             }
         }
-        // Opened here, not as the view draws: opening a file changes the session.
-        .task(id: path) {
-            editor.openText(path)
-            opened = path
+        // Opened here, not as the view draws: opening a file changes the session. A file the EPUB lacks may come with
+        // another device's version, so then it opens.
+        .onChange(of: editor.isClosed(path), initial: true) { _, isClosed in
+            if isClosed { editor.openText(path) }
         }
+        // A line to go to is in the text, not the preview.
+        .onChange(of: landingLine, initial: true) { if landingLine != nil { showsPreview = false } }
     }
+
+    /// The line of this file to go to.
+    private var landingLine: Int? { editor.landing.flatMap { $0.path == path ? $0.line : nil } }
 
     private var text: some View {
         CodeEditor(text: Binding { editor.openedText(path)?.text ?? "" } set: { editor.type($0, in: path) },
                    language: editor.files.file(path).flatMap { CodeLanguage(mediaType: $0.mediaType) },
                    label: String(localized: "File Text"),
                    isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil,
-                   undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo) {
+                   goTo: landingLine, wentTo: { editor.landed() },
+                   undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo,
+                   isFromUndoOrRedo: editor.isFromUndoOrRedo) {
             cursorLine = $0
         }
             .overlay(alignment: .bottom) {
                 if let problem, checked == path {
-                    Text("Mistake on line \(problem.line)")
+                    Text("Mistake on line \(problem.line.asLineNumber)")
                         .modifier(Note())
                         .accessibilityIdentifier("markupProblem")
                 }
@@ -451,9 +471,9 @@ private struct PreviewPane: View {
                 if let pause = preview.pause {
                     Group {
                         if pause.page == path {
-                            Text("Preview paused: line \(pause.line)")
+                            Text("Preview paused: line \(pause.line.asLineNumber)")
                         } else {
-                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line)")
+                            Text("Preview paused: \((pause.page as NSString).lastPathComponent), line \(pause.line.asLineNumber)")
                         }
                     }
                     .modifier(Note())
@@ -602,28 +622,6 @@ extension BookFiles.Section {
         case .other: "Other"
         }
     }
-}
-
-/// The editor's notice as an alert, on a page while it shows: a page another is pushed over shows none, as an alert
-/// there wouldn't show, and the page on top tells of it.
-struct NoticeAlert: ViewModifier {
-    let editor: BookEditor
-    @State private var isCovered = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { isCovered = false }
-            .onDisappear { isCovered = true }
-            .alert(editor.notice?.headline ?? "", isPresented: Binding { editor.notice != nil && !isCovered } set: { if !$0 { editor.notice = nil } }) {
-                Button("OK") {}
-            } message: {
-                Text(verbatim: editor.notice?.explanation ?? "")
-            }
-    }
-}
-
-extension View {
-    func noticeAlert(_ editor: BookEditor) -> some View { modifier(NoticeAlert(editor: editor)) }
 }
 
 /// Whether the files are browsed alone, at the accessibility text sizes and in a narrow window, where a file's name

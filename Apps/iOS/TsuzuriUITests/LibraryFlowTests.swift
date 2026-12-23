@@ -522,7 +522,7 @@ final class LibraryFlowTests: XCTestCase {
         app = launchApp(imports: ["epub2-reflowable.epub"],
                         arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         openImportedBook("A Study in Scarlet")
-        // A forced text size stays as it is through an audit, so whether text scales is judged above.
+        // Checking whether text scales resets a forced text size, so that is judged above.
         try auditMetadataEditor(sections: ["isbnField"])
     }
 
@@ -658,7 +658,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Watson arrived</p></body></html>"#
+        let whole = Self.page("Watson arrived")
         replaceText(of: text, with: whole)
         XCTAssertTrue(preview.staticTexts["Watson arrived"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
 
@@ -700,7 +700,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(preview.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Sherlock Holmes")).firstMatch
             .waitForExistence(timeout: 4 * Self.timeout), "The preview doesn't show the page")
 
-        let whole = #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Lestrade typed</p></body></html>"#
+        let whole = Self.page("Lestrade typed")
         replaceText(of: text, with: whole)
         XCTAssertTrue(preview.staticTexts["Lestrade typed"].waitForExistence(timeout: 4 * Self.timeout), "Typing isn't in the preview")
         let mistake = element("markupProblem")
@@ -763,11 +763,25 @@ final class LibraryFlowTests: XCTestCase {
         undo()
         XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
         XCTAssertTrue(text.exists, "The file closed when its rename was undone")
+        // Nor does undoing a step from before it was opened close it (code review #68).
+        undo()
+        XCTAssertTrue(eventually { self.fileRow("style.css").value as? String == "Unsaved changes" }, "Nothing was undone")
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file closed")
+        XCTAssertFalse(element("fileMissing").exists)
 
         // What refuses a file operation is told on this page.
         fileAction("Delete", on: "chapter.xhtml")
         XCTAssertTrue(app.alerts["The File Can’t Be Changed"].waitForExistence(timeout: Self.timeout), "No reason given")
         app.alerts.buttons["OK"].tap()
+
+        // A file the package lists but the EPUB lacks says so (QA #68).
+        fileRow("content.opf").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("</manifest>") }, "The package document didn't open")
+        replaceText(of: text, with: (text.value as? String ?? "").replacingOccurrences(
+            of: "</manifest>", with: "<item id=\"gone\" href=\"gone.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"))
+        XCTAssertTrue(fileRow("gone.xhtml").waitForExistence(timeout: Self.timeout), "The file isn't listed")
+        fileRow("gone.xhtml").tap()
+        XCTAssertTrue(element("fileMissing").waitForExistence(timeout: Self.timeout), "Nothing says the file is missing")
     }
 
     func testTheFilesPassTheAccessibilityAudit() throws {
@@ -795,16 +809,165 @@ final class LibraryFlowTests: XCTestCase {
         app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: Self.timeout), "The switch shows no preview")
         app.segmentedControls["previewSwitch"].buttons["Text"].tap()
-        // The file's page isn't audited here: an audit returns the text to its usual size while it runs, and at that
-        // size the page closes so the file shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it.
+        // Checking for clipped or unscaled text returns the text to its usual size, at which this page closes so the file
+        // shows beside the others, as `testTheFilesPassTheAccessibilityAudit` audits it. The other checks see this page.
+        let atThisSize = XCUIAccessibilityAuditType.all.subtracting([.dynamicType, .textClipped])
+        try audit(atThisSize)
+        XCTAssertTrue(app.segmentedControls["previewSwitch"].exists, "The audit closed the file's page")
 
         // A save this file's mistake blocks is told on its page (code review #65).
         let text = app.textViews["fileText"]
         text.tap()
         text.typeText("<")
         XCTAssertTrue(eventually { self.saveMetadata.isEnabled }, "Save is disabled")
+        XCTAssertTrue(element("markupProblem").waitForExistence(timeout: Self.timeout), "The mistake isn't marked")
+        assertNothingIsCutShort(element("markupProblem"))
+        // Choosing the mistake leaves the preview for the text.
+        app.segmentedControls["previewSwitch"].buttons["Preview"].tap()
+        XCTAssertTrue(eventually { !text.exists }, "The switch shows no preview")
         saveMetadata.tap()
-        XCTAssertTrue(app.alerts["This Work Can’t Be Saved Yet"].waitForExistence(timeout: Self.timeout), "No reason given")
+        let problem = element("saveProblem")
+        XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
+        problem.tap()
+        XCTAssertTrue(eventually { !problem.exists }, "The list stayed")
+        XCTAssertTrue(text.exists, "The file closed")
+        XCTAssertTrue(eventually { text.value(forKey: "hasKeyboardFocus") as? Bool == true }, "The text isn't ready to type in")
+        saveMetadata.tap()
+        XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
+        try audit(atThisSize)
+        XCTAssertTrue(problem.exists, "The audit closed the list")
+        // The check for clipped text can't run at this size.
+        assertNothingIsCutShort(problem)
+        assertNothingIsCutShort(element("saveProblemsHeader"))
+        // Last, as it closes the file's page beneath the list.
+        try audit(.textClipped)
+    }
+
+    /// At the largest text size: `element` is in the window, on lines enough for all its words.
+    private func assertNothingIsCutShort(_ element: XCUIElement, line: UInt = #line) {
+        let (window, frame) = (app.windows.firstMatch.frame, element.frame)
+        XCTAssertTrue(window.contains(frame), "\(frame) runs out of \(window)", line: line)
+        XCTAssertGreaterThan(frame.width * frame.height, CGFloat(element.label.count) * 20 * 50, "Cut short: \(element.label)", line: line)
+    }
+
+    /// #68: a word typed in a file is there after a save and a relaunch, with an edit from the form in the same save.
+    func testOneSaveWritesAFilesTextAndTheFormsEditWhichSurviveARelaunch() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openImportedBook("The Sign of the Four")
+        replaceText(of: "titleField", with: "The Sign of Four")
+        scroll(to: "editContent").tap()
+        fileRow("chapter.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        replaceText(of: text, with: Self.page("Lestrade typed"))
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Lestrade typed"].waitForExistence(timeout: 4 * Self.timeout),
+                      "Typing isn't in the preview")
+        saveAndWait()
+        app.navigationBars.buttons["Details"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: Self.timeout))
+        leaveBook()
+        XCTAssertTrue(waitForRow(named: "The Sign of Four"), "The Library kept the old title")
+
+        app.terminate()
+        app = launchApp()
+        XCTAssertTrue(waitForRow(named: "The Sign of Four"), "The form's edit wasn't saved")
+        workRow.tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
+        scroll(to: "editContent").tap()
+        XCTAssertTrue(fileRow("chapter.xhtml").waitForExistence(timeout: Self.timeout))
+        fileRow("chapter.xhtml").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("Lestrade typed") }, "The file's edit wasn't saved")
+    }
+
+    /// #68: a broken tag blocks Save; the sheet says where, and choosing the problem lands on its line, ready to type,
+    /// from the files and from the details.
+    func testABlockedSaveListsTheMistakeAndChoosingItLandsOnItsLine() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("chapter.xhtml").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("<html") }, "The file didn't open")
+        let broken = Self.page("whole\n</p\n><p>open</b>")
+        replaceText(of: text, with: broken)
+
+        // Another file is open by the time of the save.
+        fileRow("style.css").tap()
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("{") }, "The stylesheet didn't open")
+        saveMetadata.tap()
+        let problem = element("saveProblem")
+        XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given")
+        XCTAssertEqual(elements("saveProblem").count, 1)
+        XCTAssertTrue(problem.label.contains("OEBPS/chapter.xhtml, line 3"), problem.label)
+        XCTAssertTrue(problem.label.contains("The markup has a mistake."), problem.label)
+        problem.tap()
+        XCTAssertTrue(eventually { text.value as? String == broken }, "The file with the mistake didn't open")
+        XCTAssertTrue(eventually { text.value(forKey: "hasKeyboardFocus") as? Bool == true }, "The text isn't ready to type in")
+        // What's typed goes to the start of the line.
+        text.typeText("X")
+        XCTAssertTrue(eventually { (text.value as? String ?? "").contains("</p\nX><p>open") }, "\(text.value ?? "")")
+        text.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(eventually { text.value as? String == broken })
+
+        // From the details, the files open at the line.
+        app.navigationBars.buttons["Details"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: Self.timeout))
+        saveMetadata.tap()
+        XCTAssertTrue(problem.waitForExistence(timeout: Self.timeout), "No reason given on the details")
+        // Text no element stands for is judged at the largest text size, where the list fills the page: here the audit
+        // also finds that of the dimmed page behind, cut off by the sheet's edges, and doesn't say where it is.
+        let sheet = app.collectionViews.containing(NSPredicate(format: "identifier == %@", "saveProblem")).firstMatch.frame
+        try audit(.all.subtracting(.elementDetection), scalingAbove: sheet.maxY, contrastWithin: sheet)
+        problem.tap()
+        XCTAssertTrue(eventually { text.exists && text.value as? String == broken }, "The files didn't open at the mistake")
+        XCTAssertTrue(eventually { text.value(forKey: "hasKeyboardFocus") as? Bool == true }, "The text isn't ready to type in")
+
+        replaceText(of: text, with: Self.page("mended"))
+        saveAndWait()
+        XCTAssertTrue(eventually { self.fileRow("chapter.xhtml").value as? String != "Unsaved changes" }, "The mended file wasn't saved")
+    }
+
+    /// #68: no way out of the files loses unsaved edits without asking, the list a long press on the back button opens
+    /// included: it stops at the details, which ask.
+    func testLeavingTheFilesWithUnsavedEditsAsksBeforeDiscardingThem() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Content is edited on iPad")
+        app = launchApp(imports: ["epub3-calibre.epub"])
+        openContent("The Sign of the Four")
+        fileRow("style.css").tap()
+        let text = app.textViews["fileText"]
+        XCTAssertTrue(text.waitForExistence(timeout: Self.timeout), "The file didn't open")
+        text.tap()
+        text.typeText("/* a */")
+        XCTAssertTrue(eventually { self.saveMetadata.isEnabled })
+
+        // The list opens under the finger, which leaves it before it lifts: lifted there, it would choose a page.
+        app.navigationBars.buttons["Details"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 1.5, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6)))
+        let listed = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Details", "BackButton")).firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: Self.timeout), "The long press opened no list of pages")
+        XCTAssertFalse(app.buttons["Library"].exists, "The back button leads straight to the Library")
+        listed.tap()
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: Self.timeout), "Back isn't the details")
+
+        app.buttons["backToLibrary"].tap()
+        let alert = app.alerts["Discard your unsaved changes?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: Self.timeout), "No question")
+        alert.buttons["Keep Editing"].tap()
+        scroll(to: "editContent").tap()
+        XCTAssertTrue(eventually { self.fileRow("style.css").value as? String == "Unsaved changes" }, "The edit went")
+        app.navigationBars.buttons["Details"].firstMatch.tap()
+        app.buttons["backToLibrary"].tap()
+        alert.buttons["Discard Changes"].tap()
+        XCTAssertTrue(workRow.waitForExistence(timeout: Self.timeout))
+        workRow.tap()
+        XCTAssertTrue(element("coverFromPhotos").waitForExistence(timeout: Self.timeout))
+        XCTAssertFalse(saveMetadata.isEnabled, "The discarded edit is still there")
+    }
+
+    /// A whole XHTML page with one paragraph.
+    private static func page(_ paragraph: String) -> String {
+        #"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>\#(paragraph)</p></body></html>"#
     }
 
     // MARK: - Finding metadata
@@ -1531,6 +1694,19 @@ final class LibraryFlowTests: XCTestCase {
     /// measured again as it shows now, and fails only below the 4.5:1 that WCAG asks of body text.
     private func audit(_ types: XCUIAccessibilityAuditType = .all, scalingAbove limit: CGFloat = .infinity,
                        contrastWithin shown: CGRect = .infinite) throws {
+        do {
+            try auditOnce(types, scalingAbove: limit, contrastWithin: shown)
+        } catch let error as NSError where error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56 {
+            // "Audit failed to complete in time", on a busy machine, says nothing of the app: one check at a time, each
+            // has less to do.
+            for type in [.contrast, .elementDetection, .hitRegion, .sufficientElementDescription, .trait, .dynamicType,
+                         .textClipped] as [XCUIAccessibilityAuditType] where types.contains(type) {
+                try auditOnce(type, scalingAbove: limit, contrastWithin: shown)
+            }
+        }
+    }
+
+    private func auditOnce(_ types: XCUIAccessibilityAuditType, scalingAbove limit: CGFloat, contrastWithin shown: CGRect) throws {
         try app.performAccessibilityAudit(for: types) { [app] issue in
             guard let element = issue.element, let app else { return false }
             switch issue.auditType {

@@ -24,6 +24,16 @@ final class BookEditor {
     var refusal: BookProblem? { session?.refusal.map(BookProblem.init(refusal:)) }
     /// What the user has to be told, until they have seen it.
     var notice: BookProblem?
+    /// What blocked the last Save, listed until the user closes the list or chooses one to go to.
+    var saveProblems: [SaveProblem] = []
+
+    /// A line of a file, 1-based.
+    struct Landing: Equatable {
+        let path: String
+        let line: Int
+    }
+    /// Where the files' page is to open the text, until it has.
+    private(set) var landing: Landing?
     /// A version of the Work from another device replaced the one these edits were made to. With unsaved edits, saving
     /// keeps it as a conflict copy; without, it comes in once typing in a field ends.
     private(set) var newerVersion: Work?
@@ -61,6 +71,8 @@ final class BookEditor {
 
     var metadata: BookMetadata { session?.metadata ?? BookMetadata() }
     var canUndo: Bool { (session?.canUndo ?? false) && !isSaving }
+    /// The book is as an undo or redo left it, not as a change made since.
+    var isFromUndoOrRedo: Bool { session?.isFromUndoOrRedo ?? false }
     var canRedo: Bool { (session?.canRedo ?? false) && !isSaving }
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
@@ -111,6 +123,9 @@ final class BookEditor {
     /// The file at `path` as shown, once `openText` opened it; nil before, without opening it.
     func openedText(_ path: String) -> TextBuffer? { session?.isOpen(path) == true ? session?.buffer(path) : nil }
 
+    /// The file at `path` is in the EPUB but not open yet.
+    func isClosed(_ path: String) -> Bool { openedText(path) == nil && contents(of: path) != nil }
+
     /// Shows `text` as the file's; it becomes an undo step once typing pauses.
     func type(_ text: String, in path: String) {
         guard !isSaving else { return }
@@ -119,6 +134,23 @@ final class BookEditor {
 
     /// The first problem in the markup of the open file at `path`, with typing not yet committed; nil when there is none.
     func markupProblem(in path: String) -> SaveProblem? { session?.markupProblem(in: path) }
+
+    /// Asks the files' page for the line `problem` is on.
+    func goTo(_ problem: SaveProblem) {
+        saveProblems = []
+        landing = Landing(path: problem.path, line: problem.line)
+    }
+
+    /// Opens the file `landing` names and returns its path; nil when there is none. The text then goes to the line, but a
+    /// file that can't be edited has no cursor to put there, so it is done with.
+    func openLanding() -> String? {
+        guard let path = landing?.path else { return nil }
+        if openText(path).map({ $0.readOnlyReason != nil }) ?? true { landing = nil }
+        return path
+    }
+
+    /// The text is open at `landing`, so opening the file again leaves the cursor alone.
+    func landed() { landing = nil }
 
     /// The bytes of the file at `path` in the book as edited.
     func contents(of path: String) -> Data? { try? session?.document.contents(of: path) }
@@ -295,7 +327,8 @@ final class BookEditor {
     /// The save under way, which edits that finish late wait for.
     private var saving: Task<Void, Never>?
 
-    /// Writes the form to the Library. When it can't, the edits stay and `notice` says why.
+    /// Writes the edits to the Library. When it can't, they stay, and `saveProblems` lists what to fix or `notice` says
+    /// why.
     func save() async {
         guard canSave, let session, let work, let version = session.versionToSave() else { return }
         let task = Task { await write(version, of: work, in: session) }
@@ -338,6 +371,10 @@ final class BookEditor {
             newerVersion = nil
             toldOfNewerVersion = false
         } catch {
+            if case .saveBlocked(let problems) = error {
+                saveProblems = problems
+                return
+            }
             guard error == .changedElsewhere else {
                 notice = error
                 return
@@ -444,6 +481,8 @@ final class BookEditor {
 
     private func show(_ opened: OpenedSession) {
         work = opened.work
+        // The files open stay open, in the version shown now.
+        for path in session?.openPaths ?? [] { _ = opened.session.buffer(path) }
         session = opened.session
         newerVersion = nil
         toldOfNewerVersion = false

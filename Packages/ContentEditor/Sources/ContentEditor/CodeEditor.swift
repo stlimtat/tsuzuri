@@ -17,26 +17,35 @@ public struct CodeEditor: UIViewRepresentable {
     let isEditable: Bool
     /// The 1-based line to mark, or nil for none.
     let markedLine: Int?
+    /// The 1-based line to put the cursor on, ready to type, or nil to leave it; `wentTo` is told once it's there.
+    let goTo: Int?
+    let wentTo: () -> Void
     /// The session's undo and redo, and whether each has a step to take.
     let undo: () -> Void
     let redo: () -> Void
     let canUndo: Bool
     let canRedo: Bool
+    /// The text comes from an undo or redo, which the cursor follows; it stays on its text for a change made elsewhere.
+    let isFromUndoOrRedo: Bool
     /// Told the 1-based line the cursor is on as it moves.
     let cursorLine: (Int) -> Void
 
     public init(text: Binding<String>, language: CodeLanguage?, label: String, isEditable: Bool, markedLine: Int?,
-                undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool,
+                goTo: Int? = nil, wentTo: @escaping () -> Void = {},
+                undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool, isFromUndoOrRedo: Bool = false,
                 cursorLine: @escaping (Int) -> Void = { _ in }) {
         _text = text
         self.language = language
         self.label = label
         self.isEditable = isEditable
         self.markedLine = markedLine
+        self.goTo = goTo
+        self.wentTo = wentTo
         self.undo = undo
         self.redo = redo
         self.canUndo = canUndo
         self.canRedo = canRedo
+        self.isFromUndoOrRedo = isFromUndoOrRedo
         self.cursorLine = cursorLine
     }
 
@@ -48,9 +57,110 @@ public struct CodeEditor: UIViewRepresentable {
         var undo: () -> Void = {}
         var redo: () -> Void = {}
         private var mirrored: (canUndo: Bool, canRedo: Bool)?
+        private var laidOut = CGSize.zero
+        /// The 1-based line to go to once the view is on screen and laid out: a file just opened is neither.
+        private var destination: (line: Int, arrived: () -> Void)?
+
+        /// How far down the view a line gone to is, of the view's height.
+        static let landingHeight: CGFloat = 1 / 6
+
+        public override init(frame: CGRect) {
+            super.init(frame: frame)
+            // So the last line can be that far up too, clear of the keyboard and of a note over the text's foot.
+            verticalOverscrollFactor = 1 - Self.landingHeight
+        }
+
+        required init?(coder: NSCoder) { fatalError("Not made from a nib") }
 
         /// The text inside, which accessibility reads as a text view; the view around it only scrolls.
         var textInput: UIView? { subviews.first { $0 is UIKeyInput } }
+
+        /// Shows `new`, text from elsewhere such as an undo, by replacing only what differs: setting the whole text drops
+        /// the heights of its lines, which far down a long file leaves nothing in sight. When `followingChange`, the cursor
+        /// goes after the change, in sight; else it stays on its text. The steps left are the session's.
+        func show(_ new: String, followingChange: Bool, canUndo: Bool, canRedo: Bool) {
+            // Runestone records the replacement as a step of its own.
+            defer { mirror(canUndo: canUndo, canRedo: canRedo, force: true) }
+            // UIKit delivers the keys still waiting as it is told of a change: now, not once the changes are worked out.
+            if let input = textInput as? UITextInput {
+                input.inputDelegate?.selectionWillChange(input)
+                input.inputDelegate?.selectionDidChange(input)
+            }
+            let top = CGPoint(x: bounds.midX, y: contentOffset.y + adjustedContentInset.top)
+            // The text at the top of the view, which stays there.
+            var shown = closestPosition(to: top).map { NSRange(location: offset(from: beginningOfDocument, to: $0), length: 0) }
+            let shownAt = shown.flatMap(minY).map { $0 - contentOffset.y }
+            var place = selectedRange
+            let moves = TextChange.fine(from: text, to: new, cursor: place.upperBound)
+            // As one replacement: Runestone parses and lays out after each.
+            let change = TextChange.whole(from: text, to: new, cursor: place.upperBound)
+            if let change { replace(change.range, withText: change.text) }
+            for move in moves.reversed() {
+                shown = shown.map(move.moving)
+                place = move.moving(place)
+            }
+            // Runestone rewrites line breaks as it replaces text; the session's stay as they are.
+            if text as NSString != new as NSString { text = new }
+            if followingChange, let change {
+                place = NSRange(location: change.range.location + change.text.utf16.count, length: 0)
+            }
+            selectedRange = place
+            // A line replaced has a height guessed until it is laid out.
+            for _ in 0..<2 {
+                if let shownAt, let y = shown.flatMap(minY) { contentOffset.y = y - shownAt }
+                layoutIfNeeded()
+            }
+            if followingChange { scrollRangeToVisible(place) }
+        }
+
+        private func minY(of place: NSRange) -> CGFloat? {
+            position(from: beginningOfDocument, offset: place.location).map { caretRect(for: $0).minY }
+        }
+
+        /// Runestone leaves a mark where its line wrapped before the width, the font or the margin changed.
+        func markAgain() {
+            let marks = highlightedRanges
+            highlightedRanges = []
+            highlightedRanges = marks
+        }
+
+        /// Puts the cursor at the start of the 1-based `line`, or of the last line when the text is shorter, with the line in
+        /// the upper part of the view, clear of the keyboard that comes up. Calls `arrived` once there.
+        func go(toLine line: Int, arrived: @escaping () -> Void) {
+            guard destination?.line != line else { return }
+            destination = (line, arrived)
+            setNeedsLayout()
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.width != laidOut.width { markAgain() }
+            // Runestone keeps the room below the last line that the old height gave, until the factor is set again.
+            if bounds.height != laidOut.height { verticalOverscrollFactor = 1 - Self.landingHeight }
+            laidOut = bounds.size
+            // After the layout, and after the SwiftUI update that led to it, whose state `arrived` changes.
+            if destination != nil { DispatchQueue.main.async { [weak self] in self?.goToDestination() } }
+        }
+
+        private func goToDestination() {
+            guard window != nil, bounds.height > 0, let (line, arrived) = destination else { return }
+            destination = nil
+            let lines = BookPreview.line(atUTF16Offset: text.utf16.count, in: text)
+            let start = CodeLanguage.range(ofLine: min(max(line, 1), lines), in: text)?.location ?? 0
+            // Runestone loses the caret when the selection moves under a first responder.
+            resignFirstResponder()
+            becomeFirstResponder()
+            let place = NSRange(location: start, length: 0)
+            scrollRangeToVisible(place)
+            selectedRange = place
+            layoutIfNeeded()
+            if let position = selectedTextRange?.start {
+                let top = caretRect(for: position).minY - bounds.height * Self.landingHeight
+                let end = max(contentSize.height + adjustedContentInset.bottom - bounds.height, -adjustedContentInset.top)
+                contentOffset.y = min(max(top, -adjustedContentInset.top), end)
+            }
+            arrived()
+        }
 
         /// Shows the session's steps in the undo manager, unless it still holds them: `force` after Runestone recorded
         /// typing of its own. Setting the text clears the undo manager, so the steps then go back in.
@@ -120,12 +230,13 @@ public struct CodeEditor: UIViewRepresentable {
             let theme = CodeTheme(context.environment)
             context.coordinator.appearance = theme.appearance
             view.theme = theme
+            view.markAgain()
         }
         // Only text from elsewhere, such as an undo. Told of the cursor's move, the coordinator would change the state
         // SwiftUI is updating from.
         if view.text != text {
             context.coordinator.isSettingText = true
-            view.text = text
+            view.show(text, followingChange: isFromUndoOrRedo, canUndo: canUndo, canRedo: canRedo)
             context.coordinator.isSettingText = false
         }
         view.isEditable = isEditable
@@ -136,6 +247,7 @@ public struct CodeEditor: UIViewRepresentable {
         if view.highlightedRanges.first?.range != marked?.range {
             view.highlightedRanges = marked.map { [$0] } ?? []
         }
+        if let goTo { view.go(toLine: goTo, arrived: wentTo) }
     }
 
     /// Shows `text` with the language's grammar and the theme for the appearance, as a file just opened.
@@ -174,6 +286,8 @@ public struct CodeEditor: UIViewRepresentable {
             }
             text.wrappedValue = view.text
         }
+
+        public func textViewDidChangeGutterWidth(_ view: TextView) { (view as? EditorView)?.markAgain() }
 
         public func textViewDidChangeSelection(_ view: TextView) {
             guard !isSettingText else { return }

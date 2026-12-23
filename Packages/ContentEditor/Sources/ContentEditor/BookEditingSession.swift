@@ -102,6 +102,9 @@ public final class BookEditingSession {
     public var canUndo: Bool { !past.isEmpty || hasUncommittedText }
     public var canRedo: Bool { !future.isEmpty && !hasUncommittedText }
 
+    /// The book is as an undo or redo left it, not as a change made since.
+    public private(set) var isFromUndoOrRedo = false
+
     /// The book differs from the saved EPUB in something a save would write, or holds typing not yet committed.
     public var hasUnsavedChanges: Bool {
         state.refusal != nil || state.form.isSeriesNumberInvalid || hasUncommittedText || differsFromSaved
@@ -113,6 +116,8 @@ public final class BookEditingSession {
         let current = state
         future.append(current.committed)
         state = previous
+        isFromUndoOrRedo = true
+        keepOpenFiles(from: current)
         keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
@@ -124,9 +129,16 @@ public final class BookEditingSession {
         let current = state
         past.append(current.committed)
         state = next
+        isFromUndoOrRedo = true
+        keepOpenFiles(from: current)
         keepRefusedTyping(from: current)
         typingField = nil
         compareWithSaved()
+    }
+
+    /// A file opened since the step was made stays open, unless the book no longer has it.
+    private func keepOpenFiles(from old: State) {
+        for path in old.buffers.keys { _ = buffer(path) }
     }
 
     /// Typing the book refused belongs to no step, so it stays shown across one, and is tried on the book as it is then.
@@ -236,6 +248,9 @@ public final class BookEditingSession {
 
     /// The file at `path` is open for editing, so `buffer` returns it without opening it.
     public func isOpen(_ path: String) -> Bool { state.buffers[path] != nil }
+
+    /// The files open for editing.
+    public var openPaths: [String] { Array(state.buffers.keys) }
 
     /// Shows `text` as the file's, and commits it as a step once typing has paused for `typingPause`.
     public func type(_ text: String, in path: String) {
@@ -394,6 +409,7 @@ public final class BookEditingSession {
         if !replacingLast { past.append(state.committed) }
         future.removeAll()
         state = next
+        isFromUndoOrRedo = false
         compareWithSaved()
     }
 

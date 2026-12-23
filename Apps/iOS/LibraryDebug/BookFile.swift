@@ -32,8 +32,8 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     case otherVersionUnavailable
     /// A file in the reading order couldn't be added, renamed, moved or deleted.
     case fileNotChanged(FileRefusal)
-    /// The edits would make a book reading systems reject, here the first reason. Nothing was saved.
-    case saveBlocked(SaveProblem)
+    /// The edits would make a book reading systems reject, for these reasons, at least one. Nothing was saved.
+    case saveBlocked([SaveProblem])
 
     /// Why EPUBCore refused a metadata edit.
     init(refusal error: EPUBError) {
@@ -75,9 +75,11 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
             String(localized: "The version from your other device couldn’t be downloaded from iCloud, so it can’t be kept as a conflict copy yet. Check your connection, then try again.")
         case .fileNotChanged(let refusal):
             refusal.explanation
-        case .saveBlocked(let problem):
-            // The parser's messages lack a full stop.
-            String(localized: "\(problem.path) has a mistake on line \(problem.line): \(problem.endedMessage) Fix it, then save.")
+        case .saveBlocked(let problems):
+            // The first, where an alert is all there is to tell of it; the editor lists them all.
+            problems.first.map {
+                String(localized: "\($0.path) has a mistake on line \($0.line.asLineNumber): \($0.endedMessage) Fix it, then save.")
+            } ?? BookProblem.notEditable.explanation
         }
     }
 
@@ -94,8 +96,24 @@ enum BookProblem: LocalizedError, Equatable, Sendable {
     var errorDescription: String? { explanation }
 }
 
+extension Int {
+    /// A line's number as the editor's margin shows it, without the grouping text gives numbers: 1200, not 1,200.
+    var asLineNumber: String { formatted(.number.grouping(.never)) }
+}
+
 extension SaveProblem {
-    /// The message, ending as a sentence does.
+    /// What is wrong, in the user's language; `message`, in English, has the details.
+    var summary: String {
+        switch kind {
+        case .notWellFormed: String(localized: "The markup has a mistake.")
+        case .missingFile: String(localized: "The package document lists a file that isn’t in the EPUB.")
+        case .unknownSpineItem: String(localized: "The reading order names a file the package document doesn’t list.")
+        case .packageUnreadable: String(localized: "Tsuzuri can’t read the package document.")
+        case .obfuscatedFontsLostKey: String(localized: "The EPUB’s fonts can’t be shown without the identifier that was changed.")
+        }
+    }
+
+    /// The message, ending as a sentence does: the parser's messages lack a full stop.
     var endedMessage: String {
         let message = self.message.trimmingCharacters(in: .whitespacesAndNewlines)
         return message.hasSuffix(".") ? message : message + "."
@@ -141,7 +159,7 @@ enum FileRefusal: Equatable, Sendable {
             String(localized: "A file’s name can’t contain “\(character.description)”.")
         case .nameTaken: String(localized: "Another file in this folder has that name. Choose another one.")
         case .packageBroken(let line):
-            String(localized: "The package document has a mistake on line \(line). Fix it before you add, rename, move or delete files.")
+            String(localized: "The package document has a mistake on line \(line.asLineNumber). Fix it before you add, rename, move or delete files.")
         case .lastFile: String(localized: "The reading order needs at least one file, so its last file can’t be deleted.")
         case .tableOfContents: String(localized: "This file holds the table of contents, so it can’t be deleted.")
         case .other: String(localized: "Tsuzuri couldn’t change this file.")
@@ -232,7 +250,7 @@ enum BookFile {
             saved = OpenBook(work: work, document: document)
         } catch {
             await removeUnnamed(added, in: store)
-            if case EPUBError.saveBlocked(let problems) = error, let first = problems.first { throw .saveBlocked(first) }
+            if case EPUBError.saveBlocked(let problems) = error { throw .saveBlocked(problems) }
             throw error as? BookProblem ?? .notSaved
         }
 
