@@ -53,6 +53,35 @@ import Testing
         #expect(!session.canRedo)
     }
 
+    /// Review #68: the text's cursor follows an undo and a redo, not a change made in the book since.
+    @Test func onlyAnUndoOrARedoIsFromOne() throws {
+        let session = BookEditingSession(try Fixture.open())
+        #expect(!session.isFromUndoOrRedo)
+        session.type("body {}", in: Fixture.chapter)
+        session.undo()
+        #expect(session.isFromUndoOrRedo)
+        session.redo()
+        #expect(session.isFromUndoOrRedo)
+        let chapter = try #require(session.document.spine.items.first)
+        try session.change { try $0.renameSpineItem(chapter, to: "one") }
+        #expect(!session.isFromUndoOrRedo)
+        session.undo()
+        session.edit { $0.metadata.title = "Rashōmon" }
+        #expect(!session.isFromUndoOrRedo)
+    }
+
+    /// QA #68: a file open since after a step stays open as that step is undone or redone.
+    @Test func undoingAStepFromBeforeAFileWasOpenedLeavesItOpen() throws {
+        let session = BookEditingSession(try Fixture.open())
+        session.type("body {}", in: Fixture.chapter)
+        session.commitTyping()
+        let nav = try #require(session.text(of: Fixture.nav))
+        session.undo()
+        #expect(session.isOpen(Fixture.nav) && session.text(of: Fixture.nav) == nav)
+        session.redo()
+        #expect(session.isOpen(Fixture.nav) && session.text(of: Fixture.chapter) == "body {}")
+    }
+
     @Test func typingInOneFieldIsOneStepUntilTypingEnds() {
         let session = BookEditingSession(try! Fixture.open())
         for title in ["R", "Ra", "Ras"] { session.edit(typingIn: .title) { $0.metadata.title = title } }

@@ -25,14 +25,14 @@ public struct CodeEditor: UIViewRepresentable {
     let redo: () -> Void
     let canUndo: Bool
     let canRedo: Bool
-    /// The text comes from an undo or redo, which the cursor follows; it stays put for a change made elsewhere.
-    let isStep: Bool
+    /// The text comes from an undo or redo, which the cursor follows; it stays on its text for a change made elsewhere.
+    let isFromUndoOrRedo: Bool
     /// Told the 1-based line the cursor is on as it moves.
     let cursorLine: (Int) -> Void
 
     public init(text: Binding<String>, language: CodeLanguage?, label: String, isEditable: Bool, markedLine: Int?,
                 goTo: Int? = nil, wentTo: @escaping () -> Void = {},
-                undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool, isStep: Bool = false,
+                undo: @escaping () -> Void, redo: @escaping () -> Void, canUndo: Bool, canRedo: Bool, isFromUndoOrRedo: Bool = false,
                 cursorLine: @escaping (Int) -> Void = { _ in }) {
         _text = text
         self.language = language
@@ -45,7 +45,7 @@ public struct CodeEditor: UIViewRepresentable {
         self.redo = redo
         self.canUndo = canUndo
         self.canRedo = canRedo
-        self.isStep = isStep
+        self.isFromUndoOrRedo = isFromUndoOrRedo
         self.cursorLine = cursorLine
     }
 
@@ -81,47 +81,40 @@ public struct CodeEditor: UIViewRepresentable {
         func show(_ new: String, followingChange: Bool, canUndo: Bool, canRedo: Bool) {
             // Runestone records the replacement as a step of its own.
             defer { mirror(canUndo: canUndo, canRedo: canRedo, force: true) }
-            let offset = contentOffset
+            // UIKit delivers the keys still waiting as it is told of a change: now, not once the changes are worked out.
+            if let input = textInput as? UITextInput {
+                input.inputDelegate?.selectionWillChange(input)
+                input.inputDelegate?.selectionDidChange(input)
+            }
+            let top = CGPoint(x: bounds.midX, y: contentOffset.y + adjustedContentInset.top)
+            // The text at the top of the view, which stays there.
+            var shown = closestPosition(to: top).map { NSRange(location: offset(from: beginningOfDocument, to: $0), length: 0) }
+            let shownAt = shown.flatMap(minY).map { $0 - contentOffset.y }
             var place = selectedRange
-            let (old, new) = (text as NSString, new as NSString)
-            var (start, oldEnd, newEnd) = (0, old.length, new.length)
-            while start < min(oldEnd, newEnd), old.character(at: start) == new.character(at: start) { start += 1 }
-            while oldEnd > start, newEnd > start, old.character(at: oldEnd - 1) == new.character(at: newEnd - 1) {
-                (oldEnd, newEnd) = (oldEnd - 1, newEnd - 1)
-            }
-            // Text added or taken beside more that starts the same could be either's: it is the cursor's.
-            var (atCursor, isAlike) = (0, true)
-            while isAlike, oldEnd - atCursor > place.upperBound {
-                let before = start - atCursor - 1
-                isAlike = before >= 0 && (start == oldEnd && old.character(at: before) == new.character(at: newEnd - atCursor - 1)
-                    || start == newEnd && old.character(at: before) == old.character(at: oldEnd - atCursor - 1))
-                if isAlike { atCursor += 1 }
-            }
-            if isAlike { (start, oldEnd, newEnd) = (start - atCursor, oldEnd - atCursor, newEnd - atCursor) }
-            // Whole characters: half of an emoji's surrogate pair, or of a CR LF, isn't text of its own.
-            func isInsideACharacter(_ place: Int) -> Bool {
-                place < old.length && old.rangeOfComposedCharacterSequence(at: place).location != place
-            }
-            if isInsideACharacter(start) { start = old.rangeOfComposedCharacterSequence(at: start).location }
-            if isInsideACharacter(oldEnd) { oldEnd = old.rangeOfComposedCharacterSequence(at: oldEnd).upperBound }
-            let range = NSRange(location: start, length: oldEnd - start)
-            let end = new.length - (old.length - range.upperBound)
-            if range.location <= end {
-                replace(range, withText: new.substring(with: NSRange(location: range.location, length: end - range.location)))
+            let changes = followingChange ? TextChange.whole(from: text, to: new, cursor: place.upperBound).map { [$0] } ?? []
+                                          : TextChange.perLine(from: text, to: new, cursor: place.upperBound)
+            // From the last, so the ranges before it hold.
+            for change in changes.reversed() {
+                replace(change.range, withText: change.text)
+                shown = shown.map(change.moving)
+                place = change.moving(place)
             }
             // Runestone rewrites line breaks as it replaces text; the session's stay as they are.
-            if text as NSString != new { text = new as String }
-            if followingChange {
-                place = NSRange(location: end, length: 0)
-            } else if place.location >= range.upperBound {
-                place.location += new.length - old.length
-            } else if place.upperBound > range.location {
-                place = NSRange(location: min(place.location, range.location), length: 0)
+            if text as NSString != new as NSString { text = new }
+            if followingChange, let change = changes.first {
+                place = NSRange(location: change.range.location + change.text.utf16.count, length: 0)
             }
-            layoutIfNeeded()
             selectedRange = place
-            contentOffset = offset
+            // A line replaced has a height guessed until it is laid out.
+            for _ in 0..<2 {
+                if let shownAt, let y = shown.flatMap(minY) { contentOffset.y = y - shownAt }
+                layoutIfNeeded()
+            }
             if followingChange { scrollRangeToVisible(place) }
+        }
+
+        private func minY(of place: NSRange) -> CGFloat? {
+            position(from: beginningOfDocument, offset: place.location).map { caretRect(for: $0).minY }
         }
 
         /// Runestone leaves a mark where its line wrapped before the width, the font or the margin changed.
@@ -243,7 +236,7 @@ public struct CodeEditor: UIViewRepresentable {
         // SwiftUI is updating from.
         if view.text != text {
             context.coordinator.isSettingText = true
-            view.show(text, followingChange: isStep, canUndo: canUndo, canRedo: canRedo)
+            view.show(text, followingChange: isFromUndoOrRedo, canUndo: canUndo, canRedo: canRedo)
             context.coordinator.isSettingText = false
         }
         view.isEditable = isEditable

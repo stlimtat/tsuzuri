@@ -72,7 +72,7 @@ final class BookEditor {
     var metadata: BookMetadata { session?.metadata ?? BookMetadata() }
     var canUndo: Bool { (session?.canUndo ?? false) && !isSaving }
     /// The book is as an undo or redo left it, not as a change made since.
-    var isStep: Bool { session?.isStep ?? false }
+    var isFromUndoOrRedo: Bool { session?.isFromUndoOrRedo ?? false }
     var canRedo: Bool { (session?.canRedo ?? false) && !isSaving }
 
     /// Makes one undoable edit. Consecutive edits that type in the same field are one, until `endTyping`.
@@ -122,6 +122,9 @@ final class BookEditor {
 
     /// The file at `path` as shown, once `openText` opened it; nil before, without opening it.
     func openedText(_ path: String) -> TextBuffer? { session?.isOpen(path) == true ? session?.buffer(path) : nil }
+
+    /// The file at `path` is in the EPUB but not open yet.
+    func isClosed(_ path: String) -> Bool { openedText(path) == nil && contents(of: path) != nil }
 
     /// Shows `text` as the file's; it becomes an undo step once typing pauses.
     func type(_ text: String, in path: String) {
@@ -478,6 +481,8 @@ final class BookEditor {
 
     private func show(_ opened: OpenedSession) {
         work = opened.work
+        // The files open stay open, in the version shown now.
+        for path in session?.openPaths ?? [] { _ = opened.session.buffer(path) }
         session = opened.session
         newerVersion = nil
         toldOfNewerVersion = false

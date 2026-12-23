@@ -181,6 +181,94 @@ import UIKit
         #expect(view.selectedRange == NSRange(location: cursor.location + 4, length: 0))
     }
 
+    /// Review #68: so does one that rewrites links on both sides of the cursor, in lines that wrap.
+    @Test func linksRewrittenAroundTheCursorLeaveItAndTheTextInSight() async throws {
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        // Every line laid out, as after scrolling through it.
+        for line in stride(from: 1, through: 300, by: 10) { try await go(view, to: line) }
+        try await go(view, to: 200)
+        func caretInView() -> CGFloat { view.selectedTextRange.map { view.caretRect(for: $0.start).minY - view.contentOffset.y } ?? -1 }
+        let (cursor, height) = (view.selectedRange, caretInView())
+        var text = view.text
+        for line in [3, 150, 199, 290] { text = text.replacing("<p>line \(line) ", with: "<p>line number \(line) ") }
+        view.show(text, followingChange: false, canUndo: true, canRedo: false)
+        #expect(view.text == text && view.selectedRange == NSRange(location: cursor.location + 21, length: 0))
+        #expect(abs(caretInView() - height) < 2, "The line moved from \(height) to \(caretInView())")
+        #expect(ink(in: view) > 500)
+    }
+
+    /// QA #68: UIKit delivers the keys still waiting as the text tells it that it will change, here ones that type and
+    /// ones that delete. The text then shown is still the one set, in sight.
+    @Test(arguments: [false, true]) func keysThatArriveAsTheTextIsSetLeaveItInSight(deleting: Bool) async throws {
+        final class Keys: NSObject, UITextInputDelegate {
+            var press: (() -> Void)?
+            func selectionWillChange(_ input: UITextInput?) {
+                let waiting = press
+                press = nil
+                waiting?()
+            }
+            func selectionDidChange(_ input: UITextInput?) {}
+            func textWillChange(_ input: UITextInput?) {}
+            func textDidChange(_ input: UITextInput?) {}
+            @available(iOS 18.4, *)
+            func conversationContext(_ context: UIConversationContext?, didChange input: UITextInput?) {}
+        }
+        let (view, window) = onScreen()
+        defer { window.isHidden = true }
+        try await go(view, to: 290)
+        let (before, offset) = (view.text, view.contentOffset)
+        view.insertText("abc")
+        let keys = Keys()
+        let input = try #require(view.textInput as? UITextInput)
+        input.inputDelegate = keys
+        keys.press = {
+            if deleting { for _ in 0..<40 { input.deleteBackward() } } else { input.insertText("def\ng") }
+        }
+        view.show(before, followingChange: true, canUndo: false, canRedo: true)
+        view.layoutIfNeeded()
+        #expect(keys.press == nil && view.text == before)
+        #expect(abs(view.contentOffset.y - offset.y) < 40, "It scrolled from \(offset) to \(view.contentOffset)")
+        #expect(ink(in: view) > 500, "No text shows")
+    }
+
+    private func go(_ view: CodeEditor.EditorView, to line: Int) async throws {
+        var arrived = false
+        view.go(toLine: line) { arrived = true }
+        try await eventually { arrived }
+    }
+
+    /// Review #68: the mark covers the line at another text size, and with a margin that a tenth line widens.
+    @Test func theMarkCoversTheLineAtAnotherSizeAndMargin() async throws {
+        func editor(_ text: String, _ size: DynamicTypeSize) -> some View {
+            CodeEditor(text: .constant(text), language: .html, label: "", isEditable: true, markedLine: 2,
+                       undo: {}, redo: {}, canUndo: false, canRedo: false)
+                .environment(\.dynamicTypeSize, size)
+        }
+        func marked(_ steps: [(text: String, size: DynamicTypeSize)]) async throws -> Int {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 1400))
+            defer { window.isHidden = true }
+            let host = UIHostingController(rootView: editor(steps[0].text, steps[0].size))
+            window.rootViewController = host
+            window.isHidden = false
+            for step in steps {
+                host.rootView = editor(step.text, step.size)
+                try await Task.sleep(for: .milliseconds(300))
+                window.layoutIfNeeded()
+            }
+            return pixels(of: window).count { $0.0 > 230 && $0.1 < 215 && $0.1 > 150 && $0.2 < 215 }
+        }
+        let words = String(repeating: "words that wrap ", count: 12)
+        let nine = (1...9).map { $0 == 2 ? "<p>\(words)</p>" : "<p>\($0)</p>" }.joined(separator: "\n")
+        let atOnce = try await marked([(nine, .xxxLarge)])
+        let grown = try await marked([(nine, .large), (nine, .xxxLarge)])
+        #expect(atOnce > 5000 && abs(grown - atOnce) < atOnce / 50, "\(grown) marked pixels, not \(atOnce)")
+        let hundred = nine + String(repeating: "\n", count: 991)
+        let opened = try await marked([(hundred, .large)])
+        let widened = try await marked([(nine, .large), (hundred, .large)])
+        #expect(opened > 5000 && abs(widened - opened) < opened / 50, "\(widened) marked pixels, not \(opened)")
+    }
+
     /// Review #68: the last line can come as far up in a view that grew or shrank, as with the keyboard, as in one that
     /// opened at that height.
     @Test func theRoomBelowTheLastLineFollowsTheHeight() async throws {

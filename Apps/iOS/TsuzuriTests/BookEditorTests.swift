@@ -465,6 +465,7 @@ import Testing
         editor.edit { $0.publisher = "Here" }
         await editor.save()
         #expect(editor.canUndo)
+        editor.openText("OEBPS/chapter.xhtml")
         try await replace(opened) { $0.title = "Theirs" }
 
         try await opened.model.reload()
@@ -473,6 +474,7 @@ import Testing
         #expect(editor.metadata.title == "Theirs")
         #expect(!editor.canUndo && !editor.canRedo && !editor.hasUnsavedChanges)
         #expect(editor.notice == nil)
+        #expect(editor.openedText("OEBPS/chapter.xhtml") != nil, "The open file closed")
     }
 
     @Test func theNewVersionGetsAPreviewOfItsOwn() async throws {

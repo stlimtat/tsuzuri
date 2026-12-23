@@ -369,7 +369,7 @@ private struct TextFile: View {
                     problem = editor.markupProblem(in: path)
                     checked = path
                 }
-            } else if editor.contents(of: path) == nil {
+            } else if !editor.isClosed(path) {
                 // Listed by the package, which can name a file the EPUB lacks.
                 ContentUnavailableView("This File Is Missing", systemImage: "questionmark.folder",
                                        description: Text("The package document lists it, but it isn’t in the EPUB."))
@@ -378,9 +378,9 @@ private struct TextFile: View {
                 ProgressView()
             }
         }
-        // Opened here, not as the view draws: opening a file changes the session. An undo of a step from before the file
-        // was opened closes it, as does a reload, so then it opens again.
-        .onChange(of: editor.openedText(path) == nil, initial: true) { _, isClosed in
+        // Opened here, not as the view draws: opening a file changes the session. A file the EPUB lacks may come with
+        // another device's version, so then it opens.
+        .onChange(of: editor.isClosed(path), initial: true) { _, isClosed in
             if isClosed { editor.openText(path) }
         }
         // A line to go to is in the text, not the preview.
@@ -397,7 +397,7 @@ private struct TextFile: View {
                    isEditable: !editor.isSaving, markedLine: checked == path ? problem?.line : nil,
                    goTo: landingLine, wentTo: { editor.landed() },
                    undo: { editor.undo() }, redo: { editor.redo() }, canUndo: editor.canUndo, canRedo: editor.canRedo,
-                   isStep: editor.isStep) {
+                   isFromUndoOrRedo: editor.isFromUndoOrRedo) {
             cursorLine = $0
         }
             .overlay(alignment: .bottom) {
