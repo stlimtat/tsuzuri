@@ -79,7 +79,7 @@ R1 is specified per module. Later phases are specified at phase level and are br
 | 12 | App Shell | app targets | 3 | all | `R1/app-shell.md` |
 | 13 | Security | cross-cutting | 1 (Lead) | all | `R1/security.md` |
 
-**Tiers** (ADR 0002): Tier 1 = most capable, most expensive agents; Tier 2 = mid-range; Tier 3 = cheapest. Any Tier 2–3 pull request needs Lead review. Only the Lead changes `ComicStructure`, `BackendClient` protocols or anything in `CONTEXT.md`.
+**Tiers** (ADR 0002): Tier 1 = most capable, most expensive agents; Tier 2 = mid-range; Tier 3 = cheapest. Any Tier 2–3 pull request needs Lead review, or in an autonomous run a verifier's PASS (ADR 0011). Only the Lead changes `ComicStructure`, `BackendClient` protocols or anything in `CONTEXT.md`.
 
 ## 7. Way of working for agents
 
@@ -150,3 +150,4 @@ The book track (M2–M4) comes before the comic track (M5+) (ADR 0008). M0 Trial
 | 0008 | The book track (EPUB core, metadata, content editor, reader) comes before comics in R1; M0 gates M6; per-entity merge moves to before M5 |
 | 0009 | Free keyless public catalog lookups (Open Library, openBD) go straight from the device, amending 0004 |
 | 0010 | Two devices saving the same book before either syncs keep both versions: the losing one becomes a conflict copy, amending 0008 |
+| 0011 | In an autonomous run, agents merge on an independent verifier's PASS; shared-model, interface and spec changes still wait for the Lead, amending 0002 |

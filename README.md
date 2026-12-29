@@ -67,6 +67,7 @@ Source language is Japanese at launch, with Korean and Chinese to follow. Target
 - [`CONTEXT.md`](CONTEXT.md): domain glossary. Use these terms in code and UI.
 - [`specs/00-overview.md`](specs/00-overview.md): product, phases, architecture and module map.
 - [`docs/adr/`](docs/adr/): architecture decision records.
+- [`docs/agents/autonomous-runs.md`](docs/agents/autonomous-runs.md): how agents take an issue to merged on their own.
 
 ## Development
 
@@ -89,4 +90,9 @@ The `Archive` package vendors libarchive's C source, reproduced by `scripts/vend
 
 ## Status
 
-Pre-alpha. M1 (Foundations) in progress: `ComicStructure` v1 and a local `Persistence` store are in place.
+Pre-alpha, not on TestFlight yet. Milestones are in [`specs/00-overview.md`](specs/00-overview.md) §9.
+
+- **M1 Foundations:** built. Open: the first TestFlight build, and sync proven between two real devices.
+- **M2 EPUB core, Library and metadata:** built.
+- **M3 Content editor (iPad):** built. Open: proof of its exit criteria.
+- **M4 EPUB reader and Read-aloud:** specified, not started.

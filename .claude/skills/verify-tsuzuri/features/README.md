@@ -1,6 +1,6 @@
 # Tsuzuri verification map
 
-This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the Library screen with EPUB import, and a book's details with its metadata editor. The other book screens, the Player and the EPUB reader join it later. Add a file here for each one as it ships.
+This directory is the maintained source for verifying Tsuzuri's user-facing behavior. Read this index before driving the app, then use the matching feature file as the recipe. The app today is the Library screen with EPUB import, a book's details with its metadata editor, and on iPad the content editor. The Player and the EPUB reader join it later. Add a file here for each one as it ships.
 
 ## Baseline preconditions
 
@@ -38,6 +38,7 @@ Each feature file starts with an H1 and one paragraph on the user-visible behavi
 - [Add a sample Work](./add-sample-work.md) covers the toolbar add menu, the new Work, the record on disk and persistence across relaunch.
 - [View a comic's Page](./view-page.md) covers tapping a comic, the Page sheet, closing it with Done and recently opened.
 - [Edit a book's metadata](./edit-book-metadata.md) covers a book's details: every field, undo and redo, Save, the discard prompt, the title and ISBN checks and the cover.
+- [Edit a book's content](./edit-book-content.md) covers the iPad's file browser, code editor and preview, one Save with the metadata, and a blocked save leading to its line.
 - [Rename a Work](./rename-work.md) covers the **⋯**, context menu and swipe entry points, blank-name refusal, trimming, cancel and persistence.
 - [Delete a Work](./delete-work.md) covers the **⋯**, context menu and swipe entry points, the confirmation, cancel and the tombstone.
 
