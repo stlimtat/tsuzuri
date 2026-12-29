@@ -30,10 +30,14 @@ echo "$2" > "$STUB_DIR/host"
 [[ -z "${AGENT:-}" ]] || echo "identityagent $AGENT"
 S
 stub gh <<'S'
-echo "${CAN_PUSH:-true}"
+# As GitHub answers an empty create request: invalid where the token may write, forbidden where it may not.
+[[ "$1 $2 $3 $#" == "api -X POST 4" ]] || touch "$STUB_DIR/pushed"
+[[ "$4" == */"${READ_ONLY:-none}" ]] && echo "gh: Resource not accessible (HTTP 403)" || echo "gh: Invalid request. (HTTP 422)"
+exit 1
 S
 stub op <<'S'
-echo true
+shift 3
+exec "$@"
 S
 stub df <<'S'
 printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk 1 1 %s 1%% /\n' "$((${FREE_GB:-100} * 1048576))"
@@ -71,7 +75,9 @@ expect "signing that fails says why" fails "can't be signed: agent refused" NO_S
 expect "signing that waits for an unlock is stopped" fails "no answer in 1 seconds" SIGN_HANGS=1 PREFLIGHT_TIMEOUT=1
 expect "commits that needn't be signed" ok "aren't signed" SIGNS=false NO_SIGN=1
 expect "no push access" fails "pushed to origin: Permission denied" NO_PUSH=1
-expect "gh that can only read" fails "gh can't write" CAN_PUSH=false
+expect "gh that can't open pull requests" fails "gh can't open and edit pull requests in stlimtat/tsuzuri: gh: Resource" READ_ONLY=pulls
+expect "gh that can't label issues" fails "gh can't label and close issues" READ_ONLY=issues
+expect "gh that can't merge" fails "gh can't merge" READ_ONLY=merges
 expect "a full disk" fails "Only 5 GB" FREE_GB=5
 expect "less disk space, when asked for" ok "Ready." FREE_GB=5 PREFLIGHT_MIN_GB=4
 expect "on battery" fails "on battery" POWER="Battery Power"

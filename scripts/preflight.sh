@@ -82,11 +82,17 @@ else
   fail "Nothing can be pushed to origin: $(said)" "Check the SSH key or its agent."
 fi
 
-if limited "${gh[@]}" api "repos/$repo" --jq .permissions.push && [[ "$(said)" == true ]]; then
-  ok "gh can write to $repo"
-else
-  fail "gh can't write to $repo: $(said)" "Sign in with gh auth login, or set GH (see the top of this script)."
-fi
+# The repository's own answer is the account's role, whatever the token may do. So ask to create nothing: GitHub refuses
+# the empty request as invalid (422) when the token may write there, and as forbidden (403) when it may not.
+for write in "pulls:open and edit pull requests" "issues:label and close issues" "merges:merge"; do
+  limited "${gh[@]}" api -X POST "repos/$repo/${write%%:*}" || true
+  if grep -q "HTTP 422" "$out"; then
+    ok "gh can ${write#*:} in $repo"
+  else
+    fail "gh can't ${write#*:} in $repo: $(said)" \
+      "Give its token read and write access to contents, issues and pull requests, or set GH (see the top of this script)."
+  fi
+done
 
 min="${PREFLIGHT_MIN_GB:-20}"
 free="$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')"
