@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 out="${TMPDIR:-/tmp}/tsuzuri-build-app"
 scripts/build-app.sh -quiet
-objects="$out/obj/Tsuzuri.build/Debug-iphonesimulator/Tsuzuri.build/Objects-normal/x86_64"
+objects="$out/obj/Tsuzuri.build/Debug-iphonesimulator/Tsuzuri.build/Objects-normal/$(uname -m)"
 # Only the app's current sources: the objects directory keeps the strings of files that were deleted since.
 stringsdata=()
 for source in Apps/iOS/Tsuzuri/*.swift Apps/iOS/LibraryDebug/*.swift; do

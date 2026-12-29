@@ -28,6 +28,6 @@ Preconditions:
 
 ## Gotchas
 
-- The Work takes a second or two to appear on an Intel Mac. A screenshot right after the tap still shows the empty state. Wait for the change before you call it failed.
+- The Work can take a second or two to appear, most of all on an Intel Mac. A screenshot right after the tap still shows the empty state. Wait for the change before you call it failed.
 - Every tap adds another Work with the same name. Count records in the dump, not names on screen.
 - The `ui-test` methods use their own Libraries, so their Works never show in `Verify-<run>`.
