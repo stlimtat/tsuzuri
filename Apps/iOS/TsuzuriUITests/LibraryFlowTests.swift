@@ -258,7 +258,10 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(waitForFileImport("epub3-calibre.epub", saying: "Added to your Library"))
         // The first screen: the summary, with its refused count, and the first file's row, which every file's status
         // shares. Scrolled further, the audit judges the glass Done button against the text passing under it.
-        try audit()
+        // Contrast goes on its own: on iOS 27.3 the audit of everything flags that button without saying which element
+        // it means, so there is nothing to measure again.
+        try audit(.contrast)
+        try audit(.all.subtracting(.contrast))
     }
 
     // MARK: - Editing a book's metadata
@@ -1690,7 +1693,8 @@ final class LibraryFlowTests: XCTestCase {
     /// look dimmed and which accessibility guidelines exempt.
     ///
     /// The audit also scrolls a tall page itself and can judge text's contrast at one scroll position while reporting it
-    /// at another, which at the largest text sizes flags plain black text on the page's background. So text it flags is
+    /// at another, which at the largest text sizes flags plain black text on the page's background. On iOS 27.3 it
+    /// also flags the glass navigation bar's Done button, which shows about 20:1. So text or a button it flags is
     /// measured again as it shows now, and fails only below the 4.5:1 that WCAG asks of body text.
     private func audit(_ types: XCUIAccessibilityAuditType = .all, scalingAbove limit: CGFloat = .infinity,
                        contrastWithin shown: CGRect = .infinite) throws {
@@ -1712,7 +1716,7 @@ final class LibraryFlowTests: XCTestCase {
             switch issue.auditType {
             case .contrast:
                 return element.elementType == .button && !element.isEnabled || !shown.contains(element.frame)
-                    || element.elementType == .staticText && Self.contrastShown(by: element) >= 4.5
+                    || [.staticText, .button].contains(element.elementType) && Self.contrastShown(by: element) >= 4.5
             case .textClipped: return element.elementType == .searchField
             case .dynamicType:
                 return element.frame.minY > limit || element.elementType == .button
