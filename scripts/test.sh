@@ -23,6 +23,7 @@ for p in "${packages[@]}"; do
   if [[ "$p" == UI ]]; then
     bash scripts/ui-test.sh "$@"
   elif [[ "$p" == Scripts ]]; then
+    bash scripts/preflight.test.sh
     bash scripts/verify-archive.test.sh
     bash scripts/check-dependencies.test.sh
     bash scripts/ui-test.test.sh
