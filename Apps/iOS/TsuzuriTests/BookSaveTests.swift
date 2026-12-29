@@ -86,6 +86,25 @@ import Testing
         #expect(try await model.openBook(copy.id).document.metadata.title == "The Sign of the Four")
     }
 
+    /// The Library lists without a damaged record (#16), so its Work can't say which files it shares: none is removed.
+    @Test func aSaveBesideADamagedWorkLandsAndRemovesNoFile() async throws {
+        let root = emptyLibraryRoot()
+        let store = try LocalLibraryStore(root: root)
+        let model = libraryModel(store, root: root)
+        await model.importEPUBs([epubFixture("epub3-calibre")])
+        let work = try #require(model.works.first)
+        var copy = work
+        copy.id = UUID()
+        try await store.save(copy)
+        try Data("{".utf8).write(to: root.appending(path: "works/\(copy.id.uuidString).json"))
+
+        _ = try await model.save(try edited(try await model.openBook(work.id)) { $0.title = "The Sign of Four" })
+
+        #expect(model.works.map(\.title) == ["The Sign of Four"])
+        #expect(try await store.isDownloaded(work.sources[0].fileRef))
+        #expect(try await store.isDownloaded(try #require(work.book?.cover)))
+    }
+
     /// A conflict copy that shares a file is stamped 1 ms before the version it keeps, so a save of it on a device whose
     /// clock is behind must still land after that version, or the same copy made elsewhere would win over the edit.
     @Test func aSaveWithASlowClockIsMoreThanAMillisecondLater() async throws {
