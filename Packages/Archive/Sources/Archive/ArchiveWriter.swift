@@ -6,6 +6,12 @@ public enum ArchiveWriter {
     /// own compression method. Entries carry no timestamps, owners or extra fields, so a stored first entry's bytes
     /// start right after its name, as EPUB requires of `mimetype`. On failure no file is left at `url`.
     public static func write(_ items: [ArchiveItem], to url: URL) throws(ArchiveError) {
+        try write(items.map { ArchiveCopyItem(path: $0.path, contents: .data($0.contents), method: $0.method) },
+                  copying: nil, to: url)
+    }
+
+    /// `source` gives the bytes of the entries that `items` name, and is needed only when they name any.
+    static func write(_ items: [ArchiveCopyItem], copying source: EntryCursor?, to url: URL) throws(ArchiveError) {
         var paths = Set<String>()
         let validated = try items.map { item throws(ArchiveError) in
             guard let path = archivePath(item.path) else { throw .unsafePath(item.path) }
@@ -19,8 +25,9 @@ public enum ArchiveWriter {
         try check(url.withUnsafeFileSystemRepresentation { archive_write_open_filename(archive, $0) }, archive)
         do throws(ArchiveError) {
             for (path, item) in validated {
-                try write(item, at: path, to: archive)
+                try write(item, at: path, copying: source, to: archive)
             }
+            try source?.finish()
             try check(archive_write_close(archive), archive)
         } catch {
             try? FileManager.default.removeItem(at: url)
@@ -28,7 +35,8 @@ public enum ArchiveWriter {
         }
     }
 
-    private static func write(_ item: ArchiveItem, at path: String, to archive: OpaquePointer) throws(ArchiveError) {
+    private static func write(_ item: ArchiveCopyItem, at path: String, copying source: EntryCursor?,
+                              to archive: OpaquePointer) throws(ArchiveError) {
         switch item.method {
         case .stored: try check(archive_write_zip_set_compression_store(archive), archive)
         case .deflated: try check(archive_write_zip_set_compression_deflate(archive), archive)
@@ -38,20 +46,33 @@ public enum ArchiveWriter {
         archive_entry_copy_pathname(entry, path)
         archive_entry_set_filetype(entry, 0o100000)
         archive_entry_set_perm(entry, 0o644)
-        archive_entry_set_size(entry, Int64(item.contents.count))
-        try check(archive_write_header(archive, entry), archive)
-        let complete = item.contents.withUnsafeBytes { contents in
-            guard let base = contents.baseAddress else { return true }
-            var offset = 0
-            while offset < contents.count {
-                let written = archive_write_data(archive, base + offset, contents.count - offset)
-                guard written > 0 else { return false }
-                offset += written
+        switch item.contents {
+        case .data(let data):
+            archive_entry_set_size(entry, Int64(data.count))
+            try check(archive_write_header(archive, entry), archive)
+            guard data.withUnsafeBytes({ append($0, to: archive) }) else { throw .writeFailed(errorMessage(archive)) }
+        case .entry(let sourcePath, let change):
+            guard let source else { throw .entryNotFound(sourcePath) }
+            archive_entry_set_size(entry, try source.size(of: sourcePath))
+            try check(archive_write_header(archive, entry), archive)
+            try source.read(sourcePath) { piece, offset throws(ArchiveError) in
+                change?(piece, offset)
+                guard append(UnsafeRawBufferPointer(piece), to: archive) else { throw .writeFailed(errorMessage(archive)) }
             }
-            return true
         }
-        guard complete else { throw .writeFailed(errorMessage(archive)) }
         try check(archive_write_finish_entry(archive), archive)
+    }
+
+    /// Writes `bytes` to the current entry, returning whether all of them were written.
+    private static func append(_ bytes: UnsafeRawBufferPointer, to archive: OpaquePointer) -> Bool {
+        guard let base = bytes.baseAddress else { return true }
+        var offset = 0
+        while offset < bytes.count {
+            let written = archive_write_data(archive, base + offset, bytes.count - offset)
+            guard written > 0 else { return false }
+            offset += written
+        }
+        return true
     }
 
     private static func check(_ status: Int32, _ archive: OpaquePointer) throws(ArchiveError) {

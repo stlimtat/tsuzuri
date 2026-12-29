@@ -26,6 +26,28 @@ public struct ArchiveItem: Sendable, Hashable {
     }
 }
 
+/// An entry for `ArchiveReader.write(_:to:)`: like `ArchiveItem`, but its bytes can come from the archive being read.
+public struct ArchiveCopyItem: Sendable {
+    /// Changes a piece of an entry's bytes in place, given where in the entry the piece starts.
+    public typealias Change = @Sendable (_ piece: UnsafeMutableRawBufferPointer, _ offset: Int) -> Void
+
+    public enum Contents: Sendable {
+        case data(Data)
+        /// The bytes of the read archive's entry at `path`, each piece passed through `change` when there is one.
+        case entry(_ path: String, change: Change? = nil)
+    }
+
+    public var path: String
+    public var contents: Contents
+    public var method: CompressionMethod
+
+    public init(path: String, contents: Contents, method: CompressionMethod) {
+        self.path = path
+        self.contents = contents
+        self.method = method
+    }
+}
+
 /// Caps that keep a hostile archive from exhausting memory or time (`specs/R1/library-import.md`, Safety).
 public struct ArchiveLimits: Sendable, Hashable {
     /// Directories count as entries.

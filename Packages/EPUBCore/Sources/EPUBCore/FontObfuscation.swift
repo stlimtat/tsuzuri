@@ -49,8 +49,14 @@ struct FontRekeying: Equatable, Sendable {
     let length: Int
 
     func callAsFunction(_ font: Data) -> Data {
-        var bytes = [UInt8](font)
-        for index in 0..<min(length, bytes.count) { bytes[index] ^= mask[index % mask.count] }
-        return Data(bytes)
+        var bytes = font
+        bytes.withUnsafeMutableBytes { apply(to: $0, at: 0) }
+        return bytes
+    }
+
+    /// Rekeys a piece of a font in place, given where in the font the piece starts.
+    func apply(to piece: UnsafeMutableRawBufferPointer, at offset: Int) {
+        guard offset < length else { return }
+        for index in 0..<min(length - offset, piece.count) { piece[index] ^= mask[(offset + index) % mask.count] }
     }
 }
