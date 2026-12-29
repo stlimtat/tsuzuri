@@ -8,6 +8,7 @@ A run takes **one issue** from the queue to merged, without the Lead watching. T
 
 - **Cloud session:** triage, docs and specs. There is no Swift or Xcode there. Only `gh api` works, not `gh pr` or `gh issue`.
 - **The Lead's Mac:** anything under `Apps/` or `Packages/`, driven with the verify-tsuzuri skill. One worktree per run, removed once its branch has merged.
+  Before anything else, run `scripts/preflight.sh`, or `scripts/preflight.sh --attended` while the Lead is at the Mac. If it fails, don't start: report each failure with the fix it prints, since most need the Lead.
 
 A cloud session that finds its issue needs app code leaves its findings on the issue and ends the run.
 
