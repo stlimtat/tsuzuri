@@ -15,7 +15,7 @@ This directory is the maintained source for verifying Tsuzuri's user-facing beha
 - Start every recipe from the baseline. The Library starts empty unless you launch with `VERIFY_SEED=1`, which starts it with three books and the sample comic.
 - User path: the iOS Simulator tool (`screenshot`, `tap`, `text`, `swipe`), with coordinates read off a fresh screenshot. Do not reuse coordinates across layouts.
 - Stable-handle path: `$V ui-test <method>` runs the matching `LibraryFlowTests` method. Afterward `doctor` reports `STALE`: run `$V reinstall` before driving by hand again.
-- Mutations take a second or two to show on this Intel Mac. Take the after screenshot only once the screen has changed. The tool's tap result says whether it did.
+- Mutations can take a second or two to show, most of all on an Intel Mac. Take the after screenshot only once the screen has changed. The tool's tap result says whether it did.
 - The UI uses the domain words from `CONTEXT.md`: Library, Work, Page. A Work is called by its name in the UI, never its title, which is a glossary _Avoid_ word. `Title`, `Sort Title`, `Series` and `Role` appear only as the labels of a book's metadata fields.
 
 ## Proof and skip reporting

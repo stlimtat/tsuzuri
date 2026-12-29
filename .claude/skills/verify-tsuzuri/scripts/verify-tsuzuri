@@ -90,7 +90,7 @@ cmd_build() {
   local commit
   commit="$(git -C "$repo" rev-parse HEAD)"
   [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] || commit="$commit-dirty"
-  log "building Tsuzuri.app for commit $commit (first build on an Intel Mac takes several minutes)"
+  log "building Tsuzuri.app for commit $commit (a first build can take several minutes)"
   "$repo/scripts/build-app.sh" -quiet TSUZURI_COMMIT="$commit"
   [[ -d "$app_path" ]] || die "build finished but $app_path is missing"
   echo "$app_path"

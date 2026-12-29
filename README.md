@@ -27,7 +27,51 @@ The logo shows *yotsume toji* (四つ目綴じ), the traditional Japanese four-h
 - **Private by design.** Page content lives only on your devices and in your iCloud. The backend keeps your Apple account ID, entitlement and usage, nothing else.
 - **No Calibre or GPL code.** Every feature is built from scratch; dependencies are permissively licensed only.
 
-## Features
+## What works today
+
+What the iPhone and iPad app on `main` does now. There is no Mac app yet, and no reader for books or comics.
+
+**Library**
+
+- Shows every Work as a grid or a list, with covers and authors.
+- Sorts by name, recently added or recently opened, searches by name or author, and filters to books or comics.
+- Renames a Work (for a book, in its EPUB too) and deletes one after asking.
+- Shows one sync indicator with the space the Library takes on the device.
+
+**Import**
+
+- Takes one or more EPUB 2 and 3 files from Files, by drag and drop, or opened from another app.
+- Shows each file's progress, and carries on when the status is hidden.
+- Refuses DRM-protected, damaged and unsafe files, and says why.
+
+**Book metadata**
+
+- Edits the title, authors, series, ISBN, publisher, date, languages, description, subjects, contributors and cover, with undo and redo.
+- Checks what must be right before saving, such as the ISBN and the series number.
+- Finds metadata by ISBN, by barcode with the camera, or by name and author, from Open Library and openBD. You choose which fields to take.
+- Shares the saved EPUB with other apps, with a guide for Apple Books.
+
+**Book content (iPad only)**
+
+- Lists a book's files, and adds, renames, moves and deletes those in the reading order, updating the links between them.
+- Edits markup and styles in a code editor with syntax colours and line numbers, beside a live preview.
+- Saves files and metadata together. A save that would break the book is blocked, and each mistake leads to its line.
+
+**Sync**
+
+- Syncs Works and their files through the user's own iCloud, and works offline. Not yet proven between two real devices.
+- Keeps both versions when a book was saved on two devices before either synced, the losing one as a conflict copy.
+
+**Comics**
+
+- Shows the first Page of a comic. Comics can't be imported yet: only development builds have one, a sample.
+
+**Built, with no screen yet**
+
+- `ComicStructure` splits, merges, moves and edits Chapters, Pages, Panels, Bubbles, Lines and the Cast, with undo.
+- `Persistence` can remove a file's local copy once iCloud holds it, and downloads it again when needed.
+
+## Planned features
 
 ### R1 · Panel Reader (launch)
 
@@ -81,6 +125,8 @@ scripts/test.sh ComicStructure
 Works with Xcode or with the Command Line Tools alone (which skip the app's tests).
 
 The iOS app (iPhone and iPad) lives in [`Apps/iOS/`](Apps/iOS/): open `Tsuzuri.xcodeproj` in Xcode, or build it for the Simulator, unsigned, with `scripts/build-app.sh`. Its logic tests run on macOS as part of `scripts/test.sh` (or `scripts/test.sh App`). The bundle ID is the `TSUZURI_BUNDLE_ID` build setting; the iCloud container is `iCloud.<bundle ID>`.
+
+Before leaving an agent to work alone on a Mac, run `scripts/preflight.sh`. It checks Xcode, the simulators, signing, push access, `gh`, disk space, power and whether anything waits on 1Password, and says how to fix what fails.
 
 Releases go to TestFlight through a manually started GitHub Actions workflow on `main`; the one-time Apple and GitHub setup is in [`docs/release/testflight-checklist.md`](docs/release/testflight-checklist.md).
 
