@@ -23,6 +23,47 @@ struct OpenSaveTimings {
         try report("synthetic, \(entries) entries", url)
     }
 
+    /// An 800 MB comic whose title changes: saving must not hold the book in memory. Run it alone, with `--filter
+    /// memoryOfSavingALargeBook`, as the peak is the whole process's since it started.
+    @Test func memoryOfSavingALargeBook() throws {
+        let url = try temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Every page shares one image's bytes, so making the book takes little memory itself.
+        let page = Data((0..<(1 << 20)).map { UInt8(truncatingIfNeeded: ($0 &* 0x9E37_79B1) >> 13) })
+        let pages = (0..<800).map { ArchiveItem(path: "images/\($0).jpg", contents: page, method: .stored) }
+        try ArchiveWriter.write(RefusalTests.minimalBook + pages, to: url)
+
+        let start = Self.peakFootprint()
+        var document = try EPUBDocument(contentsOf: url)
+        let opened = Self.peakFootprint()
+        var metadata = document.metadata
+        metadata.title = "Renamed"
+        try document.replaceMetadata(with: metadata)
+        let destination = try temporaryURL()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let time = try ContinuousClock().measure { try document.save(to: destination) }
+        let saved = Self.peakFootprint()
+        #expect(try EPUBDocument(contentsOf: destination).metadata.title == "Renamed")
+
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        print("MEMORY \(size >> 20) MB book: peak \(start >> 20) MB before opening, \(opened >> 20) MB once opened, "
+              + "\(saved >> 20) MB once saved; save took \(time)")
+        #expect(saved - opened < 32 << 20)
+    }
+
+    /// The most memory the process has used so far, counted as iOS counts it against an app's limit.
+    static func peakFootprint() -> Int64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        precondition(status == KERN_SUCCESS)
+        return info.ledger_phys_footprint_peak
+    }
+
     func report(_ label: String, _ url: URL) throws {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         var opens: [Duration] = []

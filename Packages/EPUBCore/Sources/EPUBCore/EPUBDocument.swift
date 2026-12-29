@@ -244,24 +244,31 @@ public struct EPUBDocument: Sendable {
     /// cover image replaces the cover item's bytes or follows every other entry. When the identifier that keys
     /// obfuscated fonts changed, they are obfuscated with the new key. Directory entries are dropped. Fails with
     /// `saveBlocked`, writing nothing, while `saveProblems()` lists any, and with `destinationIsSource` rather than
-    /// replace the opened file.
+    /// replace the opened file. Unchanged entries are copied a piece at a time, so memory use doesn't grow with the book.
     public func save(to url: URL) throws(EPUBError) {
         if let destination = Self.fileIdentifier(url), destination.isEqual(Self.fileIdentifier(source)) {
             throw .destinationIsSource
         }
         let problems = saveProblems()
         guard problems.isEmpty else { throw .saveBlocked(problems) }
-        let archived: [String: ArchiveItem]
-        do { archived = Dictionary(try archive.items().map { ($0.path, $0) }) { first, _ in first } } catch { throw .archive(error) }
-        let mimetype = archived["mimetype"]?.contents ?? Data("application/epub+zip".utf8)
-        var items = [ArchiveItem(path: "mimetype", contents: mimetype, method: .stored)]
+        let methods = Dictionary(archive.entries.map { ($0.path, $0.method) }) { first, _ in first }
+        let mimetype: ArchiveCopyItem.Contents = methods["mimetype"] == nil
+            ? .data(Data("application/epub+zip".utf8)) : .entry("mimetype")
+        var items = [ArchiveCopyItem(path: "mimetype", contents: mimetype, method: .stored)]
         for path in entries where path != "mimetype" {
-            let source = sources[path].flatMap { archived[$0] }
-            let method = source?.method ?? revision.cover.flatMap { $0.path == path ? $0.method : nil }
+            let method = sources[path].flatMap { methods[$0] } ?? revision.cover.flatMap { $0.path == path ? $0.method : nil }
                 ?? addedMethods[path] ?? .deflated
-            items.append(ArchiveItem(path: path, contents: try current(path) { source?.contents ?? Data() }, method: method))
+            items.append(ArchiveCopyItem(path: path, contents: try savedContents(of: path), method: method))
         }
-        do { try ArchiveWriter.write(items, to: url) } catch { throw .archive(error) }
+        do { try archive.write(items, to: url) } catch { throw .archive(error) }
+    }
+
+    /// What saving writes for the entry: the source entry it is copied from, rekeyed if its font's key changed, or the
+    /// bytes the working copy holds for it.
+    private func savedContents(of path: String) throws(EPUBError) -> ArchiveCopyItem.Contents {
+        guard !hasNewBytes(path), let source = sources[path] else { return .data(try currentBytes(of: path)) }
+        guard let rekeying = revision.fonts[path] else { return .entry(source) }
+        return .entry(source) { rekeying.apply(to: $0, at: $1) }
     }
 
     // MARK: Internals

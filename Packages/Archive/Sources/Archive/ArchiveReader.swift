@@ -16,7 +16,7 @@ public struct ArchiveReader: Sendable {
         var total: Int64 = 0
         while let file = try handle.nextFile() {
             guard paths.insert(file.path).inserted else { throw .duplicatePath(file.path) }
-            let read = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize - total, keepingBytes: false)
+            let read = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize - total) { _ in }
             total += read.uncompressedSize
             entries.append(ArchiveEntry(
                 path: file.path, method: file.method,
@@ -32,7 +32,9 @@ public struct ArchiveReader: Sendable {
         let handle = try ReadHandle(url: url, limits: limits)
         while let file = try handle.nextFile() {
             if file.path == path {
-                return try handle.readData(of: file, budget: limits.maxTotalUncompressedSize, keepingBytes: true).bytes
+                var bytes = Data()
+                _ = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize) { bytes.append(contentsOf: $0) }
+                return bytes
             }
         }
         throw .entryNotFound(path)
@@ -46,17 +48,99 @@ public struct ArchiveReader: Sendable {
         var items: [ArchiveItem] = []
         var total: Int64 = 0
         while let file = try handle.nextFile() {
-            let read = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize - total, keepingBytes: true)
+            var bytes = Data()
+            let read = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize - total) { bytes.append(contentsOf: $0) }
             total += read.uncompressedSize
-            items.append(ArchiveItem(path: file.path, contents: read.bytes, method: file.method))
+            items.append(ArchiveItem(path: file.path, contents: bytes, method: file.method))
         }
-        guard items.map(\.path) == entries.map(\.path) else { throw .corrupt("the archive changed after it was opened") }
+        guard items.map(\.path) == entries.map(\.path) else { throw .changedSinceOpened }
         return items
+    }
+
+    /// Writes `items` as a new ZIP archive at `url`, as `ArchiveWriter.write(_:to:)` does, copying the entries they name
+    /// from this archive a piece at a time, so memory use doesn't grow with the archive. This archive is read in one pass
+    /// while the items name its entries in archive order; each step back to an earlier entry starts another. Fails if the
+    /// archive no longer has the entries it was opened with, or if `url` is this archive. On failure no file is left at
+    /// `url`, but for this archive itself.
+    public func write(_ items: [ArchiveCopyItem], to url: URL) throws(ArchiveError) {
+        if let destination = Self.fileIdentifier(url), destination.isEqual(Self.fileIdentifier(self.url)) {
+            throw .writeFailed("the destination is the archive being read")
+        }
+        let paths = Set(entries.map(\.path))
+        for case .entry(let path, _) in items.map(\.contents) where !paths.contains(path) { throw .entryNotFound(path) }
+        try ArchiveWriter.write(items, copying: try EntryCursor(url: self.url, limits: limits, entries: entries), to: url)
+    }
+
+    private static func fileIdentifier(_ url: URL) -> (any NSObjectProtocol)? {
+        (try? URL(filePath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier
+    }
+}
+
+extension ArchiveError {
+    fileprivate static let changedSinceOpened = corrupt("the archive changed after it was opened")
+}
+
+/// Reads an opened archive's entries again, checking on the way that they are still those it was opened with.
+final class EntryCursor {
+    private let url: URL
+    private let limits: ArchiveLimits
+    private let entries: [ArchiveEntry]
+    private let indices: [String: Int]
+    private var handle: ReadHandle
+    /// The index in `entries` of the entry `handle` gives next.
+    private var next = 0
+
+    init(url: URL, limits: ArchiveLimits, entries: [ArchiveEntry]) throws(ArchiveError) {
+        self.url = url
+        self.limits = limits
+        self.entries = entries
+        indices = Dictionary(entries.enumerated().map { ($1.path, $0) }) { first, _ in first }
+        handle = try ReadHandle(url: url, limits: limits)
+    }
+
+    /// The bytes the entry at `path` had when the archive was opened, which `read(_:_:)` gives exactly or fails.
+    func size(of path: String) throws(ArchiveError) -> Int64 {
+        guard let index = indices[path] else { throw .entryNotFound(path) }
+        return entries[index].uncompressedSize
+    }
+
+    /// Passes the entry's bytes to `body` a piece at a time, with each piece's offset.
+    func read(_ path: String, _ body: (UnsafeMutableRawBufferPointer, Int) throws(ArchiveError) -> Void) throws(ArchiveError) {
+        guard let index = indices[path] else { throw .entryNotFound(path) }
+        if index < next {
+            handle = try ReadHandle(url: url, limits: limits)
+            next = 0
+        }
+        var file: ReadHandle.File?
+        while next <= index { file = try advance() }
+        guard let file else { throw .changedSinceOpened }
+        let size = entries[index].uncompressedSize
+        var offset = 0
+        _ = try handle.readData(of: file, budget: limits.maxTotalUncompressedSize) { piece throws(ArchiveError) in
+            guard Int64(offset + piece.count) <= size else { throw .changedSinceOpened }
+            // `body` may change the piece, not its length.
+            try body(piece, offset)
+            offset += piece.count
+        }
+        guard Int64(offset) == size else { throw .changedSinceOpened }
+    }
+
+    /// Checks the entries after the last one read, so that a change anywhere in the archive's listing is found.
+    func finish() throws(ArchiveError) {
+        while try advance() != nil {}
+    }
+
+    /// The next file, or nil at the end of the archive.
+    private func advance() throws(ArchiveError) -> ReadHandle.File? {
+        let file = try handle.nextFile()
+        guard file?.path == (next < entries.count ? entries[next].path : nil) else { throw .changedSinceOpened }
+        if file != nil { next += 1 }
+        return file
     }
 }
 
 /// An open libarchive reader that walks a ZIP's entries in archive order, enforcing the limits as it goes.
-private final class ReadHandle {
+final class ReadHandle {
     struct File {
         let path: String
         let method: CompressionMethod
@@ -106,16 +190,16 @@ private final class ReadHandle {
         }
     }
 
-    /// Reads the current entry's data, failing once it expands past `budget` bytes or past the compression-ratio
-    /// limit. Sizes are counted from the bytes actually produced and consumed. Bytes are kept only when asked.
-    func readData(of file: File, budget: Int64, keepingBytes: Bool) throws(ArchiveError)
-        -> (bytes: Data, compressedSize: Int64, uncompressedSize: Int64) {
+    /// Reads the current entry's data, passing it to `body` a piece at a time and failing once it expands past `budget`
+    /// bytes or past the compression-ratio limit. Sizes are counted from the bytes actually produced and consumed.
+    func readData(of file: File, budget: Int64, _ body: (UnsafeMutableRawBufferPointer) throws(ArchiveError) -> Void)
+        throws(ArchiveError) -> (compressedSize: Int64, uncompressedSize: Int64) {
         let start = archive_filter_bytes(archive, 0)
-        var bytes = Data()
         var produced: Int64 = 0
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 1024, alignment: 16)
+        defer { buffer.deallocate() }
         while true {
-            let count = buffer.withUnsafeMutableBytes { archive_read_data(archive, $0.baseAddress, $0.count) }
+            let count = archive_read_data(archive, buffer.baseAddress, buffer.count)
             if count == 0 { break }
             guard count > 0 else { throw .corrupt(errorMessage) }
             produced += Int64(count)
@@ -125,9 +209,9 @@ private final class ReadHandle {
             if produced > Self.ratioGrace, !overflow, produced > allowed {
                 throw .compressionRatioExceeded(path: file.path, limit: limits.maxCompressionRatio)
             }
-            if keepingBytes { bytes.append(contentsOf: buffer[..<count]) }
+            try body(UnsafeMutableRawBufferPointer(rebasing: buffer[..<count]))
         }
-        return (bytes, archive_filter_bytes(archive, 0) - start, produced)
+        return (archive_filter_bytes(archive, 0) - start, produced)
     }
 
     /// libarchive reports a ZIP entry's compression only in the format name, such as "ZIP 2.0 (deflation)".
