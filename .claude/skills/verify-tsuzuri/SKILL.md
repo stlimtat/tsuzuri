@@ -5,7 +5,7 @@ description: Build, launch and drive the Tsuzuri iOS app in its own throwaway iO
 
 # Verify Tsuzuri
 
-Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, EPUB import, view a comic's Page, rename, delete, one sync indicator and an About sheet. Tapping a book opens its **details** (`Apps/iOS/Tsuzuri/BookDetailView.swift`), the metadata editor. The other book screens (milestones M2 to M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
+Tsuzuri's user surface is an iPhone and iPad app (`Apps/iOS`, scheme `Tsuzuri`, bundle `net.stlim.tsuzuri`). Today the app is the **Library** (`Apps/iOS/Tsuzuri/LibraryView.swift`): books and comics as a grid or a list, with sort, search, a kind filter, EPUB import, view a comic's Page, rename, delete, one sync indicator and an About sheet. Tapping a book opens its **details** (`Apps/iOS/Tsuzuri/BookDetailView.swift`), the metadata editor, and on iPad **Edit Content** opens its files (`Apps/iOS/Tsuzuri/BookContentView.swift`), the content editor. The EPUB reader (milestone M4) and the macOS target are not in the app yet. Add their features to [`features/`](features/README.md) when they land.
 
 Everything goes through one helper. Run it from anywhere in the checkout:
 
@@ -56,6 +56,11 @@ Stable handles (accessibility identifiers and labels in `LibraryView.swift`):
 | `titleField`, `sortTitleField`, `seriesField`, `seriesNumberField`, `isbnField`, `publisherField`, `dateField`, `descriptionField` | The form's single fields. `titleProblem`, `isbnCheck` and `refusal` say what is wrong or right under them |
 | `authorNameField`, `authorSortNameField`, `contributorNameField`, `contributorSortNameField`, `rolePicker`, `subjectField`, `languageField` | One per entry of a list. `addAuthor`, `addContributor`, `addSubject` and `addLanguage` add one. `authorActions`, `contributorActions`, `subjectActions` and `languageActions` are each entry's **⋯**: `Move Up`, `Move Down`, `Remove` |
 | `cover`, `coverFromPhotos`, `coverFromFiles` | The cover and where to choose another |
+| `editContent` | In a book's details, on iPad only: opens its files. `Edit Content` is in the Work's actions too |
+| `file-<name>`, `fileActions-<name>`, `addFile`, `fileNameField` | In the files: one file's row (its value is `Unsaved changes` until saved), its **⋯** (`Add File After`, `Rename`, `Move Up`, `Move Down`, `Delete`), the add button and the rename field |
+| `fileText`, `markupProblem`, `filePicture`, `fileMissing` | The open file: its text, the `Mistake on line N` note, a picture, or the state for a file the EPUB lacks |
+| `filePreview`, `previewPaused`, `previewUnused`, `previewSwitch` | The preview, its notes, and the `Text` / `Preview` switch where there is no room for both |
+| `saveProblem`, `saveProblemsHeader` | In the sheet a blocked save opens: one row per problem, and its header |
 | `pageImage` | The Page image in the sheet that opens when you tap a comic. Close it with the `Done` button |
 | `Rename Work` alert, `renameField`, `Save`, `Cancel` | The rename flow |
 | `Delete “<name>”?` dialog, `Delete`, `Cancel` | The delete confirmation |
