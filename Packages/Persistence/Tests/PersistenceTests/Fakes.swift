@@ -1,6 +1,7 @@
 import ComicStructure
 import Foundation
 import Synchronization
+import Testing
 @testable import Persistence
 
 /// An in-memory private record database with a change feed, like one CloudKit zone: every save or delete
@@ -325,4 +326,34 @@ struct TwoDevices {
         try CloudLibraryStore(root: rootB, records: DeviceRecords(shared: records, account: accountB),
                               files: DeviceFiles(shared: files, account: accountB), nameConflictCopy: conflictCopyName)
     }
+}
+
+/// The ways a Work's record on this device can be damaged.
+enum Damage: CaseIterable, Sendable {
+    case truncated, empty, invalid, wrongVersion
+
+    /// Damages the Work's saved record under `root`, returning what the file then holds.
+    @discardableResult
+    func strike(_ id: Work.ID, in root: URL) throws -> Data {
+        let file = recordFile(id, in: root)
+        let intact = try Data(contentsOf: file)
+        let bytes = switch self {
+        case .truncated: intact.prefix(intact.count / 2)
+        case .empty: Data()
+        case .invalid: Data("not a record".utf8)
+        case .wrongVersion: Data(String(decoding: intact, as: UTF8.self)
+            .replacing("\"schemaVersion\":\(ComicSchema.currentVersion)", with: "\"schemaVersion\":999").utf8)
+        }
+        try #require(bytes != intact)
+        try bytes.write(to: file)
+        return Data(bytes)
+    }
+}
+
+func recordFile(_ id: Work.ID, in root: URL) -> URL { root.appending(path: "works/\(id.uuidString).json") }
+
+/// What each damaged record that was replaced under `root` held.
+func setAside(in root: URL) throws -> [Data] {
+    try FileManager.default.contentsOfDirectory(at: root.appending(path: "works"), includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "damaged" }.map { try Data(contentsOf: $0) }
 }

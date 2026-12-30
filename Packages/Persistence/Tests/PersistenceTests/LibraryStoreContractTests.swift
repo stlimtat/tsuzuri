@@ -8,8 +8,8 @@ struct StoreFixture {
     let store: any LibraryStore
     /// Another store on the same Library, as after a relaunch.
     let reopen: () throws -> any LibraryStore
-    /// Puts an undecodable record into the store's local Library.
-    let corruptLocalRecord: () throws -> Void
+    /// The directory the store keeps its local Library in.
+    let root: URL
 }
 
 /// Builds a `StoreFixture`; every store implementing `LibraryStore` adds one to `all`.
@@ -23,7 +23,7 @@ struct StoreFactory: Sendable, CustomTestStringConvertible {
         return StoreFixture(
             store: try LocalLibraryStore(root: root),
             reopen: { try LocalLibraryStore(root: root) },
-            corruptLocalRecord: { try Data("{".utf8).write(to: root.appending(path: "works/\(UUID()).json")) })
+            root: root)
     }
 
     static let cloud = StoreFactory(name: "CloudLibraryStore") {
@@ -32,7 +32,7 @@ struct StoreFactory: Sendable, CustomTestStringConvertible {
         return StoreFixture(
             store: try CloudLibraryStore(root: root, records: records, files: files, nameConflictCopy: conflictCopyName),
             reopen: { try CloudLibraryStore(root: root, records: records, files: files, nameConflictCopy: conflictCopyName) },
-            corruptLocalRecord: { try Data("{".utf8).write(to: root.appending(path: "works/\(UUID()).json")) })
+            root: root)
     }
 
     static let all: [StoreFactory] = [.local, .cloud]
@@ -251,15 +251,66 @@ func resaved(_ work: Work, epub: FileRef, cover: FileRef? = nil) -> Work {
         #expect(try await store.works(kind: nil).isEmpty)
     }
 
-    @Test(arguments: StoreFactory.all)
-    func aCorruptLocalRecordIsReportedNotSilentlyDropped(_ factory: StoreFactory) async throws {
+    @Test(arguments: StoreFactory.all, Damage.allCases)
+    func aDamagedRecordCostsOnlyItsOwnWork(_ factory: StoreFactory, _ damage: Damage) async throws {
         let fixture = try factory.make()
-        try fixture.corruptLocalRecord()
+        let works = ["One", "Two", "Three"].map { Work(kind: .book, title: $0, readingDirection: .leftToRight) }
+        for work in works { try await fixture.store.save(work) }
+        let bytes = try damage.strike(works[1].id, in: fixture.root)
+
+        for store in [fixture.store, try fixture.reopen()] {
+            #expect(Set(try await store.works(kind: nil)) == [works[0], works[2]])
+        }
+
+        #expect(try Data(contentsOf: recordFile(works[1].id, in: fixture.root)) == bytes)
+    }
+
+    /// A record this device can't read just now, as while it is locked, isn't damaged: a Library that listed without it
+    /// would look as if the Work were gone.
+    @Test(arguments: StoreFactory.all)
+    func aRecordThatCannotBeReadIsReportedNotTakenForDamaged(_ factory: StoreFactory) async throws {
+        let fixture = try factory.make()
+        let work = Work(kind: .book, title: "Locked", readingDirection: .leftToRight)
+        try await fixture.store.save(work)
+        let file = recordFile(work.id, in: fixture.root)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+
         await #expect {
             try await fixture.store.works(kind: nil)
         } throws: { error in
             if case PersistenceError.corruptRecord = error { true } else { false }
         }
+    }
+
+    /// What a damaged record names is unknown, so no file is deleted from under it.
+    @Test(arguments: StoreFactory.all, Damage.allCases)
+    func noFileIsDeletedWhileARecordIsDamaged(_ factory: StoreFactory, _ damage: Damage) async throws {
+        let fixture = try factory.make()
+        let store = fixture.store
+        let shared = try await store.store(file: tempFile("epub", ext: "epub"), kind: .source)
+        let deleted = book(title: "Deleted", epub: shared), damaged = book(title: "Damaged", epub: shared)
+        try await store.save(deleted)
+        try await store.save(damaged)
+        try damage.strike(damaged.id, in: fixture.root)
+
+        try await store.delete(deleted.id)
+        try await store.removeFile(shared)
+
+        #expect(try await store.isDownloaded(shared))
+    }
+
+    @Test(arguments: StoreFactory.all, Damage.allCases)
+    func savingOverADamagedRecordKeepsItsBytes(_ factory: StoreFactory, _ damage: Damage) async throws {
+        let fixture = try factory.make()
+        let work = Work(kind: .book, title: "Saved again", readingDirection: .leftToRight)
+        try await fixture.store.save(work)
+        let bytes = try damage.strike(work.id, in: fixture.root)
+
+        try await fixture.store.save(work)
+
+        #expect(try await fixture.store.works(kind: nil) == [work])
+        #expect(try setAside(in: fixture.root) == [bytes])
     }
 }
 

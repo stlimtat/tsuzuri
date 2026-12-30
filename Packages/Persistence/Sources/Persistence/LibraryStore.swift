@@ -50,31 +50,87 @@ public actor LocalLibraryStore: LibraryStore {
         try layout.createDirectories()
     }
 
+    /// Every Work whose record decodes. A damaged record costs only its own Work, and stays on disk; one that can't be
+    /// read at all, as while the device is locked, throws: the Work isn't gone, so the Library mustn't list without it.
     public func works(kind: WorkKind?) async throws -> [Work] {
-        try allWorks().filter { kind == nil || $0.kind == kind }.sorted { $0.createdAt < $1.createdAt }
+        try contents().works.filter { kind == nil || $0.kind == kind }.sorted { $0.createdAt < $1.createdAt }
     }
 
-    private func allWorks() throws -> [Work] {
-        let urls = try FileManager.default.contentsOfDirectory(at: layout.worksDir, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }
-        return try urls.map { url in
-            do { return try ComicSchema.decode(Data(contentsOf: url)) } catch {
-                throw PersistenceError.corruptRecord(url.lastPathComponent, underlying: String(describing: error))
+    /// What `works/` holds for a Work.
+    enum StoredRecord {
+        case missing, intact(Work)
+        /// Read, but not a Work this build can decode.
+        case damaged(any Error)
+    }
+
+    private func read(_ url: URL) throws -> StoredRecord {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch { throw Self.corrupt(url, error) }
+        do { return .intact(try ComicSchema.decode(data)) } catch { return .damaged(error) }
+    }
+
+    private static func corrupt(_ url: URL, _ error: any Error) -> PersistenceError {
+        .corruptRecord(url.lastPathComponent, underlying: String(describing: error))
+    }
+
+    func record(_ id: Work.ID) throws -> StoredRecord { try read(layout.recordURL(id)) }
+
+    /// The Works that decode, and why each damaged record doesn't, by file name.
+    private func contents() throws -> (works: [Work], damaged: [String: PersistenceError]) {
+        var works: [Work] = [], damaged: [String: PersistenceError] = [:]
+        for url in try FileManager.default.contentsOfDirectory(at: layout.worksDir, includingPropertiesForKeys: nil)
+        where url.pathExtension == "json" {
+            switch try read(url) {
+            case .missing: break
+            case .intact(let work): works.append(work)
+            case .damaged(let error): damaged[url.lastPathComponent] = Self.corrupt(url, error)
             }
         }
+        return (works, damaged)
     }
 
-    /// Those of `refs` that no Work names. None when the Library can't be read: a file left behind is better than a Work
-    /// without its files.
+    /// The file names of the damaged records.
+    func damagedRecords() throws -> Set<String> { Set(try contents().damaged.keys) }
+
+    /// Every Work, or throws if any record is damaged: what that one names is unknown.
+    private func allWorks() throws -> [Work] {
+        let (works, damaged) = try contents()
+        if let error = damaged.values.first { throw error }
+        return works
+    }
+
+    /// Copies a damaged record to `<id>.<uuid>.damaged` beside it, so what it held stays on disk once it is replaced. A
+    /// copy, not a move: if the app stops before the replacement is written, the record is still known to be damaged.
+    private func setAside(_ id: Work.ID) throws {
+        let url = layout.recordURL(id)
+        try FileManager.default.copyItem(at: url, to: url.deletingPathExtension().appendingPathExtension("\(UUID().uuidString).damaged"))
+    }
+
+    /// Writes the Work's record; one there that is damaged is set aside first.
+    func replaceRecord(_ id: Work.ID, with payload: Data) throws {
+        if case .damaged = try record(id) { try setAside(id) }
+        try payload.write(to: layout.recordURL(id), options: [.atomic, .completeFileProtection])
+    }
+
+    /// Takes a damaged record out of the Library, keeping what it held.
+    func retireDamagedRecord(_ id: Work.ID) throws {
+        try setAside(id)
+        try FileManager.default.removeItem(at: layout.recordURL(id))
+    }
+
+    /// Those of `refs` that no Work names. None when any record can't be read or is damaged: a file left behind is better
+    /// than a Work without its files.
     func unnamed(_ refs: Set<FileRef>) -> Set<FileRef> {
         guard let works = try? allWorks() else { return [] }
         return works.reduce(refs) { $0.subtracting($1.fileRefs) }
     }
 
-    /// Whether a Work names each of `refs`; `unnamed` says what happens when the Library can't be read.
-    func areNamed(_ refs: Set<FileRef>) -> [FileRef: Bool] {
-        let unnamed = unnamed(refs)
-        return Dictionary(uniqueKeysWithValues: refs.map { ($0, !unnamed.contains($0)) })
+    /// Whether a Work names each of `refs`, or nil when that is unknown because a record can't be read or is damaged.
+    func areNamed(_ refs: Set<FileRef>) -> [FileRef: Bool]? {
+        guard let works = try? allWorks() else { return nil }
+        let named = works.reduce(into: Set<FileRef>()) { $0.formUnion($1.fileRefs) }
+        return Dictionary(uniqueKeysWithValues: refs.map { ($0, named.contains($0)) })
     }
 
     /// Rejects a Work that breaks an invariant, so one bad save can't make the Library unreadable.
@@ -87,15 +143,15 @@ public actor LocalLibraryStore: LibraryStore {
 
     private func write(_ work: Work) throws {
         try Invariants.validate(work)
-        try ComicSchema.encode(work).write(to: layout.recordURL(work.id), options: [.atomic, .completeFileProtection])
+        try replaceRecord(work.id, with: ComicSchema.encode(work))
     }
 
-    /// The Work with this ID, or nil if the Library has none.
+    /// The Work with this ID, or nil if the Library has none. Throws if its record is damaged.
     func work(_ id: Work.ID) throws -> Work? {
-        let url = layout.recordURL(id)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        do { return try ComicSchema.decode(Data(contentsOf: url)) } catch {
-            throw PersistenceError.corruptRecord(url.lastPathComponent, underlying: String(describing: error))
+        switch try record(id) {
+        case .missing: nil
+        case .intact(let work): work
+        case .damaged(let error): throw Self.corrupt(layout.recordURL(id), error)
         }
     }
 
@@ -145,7 +201,12 @@ public actor LocalLibraryStore: LibraryStore {
         throw PersistenceError.notSafelyInCloud(ref)
     }
 
-    public func removeFile(_ ref: FileRef) async throws { try deleteLocalCopy(ref) }
+    /// Leaves the file while any record can't be read or is damaged: that Work may name it, and `works` doesn't list it
+    /// for the caller to check.
+    public func removeFile(_ ref: FileRef) async throws {
+        try ref.validate()
+        if areNamed([ref]) != nil { try deleteLocalCopy(ref) }
+    }
 
     public nonisolated var syncStatus: AsyncStream<SyncStatus> {
         AsyncStream { $0.yield(.offline); $0.finish() }

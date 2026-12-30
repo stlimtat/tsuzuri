@@ -26,6 +26,9 @@ public actor CloudLibraryStore: LibraryStore {
     private var saving: Set<Work.ID> = []
     /// Why this sync left a book's save waiting: the version it would replace couldn't be kept.
     private var postponed: [Work.ID: any Error] = [:]
+    /// The damaged records (by file name) a fetch from the start already failed to bring back. Not kept on disk: each
+    /// launch tries once more, as an update may read what this build can't.
+    private var unrestorable: Set<String> = []
     /// The most recently started sync, which the next one waits for.
     private var lastSync: Task<Void, Error>?
     /// What to call the conflict copy of a book, given the book's own name; the app's localised words.
@@ -127,15 +130,19 @@ public actor CloudLibraryStore: LibraryStore {
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
     /// Deletes the local copy now and queues the removal from iCloud, which replaces the upload if that hasn't run.
+    /// While a record is damaged both copies stay, and so does the upload, until a sync can tell that no Work names the
+    /// file.
     public func removeFile(_ ref: FileRef) async throws {
         try await local.removeFile(ref)
-        try updateOutbox { $0.queueRemoval(of: [ref]) }
+        let isKept = try await local.isDownloaded(ref)
+        try updateOutbox { if isKept { $0.removals.insert(ref) } else { $0.queueRemoval(of: [ref]) } }
     }
     /// Brings this device and iCloud up to date: applies remote changes, then uploads queued files and
     /// records (files first, so no uploaded record points at a file iCloud lacks).
     /// Throws when iCloud is unreachable or refuses the upload; whatever didn't upload stays queued. A failure
     /// other than `ICloudError` is reported as `.error` with its description. A remote
-    /// record that fails `verified()` is skipped and reported as `.error`, not thrown. A sync
+    /// record that fails `verified()` is skipped and reported as `.error`, not thrown, and so is a damaged record on
+    /// this device that iCloud couldn't restore. A sync
     /// called while another runs starts once that one ends.
     public func sync() async throws {
         let previous = lastSync
@@ -149,8 +156,8 @@ public actor CloudLibraryStore: LibraryStore {
 
     private func syncAndReport() async throws {
         do {
-            let rejected = try await syncOnce()
-            report(rejected.isEmpty ? nil : .error("Skipped \(rejected.count) bad record(s) from iCloud: " + rejected.joined(separator: "; ")))
+            let problems = try await syncOnce()
+            report(problems.isEmpty ? nil : .error(problems.joined(separator: " ")))
         } catch let error as ICloudError {
             report(error == .accountUnavailable ? .offline : .iCloudFull)
             throw error
@@ -160,11 +167,14 @@ public actor CloudLibraryStore: LibraryStore {
         }
     }
 
-    /// One pass; returns why each remote record it skipped was rejected. A book whose conflict copy can't be made yet
-    /// doesn't stop the rest; the pass throws why once it is done.
+    /// One pass; returns what to tell the user of the records it skipped or couldn't restore. A book whose conflict copy
+    /// can't be made yet doesn't stop the rest; the pass throws why once it is done.
     private func syncOnce() async throws -> [String] {
         postponed = [:]
-        let changes = try await records.fetchChanges(since: token)
+        let damaged = try await local.damagedRecords()
+        let waiting = Set(outbox.works.keys.map { local.layout.recordURL($0).lastPathComponent })
+        // The token is already past a damaged Work's record, so only a fetch from the start can bring it again.
+        let changes = try await records.fetchChanges(since: damaged.isSubset(of: unrestorable) ? token : nil)
         var rejected: [String] = []
         // Works new to this device first: one can be the copy another device already made of a save that loses here.
         let known = Set(try await local.works(kind: nil).map(\.id))
@@ -181,9 +191,10 @@ public actor CloudLibraryStore: LibraryStore {
         // A save the tombstone covers is gone with the local copy, so the upload below finds nothing to send.
         for tombstone in changes.deleted {
             try recordDeletion(tombstone)
-            try await local.apply(tombstone)
+            try await local.apply(tombstone, saveIsWaiting: outbox.works[tombstone.workID] != nil)
         }
         try advance(to: changes.token)
+        unrestorable = try await local.damagedRecords().intersection(damaged)
 
         try await uploadFiles(outbox.files)
         try await upload(outbox.works)
@@ -195,12 +206,23 @@ public actor CloudLibraryStore: LibraryStore {
         // While a save or delete waits, iCloud holds the record it replaces, which can still name any of these.
         let removals = outbox.works.isEmpty && outbox.tombstones.isEmpty ? outbox.removals : []
         // A Work can name one of these again, as when another device's version that shares it won: that file stays.
-        for (ref, isNamed) in await local.areNamed(removals) {
-            if !isNamed { try await files.remove(ref) }
+        // While a record is damaged, whether it does is unknown, so they all wait.
+        for (ref, isNamed) in await local.areNamed(removals) ?? [:] {
+            if !isNamed {
+                try await local.deleteLocalCopy(ref)
+                try await files.remove(ref)
+            }
             try updateOutbox { _ = $0.removals.remove(ref) }
         }
         if let reason = postponed.values.first { throw reason }
-        return rejected
+
+        var problems: [String] = []
+        if !rejected.isEmpty { problems.append("Skipped \(rejected.count) bad record(s) from iCloud: \(rejected.joined(separator: "; ")).") }
+        problems += unrestorable.sorted().map { "The record \($0) on this device is damaged and couldn’t be restored from iCloud." }
+        problems += damaged.subtracting(unrestorable).intersection(waiting).sorted().map {
+            "The record \($0) on this device was damaged. Its version in iCloud replaced it, without the latest changes."
+        }
+        return problems
     }
 
     /// Uploads these queued files.
@@ -220,7 +242,15 @@ public actor CloudLibraryStore: LibraryStore {
         var sent = queued
         var upload: [WorkRecord] = []
         for id in queued.keys {
-            guard let work = try await local.work(id) else { continue }
+            let work: Work
+            switch try await local.record(id) {
+            case .missing: continue
+            case .intact(let stored): work = stored
+            // Stays queued, in case it can be read again.
+            case .damaged:
+                sent[id] = nil
+                continue
+            }
             // Saved since the files were uploaded, with new ones: it waits for the next sync to upload them first.
             if outbox.files.isDisjoint(with: work.fileRefs) { upload.append(try WorkRecord(work)) } else { sent[id] = nil }
         }
@@ -300,7 +330,9 @@ public actor CloudLibraryStore: LibraryStore {
     /// copy gets files of its own: other devices don't know of it yet, and may remove the version's files when they save
     /// over that version. `held` is the record of a version this device only knows from iCloud.
     private func keepCopy(of version: Work, heldAs held: WorkRecord? = nil) async throws {
-        guard let id = version.conflictCopyID, deletions[id] == nil, try await local.work(id) == nil else { return }
+        guard let id = version.conflictCopyID, deletions[id] == nil else { return }
+        // A damaged copy may or may not hold this version, so the book waits rather than lose it.
+        do { if try await local.work(id) != nil { return } } catch { throw CopyPostponed(reason: error) }
         var own: [FileRef: FileRef] = [:]
         do {
             for ref in version.fileRefs {
@@ -471,26 +503,29 @@ extension LocalLibraryStore {
     /// copy beats it, in one step so no local save lands in between. Then deletes this device's copies of the
     /// files the replaced copy named and no Work names any more.
     /// `waitingSaveHistory` is nil unless the local copy has a save waiting to upload; a concurrent one must be `kept`, as
-    /// a conflict copy, before it is replaced.
+    /// a conflict copy, before it is replaced. A damaged local copy loses to any record, and is set aside.
     func apply(_ incoming: WorkRecord, deletedAt: Date?, waitingSaveHistory: Set<FileRef>?, kept: Work?) throws -> Applied {
         if let deletedAt, incoming.updatedAt <= deletedAt { return .deleted(at: deletedAt) }
-        let mine = try work(incoming.workID)
+        let mine: Work? = if case .intact(let work) = try record(incoming.workID) { work } else { nil }
         if let mine, try !incoming.supersedes(mine) { return .superseded }
         if let mine, let waitingSaveHistory, mine != kept,
            mine.isConcurrent(with: try ComicSchema.decode(incoming.payload), history: waitingSaveHistory) {
             return .concurrent(mine)
         }
-        try incoming.payload.write(to: layout.recordURL(incoming.workID), options: [.atomic, .completeFileProtection])
+        try replaceRecord(incoming.workID, with: incoming.payload)
         guard let mine else { return .applied(removable: []) }
         let unnamed = try deleteUnnamed(mine.fileRefs)
         return .applied(removable: mine.hasFilesOfItsOwn ? unnamed : [])
     }
 
     /// Deletes the local copy and its files if the tombstone covers it, in one step so no local save lands
-    /// in between.
-    func apply(_ tombstone: Tombstone) throws {
-        guard let mine = try work(tombstone.workID), mine.updatedAt <= tombstone.deletedAt else { return }
-        try remove(mine.id)
+    /// in between. A damaged copy is set aside, unless a save of it is waiting, which may be later than the tombstone.
+    func apply(_ tombstone: Tombstone, saveIsWaiting: Bool) throws {
+        switch try record(tombstone.workID) {
+        case .missing: break
+        case .intact(let mine): if mine.updatedAt <= tombstone.deletedAt { try remove(mine.id) }
+        case .damaged: if !saveIsWaiting { try retireDamagedRecord(tombstone.workID) }
+        }
     }
 }
 
